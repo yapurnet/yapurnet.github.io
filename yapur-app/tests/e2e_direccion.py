@@ -118,6 +118,10 @@ async def main():
         await esperar_hint(pg, 'Leopoldo Lugones')
         check('sin ubicación previa la dirección cargada no se pisa', await pg.input_value('#cf-dir') == 'Mitre 49')
         check('y se le dice a la persona qué ubica el mapa', 'No se cambió' in await pg.inner_text('#cf-geo-dir'), await pg.inner_text('#cf-geo-dir'))
+        check('con un botón «Usar esta dirección» por si la persona quiere la del mapa', await pg.locator('#cf-geo-dir button').count() == 1 and 'Usar esta dirección' in await pg.inner_text('#cf-geo-dir button'))
+        await pg.click('#cf-geo-dir button')
+        check('al tocarlo se pone la calle y el barrio del mapa', await pg.input_value('#cf-dir') == 'Leopoldo Lugones ' and await pg.input_value('#cf-loc') == 'Santa Rafaela', [await pg.input_value('#cf-dir'), await pg.input_value('#cf-loc')])
+        check('y el aviso lo confirma, sin el botón', 'Dirección puesta' in await pg.inner_text('#cf-geo-dir') and await pg.locator('#cf-geo-dir button').count() == 0, await pg.inner_text('#cf-geo-dir'))
         await pg.evaluate("closeModal()")
         await ctx.close()
 
