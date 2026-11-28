@@ -184,7 +184,14 @@ function bindGeoField(root,opts){
       const a=poner(dirIn,calle),b=poner(locIn,barrio),dicho='«'+calle.trim()+'»'+(barrio?' · '+barrio:'');
       if(a||b)return aviso('ok','Dirección completada según el mapa: '+dicho+'. '+(r.numero?'Revisala.':'El mapa no sabe el número: completalo vos.')+' (Datos de OpenStreetMap.)');
       if(nrm(dirIn.value).includes(nrm(r.calle)))return aviso('','');   /* coincide con lo cargado: no hay nada para avisar */
-      aviso('','El mapa ubica este punto en '+dicho+'. No se cambió la dirección cargada.');
+      aviso('','El mapa ubica este punto en '+dicho+'. No se cambió la dirección cargada. ');
+      /* el mapa no siempre acierta (en una esquina puede decir la otra calle): la dirección la elige la persona */
+      const bt=document.createElement('button');bt.type='button';bt.className='btn small';bt.textContent='Usar esta dirección';bt.style.marginTop='8px';
+      bt.addEventListener('click',()=>{
+        dirIn.value=calle;if(locIn&&barrio)locIn.value=barrio;
+        aviso('ok','Dirección puesta: '+dicho+'. '+(r.numero?'Revisala.':'Falta el número: completalo vos.'));
+      });
+      dirH.appendChild(bt);
     };
     inp.addEventListener('input',()=>{
       clearTimeout(tm);seq++;
