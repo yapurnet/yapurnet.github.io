@@ -46,6 +46,11 @@ En la ficha del cliente, en «Cargar ubicación» y al terminar una orden de ins
 - Este botón lee el GPS **solo cuando se toca**. (La ubicación de los técnicos en horario laboral es otra cosa, con su aviso y su horario: ver «Dónde están los técnicos».)
 - Hace falta la versión del APK que trae el permiso de ubicación (2.2 o posterior). La primera vez Android pide el permiso: elegir **«Mientras se usa la app»** y dejar activada la ubicación precisa. Si el APK es anterior, el botón avisa que falta actualizar.
 - En Chrome (sin APK) también funciona, con el permiso de ubicación del sitio.
+- **La dirección se completa sola (mudanzas):** al cargar la ubicación (con el botón del GPS o pegando las coordenadas) la app le pregunta al mapa (OpenStreetMap) la **calle y el barrio** de ese punto y los pone en «Calle y número» y «Barrio o localidad». Pasa en «Editar cliente», en **«Ubicación de…»** (lo que usan los técnicos, que ahora muestra el domicilio al lado) y al marcar «Se mudó» en el cambio de antena/fibra.
+  - **Se completa** si el campo estaba vacío, o si la ubicación nueva queda a **más de 150 m** de la anterior (es una mudanza). Si solo se corrigió el punto de la misma casa, **la dirección cargada no se toca**; el aviso de abajo dice qué ubica el mapa.
+  - **Lo que escribiste a mano en esa pantalla no se pisa.** Y el mapa casi nunca sabe el **número de la puerta**: la calle queda con un espacio al final para que lo completes; revisá siempre la dirección antes de guardar.
+  - Si el mapa no contesta o no conoce el lugar, lo avisa y la dirección se escribe a mano como siempre.
+  - **Privacidad:** el servidor le manda a OpenStreetMap (Nominatim) **solo las coordenadas**, nunca el nombre ni otro dato del cliente; recuerda lo ya consultado 7 días, no pasa de 1 consulta por segundo y cada usuario tiene un tope de 60 por hora. Los datos son de OpenStreetMap (© colaboradores de OpenStreetMap).
 - Al terminar una instalación, el técnico ya no ve la opción de «activar al cliente»: eso cambia la facturación y solo lo puede hacer quien edita clientes (antes la opción aparecía igual y fallaba, y con ella se perdía la ubicación).
 
 ## Red: cajas NAP y botellas de empalme

@@ -1426,7 +1426,8 @@ function geoFieldHTML(c,msg){
     <input id="cf-geo" type="text" autocomplete="off" inputmode="text" placeholder="-27.7345, -62.4678" value="${esc(v)}">
     <div class="hint" id="cf-geo-hint"></div></div>
     <div class="actions start"><button class="btn small" type="button" id="cf-gps">Usar mi ubicación actual (GPS)</button></div>
-    <div class="hint" id="cf-gps-st">${esc(msg||'Si estás en el domicilio del cliente, tocá el botón y se completa solo.')}</div></div>`;
+    <div class="hint" id="cf-gps-st">${esc(msg||'Si estás en el domicilio del cliente, tocá el botón y se completa solo.')}</div>
+    <div class="hint" id="cf-geo-dir" aria-live="polite"></div></div>`;
 }
 /* ----- GPS del celular: toma lecturas unos segundos y se queda con la más precisa ----- */
 function gpsStart(onProgress){
@@ -1490,7 +1491,10 @@ function gpsErrorText(e){
     :'El navegador no tiene permiso de ubicación. Tocá el candado junto a la dirección y permitila.';
   return 'No se pudo obtener la ubicación'+(c===3?' (tardó demasiado)':'')+'. Activá el GPS del celular (Ubicación) y probá de nuevo, mejor al aire libre.';
 }
-function bindGeoField(root){
+/* Con «opts» el campo también completa la dirección: al cargar la ubicación se le pregunta al mapa la calle y el barrio y se ponen en los campos opts.dir y opts.loc.
+   Se completan si el campo está vacío o si la ubicación quedó lejos (más de 150 m) de la anterior (opts.desde), que es lo que pasa en una mudanza; con opts.reemplazar siempre.
+   Lo que la persona ya escribió a mano en esta pantalla no se pisa nunca, y si la ubicación es del mismo lugar (solo se corrigió el punto) la dirección cargada no se toca. */
+function bindGeoField(root,opts){
   const inp=$('#cf-geo',root),hint=$('#cf-geo-hint',root);
   const read=()=>{
     const t=inp.value.trim();
@@ -1505,6 +1509,35 @@ function bindGeoField(root){
     else{hint.className='hint '+(g.outside?'bad':'ok');hint.textContent='Se guarda '+g.lat+', '+g.lng+(g.fixed?'. Se corrigió el signo: en Argentina son negativos.':'')+(g.swapped?'. Estaban al revés (primero longitud, después latitud); se acomodaron solas.':'')+(g.outside?'. Queda fuera de Argentina, revisalo.':'.');}
   };
   inp.addEventListener('input',draw);draw();
+  const dirIn=opts&&opts.dir?$('#'+opts.dir,root):null,locIn=opts&&opts.loc?$('#'+opts.loc,root):null,dirH=$('#cf-geo-dir',root);
+  if(dirIn&&dirH){
+    let tm=null,seq=0;
+    [dirIn,locIn].forEach(i=>{if(i)i.addEventListener('input',()=>{i.dataset.manual='1';});});
+    const aviso=(cls,txt)=>{dirH.className='hint '+cls;dirH.textContent=txt;};
+    const nrm=t=>String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+    const sugerir=async g=>{
+      const mi=++seq;
+      aviso('','Buscando la calle de esa ubicación en el mapa…');
+      let r=null;
+      try{r=await NET.api('GET','/api/geo/direccion?lat='+g.lat+'&lng='+g.lng,undefined,{noKick:true,timeout:9000});}catch(e){r=null;}
+      if(mi!==seq)return;   /* mientras tanto cambió la ubicación: vale la última */
+      if(!r||r.sin)return aviso('','No se pudo consultar el mapa para completar la dirección. Escribila a mano.');
+      if(r.vacio||!r.calle)return aviso('','El mapa no conoce la calle de esa ubicación. Completá la dirección a mano.');
+      const lejos=!!(opts.desde&&distM(opts.desde,g)>150),cambia=!!opts.reemplazar||lejos;
+      const calle=r.calle+(r.numero?' '+r.numero:' '),barrio=r.barrio||'';
+      const poner=(i,val)=>{if(!i||!val||i.dataset.manual)return false;if(i.value.trim()&&!cambia)return false;i.value=val;return true;};
+      const a=poner(dirIn,calle),b=poner(locIn,barrio),dicho='«'+calle.trim()+'»'+(barrio?' · '+barrio:'');
+      if(a||b)return aviso('ok','Dirección completada según el mapa: '+dicho+'. '+(r.numero?'Revisala.':'El mapa no sabe el número: completalo vos.')+' (Datos de OpenStreetMap.)');
+      if(nrm(dirIn.value).includes(nrm(r.calle)))return aviso('','');   /* coincide con lo cargado: no hay nada para avisar */
+      aviso('','El mapa ubica este punto en '+dicho+'. No se cambió la dirección cargada.');
+    };
+    inp.addEventListener('input',()=>{
+      clearTimeout(tm);seq++;
+      const g=read();
+      if(g.empty||g.invalid||g.outside){aviso('','');return;}
+      tm=setTimeout(()=>sugerir(g),700);
+    });
+  }
   const btn=$('#cf-gps',root),st=$('#cf-gps-st',root);
   if(btn&&st){
     let run=null;const label=btn.textContent;
@@ -1839,12 +1872,20 @@ function promesaBlock(c,owes){
 function openGeoQuick(id){
   const c=S.clientes.get(id);if(!c)return;
   if(!can('ubicacion'))return toast('Tu perfil no puede cargar ubicaciones','bad');
-  openModal({title:'Ubicación de '+c.nombre,html:`${geoFieldHTML(c)}<div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="button" id="geo-save">Guardar ubicación</button></div>`,onMount(el){
-    const read=bindGeoField(el);
+  openModal({title:'Ubicación de '+c.nombre,html:`${geoFieldHTML(c)}
+    <fieldset class="fgroup" style="border:0;padding:0;margin:12px 0 0"><legend>Domicilio</legend>
+      <div class="grid2">${F('Calle y número','geo-dir',`<input id="geo-dir" autocomplete="off" maxlength="120" value="${esc(c.dir||'')}">`)}${F('Barrio o localidad','geo-loc',`<input id="geo-loc" autocomplete="off" maxlength="80" value="${esc(c.loc||'')}">`)}</div>
+      <div class="hint">Si el cliente se mudó, al cargar la ubicación nueva se completa la dirección sola. Revisala antes de guardar.</div></fieldset>
+    <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="button" id="geo-save">Guardar ubicación</button></div>`,onMount(el){
+    const read=bindGeoField(el,{dir:'geo-dir',loc:'geo-loc',desde:hasGeo(c)?{lat:parseFloat(c.lat),lng:parseFloat(c.lng)}:null});
     $('#geo-save',el).addEventListener('click',async()=>{
-      const g=read();
+      const g=read(),dir=$('#geo-dir',el).value.trim(),loc=$('#geo-loc',el).value.trim();
       if(g.invalid)return toast('Las coordenadas no son válidas','bad');
-      try{await saveClient(c,{lat:g.empty?null:g.lat,lng:g.empty?null:g.lng});toast('Ubicación guardada');closeModal();}catch(e){dbError(e);}
+      if(!dir&&c.dir)return toast('Falta la calle y el número','bad');
+      const patch={lat:g.empty?null:g.lat,lng:g.empty?null:g.lng};
+      if(dir!==(c.dir||''))patch.dir=dir;
+      if(loc!==(c.loc||''))patch.loc=loc;
+      try{await saveClient(c,patch);toast(patch.dir!==undefined||patch.loc!==undefined?'Ubicación y domicilio guardados':'Ubicación guardada');closeModal();}catch(e){dbError(e);}
     });
   }});
 }
@@ -1997,7 +2038,7 @@ function openClientForm(id){
       };
       ['cf-nombre','cf-dni','cf-dir'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('blur',mira);});
     }
-    const read=bindGeoField(el);const readNap=bindNapField(el,old&&old.id);const v=i=>{const n=$('#'+i,el);return n?n.value.trim():undefined;};
+    const read=bindGeoField(el,{dir:'cf-dir',loc:'cf-loc',desde:old&&hasGeo(old)?{lat:parseFloat(old.lat),lng:parseFloat(old.lng)}:null});const readNap=bindNapField(el,old&&old.id);const v=i=>{const n=$('#'+i,el);return n?n.value.trim():undefined;};
     bindMoney($('#cf-precio',el),$('#cf-precio-h',el));
     const cicSel=$('#cf-ciclo',el);if(old&&cicSel&&!cicSel.disabled){const calc=()=>{const n=$('#cf-ciclo-calc',el),r=cicloCambio(old,cicSel.value);n.hidden=!r;n.textContent=r?cicloCambioTxt(r):'';};cicSel.addEventListener('change',calc);}   /* al pasar de un ciclo al otro, calcula solo lo que corresponde ajustar */
     const scChk=$('#cf-sc',el);if(scChk){const sync=()=>{$('#cf-sc-box',el).hidden=!scChk.checked;const w=$('#cf-sc-warn',el);if(w)w.hidden=!scChk.checked;};scChk.addEventListener('change',sync);sync();}
@@ -2742,7 +2783,7 @@ async function openMigrar(id,destino){
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">${titulo}</button></div></form>`;
   openModal({title:titulo,html,onMount(el){
     bindNodoField(el,'mg');
-    const readGeo=bindGeoField(el);
+    const readGeo=bindGeoField(el,{dir:'mg-dir',loc:'mg-loc',desde:null,reemplazar:true});
     const readNap=conNap?bindNapField(el,c.id):()=>null;
     const v=i=>{const n=$('#'+i,el);return n?n.value.trim():'';};
     const mud=$('#mg-mud',el),mudw=$('#mg-mudw',el);
@@ -8629,7 +8670,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='de3da71c37';
+const BUILD='5b0b53eaac';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
