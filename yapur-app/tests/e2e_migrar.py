@@ -148,6 +148,9 @@ async def main():
         await pt.fill('#mg-ip', '10.20.43.77'); await pt.check('#mg-mud')
         check('al tildar «Se mudó» aparecen el domicilio, la referencia y la ubicación (vacía, no la de la casa vieja)', await pt.is_visible('#mg-dir') and await pt.input_value('#mg-dir') == '' and await pt.input_value('#cf-geo') == '' and await pt.input_value('#mg-loc') == 'Añatuya')
         await pt.click('#mgform button[type=submit]'); await toast(pt, 'Falta la calle y el número del domicilio nuevo')
+        await pt.fill('#cf-geo', '-28.4603, -62.8411')   # la ubicación nueva completa solo el domicilio nuevo (calle y barrio) con lo que dice el mapa
+        await pt.wait_for_function("document.querySelector('#mg-dir').value.startsWith('Leopoldo Lugones')", timeout=9000)
+        check('mudanza: al cargar la ubicación nueva se completa la calle y el barrio del domicilio nuevo', await pt.input_value('#mg-dir') == 'Leopoldo Lugones ' and await pt.input_value('#mg-loc') == 'Santa Rafaela', [await pt.input_value('#mg-dir'), await pt.input_value('#mg-loc')])
         await pt.fill('#mg-dir', 'Calle 12 N° 450'); await pt.fill('#mg-loc', 'Colonia Dora'); await pt.fill('#mg-ref', 'Portón verde'); await pt.fill('#cf-geo', '-28.5001, -62.9002')
         await shot(pt, 'mudanza-form.png')
         await pt.click('#mgform button[type=submit]'); await toast(pt, 'Escribí la MAC de la antena')

@@ -347,6 +347,10 @@ function guard(u, p, coll, existing, patch, ctx) {
 const RED_TIPOS = ['nap', 'empalme', 'splitter', 'olt'];
 /* la parte «de adentro» de la red: quien no tiene el permiso «redSplitters» (el técnico) no recibe los splitters ni la OLT, ni los puede cargar, editar o borrar */
 const RED_INTERNOS = ['splitter', 'olt'];
+/* Dirección de un punto del mapa, para completar el domicilio de un cliente que se mudó: se le pregunta a OpenStreetMap (Nominatim) desde el servidor.
+   Solo viajan las coordenadas, nunca nombres ni datos del cliente. Nominatim pide no pasar de 1 consulta por segundo y llevar un User-Agent que identifique la aplicación. */
+const GEO_BASE = 'https://nominatim.openstreetmap.org';
+const GEO_UA = 'YAPUR.NET-gestion/1.0 (proveedor de internet, Anatuya, Santiago del Estero, Argentina)';
 const RED_KEYS = ['tipo', 'nombre', 'lat', 'lng', 'puertos', 'padre', 'ref', 'notas', 'creado', 'mod', 'fibra', 'hilos', 'xtubo', 'pons', 'hacer', 'pelos', 'rel', 'salidas', 'iluminada'];
 /* solo de las botellas de empalme: qué fibra es, cuántos pelos tiene y de a cuántos por tubo, qué PON están vivos, qué hay que hacer y qué lleva cada pelo */
 const EMP_KEYS = ['fibra', 'hilos', 'xtubo', 'pons', 'hacer', 'pelos'];
@@ -1110,6 +1114,39 @@ export class YapurDB extends DurableObject {
       return p.cobrar || p.caja || p.editarClientes ? out : this.sinEstadoDePago(out);
     }
     return data;
+  }
+  /* Calle y barrio de unas coordenadas. Se recuerda lo ya consultado (7 días), se espera 1 segundo entre consulta y consulta a Nominatim y cada usuario tiene un tope por hora.
+     Si OpenStreetMap no contesta se devuelve {sin:true}: la app avisa y la dirección se escribe a mano. */
+  async geoDireccion(u, lat, lng) {
+    const p = effPerms(u);
+    if (u.role !== 'admin' && !p.ubicacion && !p.editarClientes && !p.altaCampo && !p.red) throw httpErr(403, 'Tu usuario no puede cargar ubicaciones.', 'permission_denied');
+    if (!isNum(lat) || !isNum(lng) || lat < -56 || lat > -21 || lng < -74 || lng > -53) throw httpErr(400, 'La ubicación no es válida (tiene que estar en Argentina).', 'bad_request');
+    const g = this.geoMem || (this.geoMem = { cache: new Map(), uso: new Map(), ult: 0 });
+    const key = lat.toFixed(4) + ',' + lng.toFixed(4), hit = g.cache.get(key);
+    if (hit && Date.now() - hit.t < 7 * 864e5) return hit.r;
+    const hora = Math.floor(Date.now() / 36e5), uso = g.uso.get(u.id);
+    if (uso && uso.h === hora && uso.n >= 60) throw httpErr(429, 'Hiciste muchas consultas de direcciones seguidas. Esperá un rato o escribila a mano.', 'rate_limited');
+    g.uso.set(u.id, uso && uso.h === hora ? { h: hora, n: uso.n + 1 } : { h: hora, n: 1 });
+    if (g.uso.size > 200) g.uso.clear();
+    const espera = g.ult + 1100 - Date.now();
+    if (espera > 0) await new Promise(r => setTimeout(r, espera));
+    g.ult = Date.now();
+    const base = String(this.env.GEO_MOCK || '').trim() || GEO_BASE;
+    let j = null;
+    try {
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 6000);
+      try {
+        const r = await fetch(base + '/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=es&lat=' + lat + '&lon=' + lng, { signal: ctl.signal, headers: { 'user-agent': GEO_UA, accept: 'application/json' } });
+        if (r.ok) j = await r.json();
+      } finally { clearTimeout(tm); }
+    } catch (e) { j = null; }
+    if (!isPlain(j)) return { sin: true };
+    const a = isPlain(j.address) ? j.address : {}, txt = (...ks) => { for (const k of ks) if (typeof a[k] === 'string' && a[k].trim()) return a[k].replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 80); return ''; };
+    const r = { calle: txt('road', 'pedestrian', 'footway', 'path', 'residential', 'cycleway', 'living_street'), numero: txt('house_number'), barrio: txt('neighbourhood', 'suburb', 'quarter', 'city_district', 'hamlet'), ciudad: txt('city', 'town', 'village', 'municipality') };
+    const out = r.calle || r.barrio || r.ciudad ? r : { vacio: true };
+    if (g.cache.size > 500) g.cache.clear();
+    g.cache.set(key, { t: Date.now(), r: out });
+    return out;
   }
   /* A quien no tiene «redSplitters» se le sacan los splitters y la OLT de lo que se le manda: el documento entero o el parche de una escritura.
      El parche de un punto que ya existe puede no traer el tipo (solo lo que cambió), así que en ese caso se mira el tipo en lo guardado. */
@@ -3832,6 +3869,10 @@ export class YapurDB extends DurableObject {
     if (p === '/api/mis-cobros' && m === 'GET') {
       const a = await this.needAuth(request);
       return send(200, this.misCobros(a.user, Math.max(1, Math.min(31, parseInt(url.searchParams.get('dias') || '7', 10) || 7))));
+    }
+    if (p === '/api/geo/direccion' && m === 'GET') {
+      const a = await this.needAuth(request);
+      return send(200, await this.geoDireccion(a.user, parseFloat(url.searchParams.get('lat')), parseFloat(url.searchParams.get('lng'))));
     }
     if (p === '/api/whatsapp' && m === 'GET') { await this.needAdmin(request); return send(200, this.waEstado()); }
     if (p === '/api/whatsapp/prueba' && m === 'POST') { await this.needAdmin(request); return send(200, await this.waPrueba(readBody(raw, 2e3))); }

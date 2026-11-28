@@ -75,7 +75,7 @@ async function openMigrar(id,destino){
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">${titulo}</button></div></form>`;
   openModal({title:titulo,html,onMount(el){
     bindNodoField(el,'mg');
-    const readGeo=bindGeoField(el);
+    const readGeo=bindGeoField(el,{dir:'mg-dir',loc:'mg-loc',desde:null,reemplazar:true});
     const readNap=conNap?bindNapField(el,c.id):()=>null;
     const v=i=>{const n=$('#'+i,el);return n?n.value.trim():'';};
     const mud=$('#mg-mud',el),mudw=$('#mg-mudw',el);
