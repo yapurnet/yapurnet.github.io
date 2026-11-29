@@ -3649,5 +3649,182 @@ document.addEventListener("DOMContentLoaded", () => {
   }, 5000);
   window.__favlSincronizarInstructores = sincronizar;   // para poder probarlo
 })();
+
+/* ===== Claves personales de examen en la página web =====
+   El instructor crea desde la app una clave por alumno (formato XXXX-XXXX-XXXX, de un solo uso). Acá el alumno la
+   escribe en «Acceso al examen»: la página se la manda al servicio de la escuela (el mismo que usa la app), que comprueba
+   que exista y no esté usada ni vencida, y recién cuando GitHub confirma el uso se abre el examen. Una clave ya usada,
+   vencida o anulada no sirve. Si el instructor activa «Exigir clave personal» en la app, el código del día deja de servir
+   también acá. Cualquier otro código (el del día) se valida como siempre. Dentro de la app no hace nada (ella ya lo hace). */
+(function(){
+  if (window.AndroidBridge) return;
+  var WORKER = 'https://favl.mauroyapur.workers.dev';
+  var SITE = 'https://yapurnet.github.io';
+  var K_REG = 'favlClavesRegWebV1', K_CANJE = 'favlCanjeWebV1', K_SERV = 'favlServicioCaidoWebV1';
+  var RE_CK = /^[A-HJKMNP-Z2-9]{12}$/;     // 12 caracteres sin I, L, O, 0, 1 (no se confunden al copiar)
+
+  function leer(k, def){ try { var v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? def : v; } catch (e) { return def; } }
+  function guardar(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function borrar(k){ try { localStorage.removeItem(k); } catch (e) {} }
+  function esperar(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  function normalizar(s){ return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function hashCk(c){ return sha256Hex('FAVL|' + c); }
+  function textoGate(t){ var e = document.getElementById('errorCodigoAcceso'); if (e) e.textContent = t || ''; }
+  function gateOcupado(si){
+    var i = document.getElementById('codigoAcceso'); if (i) i.disabled = !!si;
+    var b = document.querySelector('#gateAcceso button'); if (b) b.disabled = !!si;
+  }
+  function abrirExamen(){
+    var g = document.getElementById('gateAcceso'); if (g) g.style.display = 'none';
+    var pb = document.getElementById('progressBarContainer'); if (pb) pb.style.display = 'block';
+    var m = document.querySelector('main'); if (m) m.style.display = 'block';
+    try { document.getElementById('codigoAcceso').removeEventListener('keydown', onEnterCodigoAcceso); } catch (e) {}
+  }
+  // si el servicio tuvo un problema suyo hace poco, no se exige la clave personal: nadie queda afuera por una falla de la escuela
+  function servicioCaido(){ var t = leer(K_SERV, 0); return typeof t === 'number' && Date.now() - t < 30 * 60000; }
+
+  /* registro público de claves (solo hashes y fechas) */
+  function regGuardado(){ var r = leer(K_REG, null); return (r && Array.isArray(r.claves)) ? r : { exigir: false, claves: [], t: 0 }; }
+  var bajandoReg = null;
+  function bajarRegistro(maxMs){
+    var p = bajandoReg || (bajandoReg = fetch(SITE + '/favl-claves.json?x=' + Date.now(), { cache: 'no-store' })
+      .then(function(r){
+        if (r.status === 404) return { exigir: false, claves: [] };       // todavía no se creó ninguna clave
+        if (!r.ok) throw new Error('http');
+        return r.json();
+      })
+      .then(function(j){
+        if (!j || typeof j !== 'object' || !Array.isArray(j.claves)) throw new Error('formato');
+        var reg = { exigir: j.exigir === true, claves: [], t: Date.now() };
+        j.claves.slice(0, 600).forEach(function(k){
+          if (k && typeof k.h === 'string' && /^[0-9a-f]{64}$/.test(k.h)) reg.claves.push({ h: k.h, e: Number(k.e) || 0, u: Number(k.u) || 0 });
+        });
+        guardar(K_REG, reg);
+        return reg;
+      })
+      .then(function(r){ bajandoReg = null; return r; }, function(){ bajandoReg = null; return null; }));
+    return Promise.race([p, esperar(maxMs || 8000).then(function(){ return null; })]);
+  }
+
+  /* respuestas del servicio */
+  function errorHttp(status, texto){
+    var tipo = 'red';
+    if (status === 409) tipo = 'canje';                         // la clave no sirve (no existe, anulada, usada o vencida)
+    else if (status === 400 || status === 413) tipo = 'datos';
+    else if (status === 429 || status === 503) tipo = 'red';
+    else if (status >= 500 || status === 404 || status === 401) tipo = 'servicio';
+    return { tipo: tipo, status: status, texto: String(texto || '').slice(0, 220) };
+  }
+  function pedirCanje(codigo){
+    // text/plain evita la consulta previa de CORS; el servicio contesta { ok:true, num } o 409 con el motivo
+    return fetch(WORKER + '/canjear', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify({ codigo: codigo }), cache: 'no-store' })
+      .then(function(r){
+        if (r.status === 200) return r.json().then(function(j){
+          if (!j || typeof j.num !== 'number') throw errorHttp(500);
+          return { num: j.num };
+        }, function(){ throw errorHttp(500); });
+        return r.text().then(function(t){
+          var j = null; try { j = JSON.parse(t); } catch (e) {}
+          throw errorHttp(r.status, j && j.texto);
+        }, function(){ throw errorHttp(r.status); });
+      }, function(){ throw { tipo: 'red', status: 0 }; });
+  }
+  function consultar(num){
+    return fetch(WORKER + '/resultado/' + encodeURIComponent(num) + '?x=' + Date.now(), { cache: 'no-store' })
+      .then(function(r){ if (!r.ok) throw new Error('http'); return r.json(); })
+      .then(function(j){
+        if (j && /^(OK|REPETIDO|RECHAZADO)$/.test(j.estado)) return { tipo: j.estado, texto: String(j.texto || '').slice(0, 220) };
+        return null;
+      });
+  }
+
+  var canjeando = false;
+  async function canjear(cod){
+    if (canjeando) return;
+    canjeando = true;
+    var input = document.getElementById('codigoAcceso');
+    try {
+      var h = await hashCk(cod);
+      var prev = leer(K_CANJE, null), num = null;
+      if (prev && prev.h === h && typeof prev.num === 'number' && Date.now() - prev.t < 15 * 60000) {
+        num = prev.num;                       // misma clave en este navegador: se recupera el intento anterior (no se gasta otra vez)
+      } else {
+        var reg = regGuardado(), k = null, i;
+        for (i = 0; i < reg.claves.length; i++) if (reg.claves[i].h === h) k = reg.claves[i];
+        if (k && k.u > 0) { textoGate('Esta clave ya fue usada. Pedile una nueva a tu instructor.'); return; }
+        if (k && k.e > 0 && k.e <= Date.now()) { textoGate('Esta clave venció. Pedile una nueva a tu instructor.'); return; }
+      }
+      gateOcupado(true);
+      textoGate('Validando tu clave… puede tardar hasta 2 minutos. No cierres esta página.');
+      if (num == null) {
+        var r = await pedirCanje(cod);
+        borrar(K_SERV);                       // el servicio contestó: está andando
+        num = r.num;
+        guardar(K_CANJE, { h: h, num: num, t: Date.now() });
+      }
+      var inicio = Date.now(), res = null;
+      var tope = window.__favlCkTope || 240000, cada = window.__favlCkCada || 5000;
+      var primera = window.__favlCkPrimera != null ? window.__favlCkPrimera : 10000;
+      await esperar(primera);
+      while (true) {
+        try { res = await consultar(num); } catch (e) { res = null; }
+        if (res || Date.now() - inicio >= tope) break;
+        textoGate('Validando tu clave… (' + Math.round((Date.now() - inicio) / 1000) + ' s). Puede tardar hasta 2 minutos; no cierres esta página.');
+        await esperar(cada);
+      }
+      if (!res) { textoGate('GitHub está tardando más de lo normal. Esperá un momento y tocá «Ingresar» otra vez con la misma clave: no se pierde.'); return; }
+      if (res.tipo === 'RECHAZADO') {
+        borrar(K_CANJE);
+        textoGate(res.texto || 'La clave no es válida. Pedile una nueva a tu instructor.');
+        if (input) input.value = '';
+        return;
+      }
+      textoGate('');
+      abrirExamen();
+    } catch (e) {
+      var st = (e && e.status) || 0;
+      if (e && e.tipo === 'canje') {
+        // el servicio dice que la clave no sirve (no existe, anulada, usada o vencida): no se gastó nada
+        borrar(K_SERV); borrar(K_CANJE);
+        textoGate(e.texto || 'La clave no es válida. Pedile una nueva a tu instructor.');
+        if (input) input.value = '';
+      } else if (e && e.tipo === 'servicio') {
+        guardar(K_SERV, Date.now());          // el servicio tiene un problema: por un rato no se exige la clave personal
+        textoGate('No se pudo validar tu clave por un problema del servicio (no tuyo). Pedile a tu instructor el código del día e ingresalo acá.');
+      } else if (e && e.tipo === 'red' && (st === 429 || st === 503)) {
+        textoGate('Hay muchos intentos seguidos o el servicio está ocupado. Esperá un minuto y probá de nuevo: tu clave no se gastó.');
+      } else if (e && e.tipo === 'red') {
+        textoGate('Sin conexión con el servidor. Revisá tu internet y probá de nuevo: tu clave no se gastó.');
+      } else if (e && e.tipo === 'datos' && e.texto) {
+        textoGate(e.texto);
+      } else {
+        textoGate('No se pudo validar la clave. Probá de nuevo; si sigue igual, avisale a tu instructor.');
+      }
+    } finally {
+      canjeando = false; gateOcupado(false);
+      try { if (input && document.getElementById('gateAcceso').style.display !== 'none') input.focus(); } catch (e) {}
+    }
+  }
+
+  var validarOriginal = window.validarCodigoAcceso;
+  if (typeof validarOriginal === 'function') window.validarCodigoAcceso = async function(){
+    var input = document.getElementById('codigoAcceso');
+    var texto = String((input && input.value) || '');
+    if (canjeando) return;
+    if (!texto.trim()) return validarOriginal.apply(this, arguments);
+    var cod = normalizar(texto);
+    if (RE_CK.test(cod)) return canjear(cod);
+    // otro código (el del día o uno fijo): sirve salvo que el instructor haya pedido exigir la clave personal.
+    // Si no se puede consultar (sin internet) o el servicio falló hace poco, no se exige: nadie queda afuera por un problema técnico.
+    var reg = regGuardado();
+    if (!servicioCaido() && Date.now() - (reg.t || 0) > 2 * 60000) { var nueva = await bajarRegistro(2500); if (nueva) reg = nueva; }
+    if (!servicioCaido() && reg.exigir) {
+      textoGate('Para rendir necesitás tu clave personal (formato XXXX-XXXX-XXXX), que te da tu instructor.');
+      if (input) { input.value = ''; input.focus(); }
+      return;
+    }
+    return validarOriginal.apply(this, arguments);
+  };
+})();
 </script></body>
 </html>
