@@ -86,7 +86,7 @@ function consCardDatos(c){   /* lo que se sabe de este cliente: {sen, f, mb, pro
   return {sen,f,mb,prom,et};
 }
 const consCardLim=c=>{const d=c.estado!=='baja'?consCardDatos(c):null;return !!d&&/límite/.test(d.et);};   /* llega al límite de su plan: la misma regla de la pestaña Consumo */
-const consCardRx=rx=>String(Math.round(rx*10)/10).replace('.',',');
+const consCardRx=rx=>rx.toFixed(1).replace('.',',');   /* siempre con un decimal: -31,0 y no -31 */
 function consCardChips(c){
   const d=consCardDatos(c);if(!d)return '';
   return (d.sen?`<span class="chip bad">Señal ${consCardRx(d.sen.rx)} dBm</span>`:'')+d.et;
