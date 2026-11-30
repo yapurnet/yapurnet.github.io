@@ -55,6 +55,8 @@
 .item .t{font-weight:700;overflow-wrap:anywhere}
 .item .s{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .item .tags{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
+.item .cstat{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px;border-top:1px solid var(--line);padding-top:8px;margin-top:2px;font-variant-numeric:tabular-nums}
+.item .cstat .muted{font-size:12px}
 .item .side{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .empty{padding:34px 16px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--r);display:flex;flex-direction:column;gap:10px;align-items:center}
 .empty b{color:var(--ink);font-family:var(--f-display);font-size:17px}

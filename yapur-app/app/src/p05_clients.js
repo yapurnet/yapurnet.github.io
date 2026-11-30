@@ -47,7 +47,7 @@ function clientRow(c){
     <div class="side">${c.estado==='activo'?'':estChip(c)}</div>
     <div class="tags">${pl?`<span class="chip accent">${esc(pl.nombre)} · ${esc(planSpeed(pl))}</span>`:(extrasVis(c).length||!verPlanDe(c)?'':'<span class="chip warn">Sin plan</span>')}${extrasVis(c).map(s=>`<span class="chip info">${esc(s.nombre)}</span>`).join('')}
     ${c.tec?`<span class="chip">${esc(TECNOS[c.tec]||c.tec)}</span>`:''}${c.nap&&redName(c.nap)?`<span class="chip">${esc(redName(c.nap))}${c.napPuerto?' · p. '+esc(c.napPuerto):''}</span>`:''}
-    ${hasGeo(c)?'':'<span class="chip quiet">Sin ubicación</span>'}${instSaldoChip(c)}${cuentaChip(c)}${ctChip(c)}${billChip(c)}</div></button>`;
+    ${hasGeo(c)?'':'<span class="chip quiet">Sin ubicación</span>'}${instSaldoChip(c)}${cuentaChip(c)}${ctChip(c)}${billChip(c)}${consCardChips(c)}</div>${consCardLinea(c)}</button>`;
 }
 /* en la lista: el cliente que pagó solo una parte de la instalación */
 function instSaldoChip(c){
@@ -834,9 +834,12 @@ VIEWS.clientes={
   },
   update(){
     const seg=$('#cl-seg');if(!seg)return;
+    consCardPedir();   /* consumo de 7 días y señal de las ONU para las tarjetas (una vez, con caché) */
     /* IP en más de un cliente (no de baja): se informa acá, porque cortar a uno corta también al otro */
     const ipRep=can('editarClientes')||can('red')?ipsRepetidas():[],ipSet=new Set(ipRep.flatMap(r=>r.clientes.map(x=>x.id)));
     if(CL.estado==='iprep'&&!ipSet.size)CL.estado='todos';
+    const hayLim=consCardVe()&&!!CCARD.por&&[...S.clientes.values()].some(consCardLim),hayMala=can('red')&&!!CCARD.sen&&CCARD.sen.size>0;
+    if((CL.estado==='lim'&&!hayLim)||(CL.estado==='msen'&&!hayMala))CL.estado='todos';
     const fs=[['todos','Todos'],...(veEstado()?[['activo','Activos'],['suspendido','Suspendidos']]:[]),['pendiente','Por instalar'],['retirar','Equipos por retirar'],['nogeo','Sin ubicación']];
     if(veEstado())fs.push(['baja','Bajas']);
     if(can('red'))fs.push(['nonap','Sin caja NAP']);
@@ -846,12 +849,16 @@ VIEWS.clientes={
     if(can('caja')||can('cobrar'))fs.splice(4,0,['deuda','Con deuda'],['instsaldo','Saldo de instalación'],['dant','Deuda anterior'],['c1','Ciclo 1'],['c2','Ciclo 2']);
     if(veServicios())serviciosList().filter(s=>s.activo!==false).forEach(s=>fs.push(['sv:'+s.id,s.nombre]));
     if(ipSet.size)fs.push(['iprep','IP repetida ('+ipSet.size+')']);
+    if(hayLim)fs.push(['lim','Al límite del plan']);
+    if(hayMala)fs.push(['msen','Con mala señal']);
     seg.innerHTML=fs.map(([k,l])=>`<button type="button" data-f="${k}" aria-pressed="${CL.estado===k}">${l}</button>`).join('');
     const filt=c=>{
       if(CL.estado==='todos')return c.estado!=='baja'||bajaPend(c);   /* una baja con equipos sin retirar sigue en la lista hasta que se confirme */
       if(CL.estado==='retirar')return bajaPend(c);
       if(CL.estado==='iprep')return ipSet.has(c.id);
       if(CL.estado==='nogeo')return c.estado!=='baja'&&!hasGeo(c);
+      if(CL.estado==='lim')return consCardLim(c);
+      if(CL.estado==='msen')return c.estado!=='baja'&&!!CCARD.sen&&CCARD.sen.has(c.id);
       if(CL.estado==='sincontrato')return c.estado!=='baja'&&!ctVig(c.id)&&!ctRev(c.id);
       if(CL.estado==='conrevision')return !!ctRev(c.id);
       if(CL.estado==='sincargo')return !!c.sinCargo&&c.estado!=='baja';

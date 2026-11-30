@@ -61,6 +61,41 @@ function consHtml(d){
     <p class="small muted">La bajada es lo que descargó el cliente de internet y la subida lo que mandó. El pico es la velocidad más alta medida en un tramo de 5 minutos. La marca negra de la barra es el 90 % de la velocidad del plan. «Llega al límite» significa que en algún tramo usó el 90% o más de la velocidad de su plan.</p>`;
   return h;
 }
+/* ----- consumo y señal en la tarjeta del cliente (lista de Clientes) -----
+   Se pide una sola vez el resumen de 7 días y se renueva cada 10 minutos como mucho (el programa de la EMS lo actualiza una vez por hora);
+   se cruza con cada cliente por IP. La señal sale de la misma lectura que la app ya baja cada 15 minutos para la pestaña Señal: no suma pedidos. */
+const CCARD={por:null,next:0,pide:false,senPide:false,sen:null,senSrc:null};
+const consCardVe=()=>can('red')&&S.role!=='tecnico';   /* igual que la pestaña Consumo: el técnico no lo ve */
+function consCardPedir(){
+  const repintar=()=>{try{if(S.tab==='clientes'&&VIEWS.clientes)VIEWS.clientes.update();}catch(e){}};
+  if(consCardVe()&&!CCARD.pide&&Date.now()>=CCARD.next){
+    CCARD.pide=true;
+    NET.api('GET','/api/consumo?dias=7').then(d=>{
+      const m=new Map();for(const f of (d&&d.clientes)||[])if(f.ip&&f.dias)m.set(f.ip,f);
+      CCARD.por=m;CCARD.next=Date.now()+10*60e3;CCARD.pide=false;repintar();
+    }).catch(()=>{CCARD.next=Date.now()+60e3;CCARD.pide=false;});
+  }
+  if(can('red')&&!SENAL.d&&!CCARD.senPide){CCARD.senPide=true;senalCargar().then(repintar).catch(()=>{});}
+  if(CCARD.senSrc!==SENAL.d){CCARD.senSrc=SENAL.d;CCARD.sen=new Map(((SENAL.d&&SENAL.d.lista)||[]).filter(o=>o.cid&&o.rx!=null).map(o=>[o.cid,o]));}
+}
+function consCardDatos(c){   /* lo que se sabe de este cliente: {sen, f, mb, prom, et} (cada parte puede faltar) */
+  const sen=can('red')&&CCARD.sen?CCARD.sen.get(c.id)||null:null,f=consCardVe()&&CCARD.por&&c.ip?CCARD.por.get(c.ip)||null:null;
+  if(!sen&&!f)return null;
+  let mb=0,prom=0,et='';
+  if(f){const pl=c.planId?S.planes.get(c.planId):null;mb=pl?Number(pl.bajada)||0:0;prom=f.bi/f.dias;et=consEtiqueta({mb,pk:f.pk,dias:f.dias,prom});}
+  return {sen,f,mb,prom,et};
+}
+const consCardLim=c=>{const d=c.estado!=='baja'?consCardDatos(c):null;return !!d&&/límite/.test(d.et);};   /* llega al límite de su plan: la misma regla de la pestaña Consumo */
+const consCardRx=rx=>rx.toFixed(1).replace('.',',');   /* siempre con un decimal: -31,0 y no -31 */
+function consCardChips(c){
+  const d=consCardDatos(c);if(!d)return '';
+  return (d.sen?`<span class="chip bad">Señal ${consCardRx(d.sen.rx)} dBm</span>`:'')+d.et;
+}
+function consCardLinea(c){
+  const d=consCardDatos(c);if(!d||!d.f)return '';
+  const f=d.f;
+  return `<div class="cstat">${consSpark(f.u7)}<span><b>${fmtB(d.prom)}</b> por día</span></div>`;
+}
 async function consDetalle(k,nombre,mb){
   let r;try{r=await NET.api('GET','/api/consumo/cliente?'+(/^\d/.test(k)?'ip=':'n=')+encodeURIComponent(k));}catch(err){toast(err.message,'bad');return;}
   const dias=(r.dias||[]).slice().reverse(),fd=d=>d.slice(8)+'/'+d.slice(5,7);
