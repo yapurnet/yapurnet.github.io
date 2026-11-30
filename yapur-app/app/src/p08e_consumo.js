@@ -94,7 +94,7 @@ function consCardChips(c){
 function consCardLinea(c){
   const d=consCardDatos(c);if(!d||!d.f)return '';
   const f=d.f;
-  return `<div class="cstat">${consSpark(f.u7)}<span><b>${fmtB(d.prom)}</b> por día</span>${f.pk?`<span class="muted">pico ${Math.round(f.pk)}${d.mb?' de '+d.mb:''} Mbps</span>`:''}</div>`;
+  return `<div class="cstat">${consSpark(f.u7)}<span><b>${fmtB(d.prom)}</b> por día</span></div>`;
 }
 async function consDetalle(k,nombre,mb){
   let r;try{r=await NET.api('GET','/api/consumo/cliente?'+(/^\d/.test(k)?'ip=':'n=')+encodeURIComponent(k));}catch(err){toast(err.message,'bad');return;}

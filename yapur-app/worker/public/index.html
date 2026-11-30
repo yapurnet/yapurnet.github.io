@@ -8569,7 +8569,7 @@ function consCardChips(c){
 function consCardLinea(c){
   const d=consCardDatos(c);if(!d||!d.f)return '';
   const f=d.f;
-  return `<div class="cstat">${consSpark(f.u7)}<span><b>${fmtB(d.prom)}</b> por día</span>${f.pk?`<span class="muted">pico ${Math.round(f.pk)}${d.mb?' de '+d.mb:''} Mbps</span>`:''}</div>`;
+  return `<div class="cstat">${consSpark(f.u7)}<span><b>${fmtB(d.prom)}</b> por día</span></div>`;
 }
 async function consDetalle(k,nombre,mb){
   let r;try{r=await NET.api('GET','/api/consumo/cliente?'+(/^\d/.test(k)?'ip=':'n=')+encodeURIComponent(k));}catch(err){toast(err.message,'bad');return;}
@@ -8721,7 +8721,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='9199e23edf';
+const BUILD='4c934f007f';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

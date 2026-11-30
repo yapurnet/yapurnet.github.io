@@ -1,4 +1,4 @@
-# Lista de Clientes: cada tarjeta muestra el consumo de 7 días (mini-gráfico + GB por día + pico), avisos («Llega al límite de su plan», «Casi no usa»)
+# Lista de Clientes: cada tarjeta muestra el consumo de 7 días (mini-gráfico + GB por día), avisos («Llega al límite de su plan», «Casi no usa»)
 # y la mala señal de la ONU; hay filtros «Al límite del plan» y «Con mala señal». El técnico no ve el consumo (sí la señal, si ve la red). Chromium real contra workerd.
 import asyncio, sys, os, datetime
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'e2e_caidas.py'), encoding='utf-8').read().split('async def main')[0]
@@ -27,7 +27,7 @@ async def main():
         async def tarjeta(nombre): return pg.locator('#cl-list .item', has_text=nombre)
         fa = await tarjeta('Fabio Sosa'); tx = (await fa.inner_text()).replace('\n', ' ')
         check('Fabio: muestra cuánto baja por día', '26,3 GB por día' in tx, tx)
-        check('Fabio: muestra el pico contra su plan', 'pico 20 de 20 Mbps' in tx, tx)
+        check('la tarjeta no muestra el pico de velocidad (no hace falta)', 'pico' not in tx and 'Mbps' not in tx.replace('20/20 Mbps', ''), tx)
         check('Fabio: tiene el mini-gráfico de 7 días', await fa.locator('.cstat svg').count() == 1)
         check('Fabio: avisa que llega al límite de su plan', 'Llega al límite de su plan' in tx, tx)
         ana = await tarjeta('Ana Poca'); tx = (await ana.inner_text()).replace('\n', ' ')
