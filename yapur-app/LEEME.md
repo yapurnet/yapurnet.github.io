@@ -691,7 +691,10 @@ En **Señal** (debajo de la lista de mala señal) hay dos tarjetas nuevas, y en 
 - **Servidor:** tablas `cons_dia(k,d,bi,bo,pk)` y `cons_cli(k,n,ip)` (ESQUEMA_V '5'), se guardan 120 días. `GET /api/consumo?dias=` y `GET /api/consumo/cliente?ip=`: solo administración y quien ve la red; **el técnico no**.
 - **App:** pestaña **Consumo** (junto a Nodos): totales, consumo por red (10.20.4x.x), lista de clientes con promedio diario, pico y etiqueta «Llega al límite de su plan» (pico ≥ 90% de la bajada del plan, con 3 días o más de datos) o «Casi no usa». El cliente se une por IP.
 - **Supuesto a verificar:** que «bytes de entrada» de la cola es la bajada del cliente (en todas las colas de la prueba el valor de entrada es mucho mayor que el de salida). Si resultara al revés, se invierten las dos columnas en `consumo_mikrotik.py`.
-- Pruebas: `tests/test_olt.js`, `tests/e2e_consumo.py`.
+- **En la tarjeta del cliente (lista de Clientes):** abajo de las etiquetas, un mini-gráfico de los últimos 7 días, **cuánto baja por día** y el **pico** contra la velocidad del plan («26,3 GB por día · pico 20 de 20 Mbps»). Más las etiquetas «Llega al límite de su plan» / «Casi no usa» (mismas reglas que la pestaña) y **«Señal -29,5 dBm»** cuando la ONU está por debajo del umbral. Filtros nuevos arriba: **Al límite del plan** y **Con mala señal** (solo aparecen si hay alguno). Quién lo ve: el consumo, administración y quien ve la red (**el técnico no**: ni la línea ni el filtro ni el pedido al servidor); la señal, quien ve la red, también el técnico.
+  - **Cuántos pedidos gasta:** uno solo a `GET /api/consumo?dias=7` al abrir Clientes, que se renueva como mucho cada 10 minutos (el programa de la EMS lo actualiza una vez por hora); buscar o filtrar no vuelve a pedir. La señal sale de la lectura de `GET /api/olt` que la app ya baja cada 15 minutos (solo trae las ONU con mala señal), así que no suma pedidos. Si el servidor no contesta, la tarjeta queda como antes y se reintenta al minuto.
+  - El cliente se une por **IP**: un cliente sin IP, o cuya IP no esté en las colas del router, no muestra consumo.
+- Pruebas: `tests/test_olt.js`, `tests/e2e_consumo.py`, `tests/e2e_consumo_tarjeta.py`.
 
 ## «Leer ahora» (lectura inmediata de una ONU) (21/11)
 

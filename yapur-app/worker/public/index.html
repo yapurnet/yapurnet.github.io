@@ -109,6 +109,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .item .t{font-weight:700;overflow-wrap:anywhere}
 .item .s{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .item .tags{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
+.item .cstat{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px;border-top:1px solid var(--line);padding-top:8px;margin-top:2px;font-variant-numeric:tabular-nums}
+.item .cstat .muted{font-size:12px}
 .item .side{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .empty{padding:34px 16px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--r);display:flex;flex-direction:column;gap:10px;align-items:center}
 .empty b{color:var(--ink);font-family:var(--f-display);font-size:17px}
@@ -1392,7 +1394,7 @@ function clientRow(c){
     <div class="side">${c.estado==='activo'?'':estChip(c)}</div>
     <div class="tags">${pl?`<span class="chip accent">${esc(pl.nombre)} · ${esc(planSpeed(pl))}</span>`:(extrasVis(c).length||!verPlanDe(c)?'':'<span class="chip warn">Sin plan</span>')}${extrasVis(c).map(s=>`<span class="chip info">${esc(s.nombre)}</span>`).join('')}
     ${c.tec?`<span class="chip">${esc(TECNOS[c.tec]||c.tec)}</span>`:''}${c.nap&&redName(c.nap)?`<span class="chip">${esc(redName(c.nap))}${c.napPuerto?' · p. '+esc(c.napPuerto):''}</span>`:''}
-    ${hasGeo(c)?'':'<span class="chip quiet">Sin ubicación</span>'}${instSaldoChip(c)}${cuentaChip(c)}${ctChip(c)}${billChip(c)}</div></button>`;
+    ${hasGeo(c)?'':'<span class="chip quiet">Sin ubicación</span>'}${instSaldoChip(c)}${cuentaChip(c)}${ctChip(c)}${billChip(c)}${consCardChips(c)}</div>${consCardLinea(c)}</button>`;
 }
 /* en la lista: el cliente que pagó solo una parte de la instalación */
 function instSaldoChip(c){
@@ -2179,9 +2181,12 @@ VIEWS.clientes={
   },
   update(){
     const seg=$('#cl-seg');if(!seg)return;
+    consCardPedir();   /* consumo de 7 días y señal de las ONU para las tarjetas (una vez, con caché) */
     /* IP en más de un cliente (no de baja): se informa acá, porque cortar a uno corta también al otro */
     const ipRep=can('editarClientes')||can('red')?ipsRepetidas():[],ipSet=new Set(ipRep.flatMap(r=>r.clientes.map(x=>x.id)));
     if(CL.estado==='iprep'&&!ipSet.size)CL.estado='todos';
+    const hayLim=consCardVe()&&!!CCARD.por&&[...S.clientes.values()].some(consCardLim),hayMala=can('red')&&!!CCARD.sen&&CCARD.sen.size>0;
+    if((CL.estado==='lim'&&!hayLim)||(CL.estado==='msen'&&!hayMala))CL.estado='todos';
     const fs=[['todos','Todos'],...(veEstado()?[['activo','Activos'],['suspendido','Suspendidos']]:[]),['pendiente','Por instalar'],['retirar','Equipos por retirar'],['nogeo','Sin ubicación']];
     if(veEstado())fs.push(['baja','Bajas']);
     if(can('red'))fs.push(['nonap','Sin caja NAP']);
@@ -2191,12 +2196,16 @@ VIEWS.clientes={
     if(can('caja')||can('cobrar'))fs.splice(4,0,['deuda','Con deuda'],['instsaldo','Saldo de instalación'],['dant','Deuda anterior'],['c1','Ciclo 1'],['c2','Ciclo 2']);
     if(veServicios())serviciosList().filter(s=>s.activo!==false).forEach(s=>fs.push(['sv:'+s.id,s.nombre]));
     if(ipSet.size)fs.push(['iprep','IP repetida ('+ipSet.size+')']);
+    if(hayLim)fs.push(['lim','Al límite del plan']);
+    if(hayMala)fs.push(['msen','Con mala señal']);
     seg.innerHTML=fs.map(([k,l])=>`<button type="button" data-f="${k}" aria-pressed="${CL.estado===k}">${l}</button>`).join('');
     const filt=c=>{
       if(CL.estado==='todos')return c.estado!=='baja'||bajaPend(c);   /* una baja con equipos sin retirar sigue en la lista hasta que se confirme */
       if(CL.estado==='retirar')return bajaPend(c);
       if(CL.estado==='iprep')return ipSet.has(c.id);
       if(CL.estado==='nogeo')return c.estado!=='baja'&&!hasGeo(c);
+      if(CL.estado==='lim')return consCardLim(c);
+      if(CL.estado==='msen')return c.estado!=='baja'&&!!CCARD.sen&&CCARD.sen.has(c.id);
       if(CL.estado==='sincontrato')return c.estado!=='baja'&&!ctVig(c.id)&&!ctRev(c.id);
       if(CL.estado==='conrevision')return !!ctRev(c.id);
       if(CL.estado==='sincargo')return !!c.sinCargo&&c.estado!=='baja';
@@ -8527,6 +8536,41 @@ function consHtml(d){
     <p class="small muted">La bajada es lo que descargó el cliente de internet y la subida lo que mandó. El pico es la velocidad más alta medida en un tramo de 5 minutos. La marca negra de la barra es el 90 % de la velocidad del plan. «Llega al límite» significa que en algún tramo usó el 90% o más de la velocidad de su plan.</p>`;
   return h;
 }
+/* ----- consumo y señal en la tarjeta del cliente (lista de Clientes) -----
+   Se pide una sola vez el resumen de 7 días y se renueva cada 10 minutos como mucho (el programa de la EMS lo actualiza una vez por hora);
+   se cruza con cada cliente por IP. La señal sale de la misma lectura que la app ya baja cada 15 minutos para la pestaña Señal: no suma pedidos. */
+const CCARD={por:null,next:0,pide:false,senPide:false,sen:null,senSrc:null};
+const consCardVe=()=>can('red')&&S.role!=='tecnico';   /* igual que la pestaña Consumo: el técnico no lo ve */
+function consCardPedir(){
+  const repintar=()=>{try{if(S.tab==='clientes'&&VIEWS.clientes)VIEWS.clientes.update();}catch(e){}};
+  if(consCardVe()&&!CCARD.pide&&Date.now()>=CCARD.next){
+    CCARD.pide=true;
+    NET.api('GET','/api/consumo?dias=7').then(d=>{
+      const m=new Map();for(const f of (d&&d.clientes)||[])if(f.ip&&f.dias)m.set(f.ip,f);
+      CCARD.por=m;CCARD.next=Date.now()+10*60e3;CCARD.pide=false;repintar();
+    }).catch(()=>{CCARD.next=Date.now()+60e3;CCARD.pide=false;});
+  }
+  if(can('red')&&!SENAL.d&&!CCARD.senPide){CCARD.senPide=true;senalCargar().then(repintar).catch(()=>{});}
+  if(CCARD.senSrc!==SENAL.d){CCARD.senSrc=SENAL.d;CCARD.sen=new Map(((SENAL.d&&SENAL.d.lista)||[]).filter(o=>o.cid&&o.rx!=null).map(o=>[o.cid,o]));}
+}
+function consCardDatos(c){   /* lo que se sabe de este cliente: {sen, f, mb, prom, et} (cada parte puede faltar) */
+  const sen=can('red')&&CCARD.sen?CCARD.sen.get(c.id)||null:null,f=consCardVe()&&CCARD.por&&c.ip?CCARD.por.get(c.ip)||null:null;
+  if(!sen&&!f)return null;
+  let mb=0,prom=0,et='';
+  if(f){const pl=c.planId?S.planes.get(c.planId):null;mb=pl?Number(pl.bajada)||0:0;prom=f.bi/f.dias;et=consEtiqueta({mb,pk:f.pk,dias:f.dias,prom});}
+  return {sen,f,mb,prom,et};
+}
+const consCardLim=c=>{const d=c.estado!=='baja'?consCardDatos(c):null;return !!d&&/límite/.test(d.et);};   /* llega al límite de su plan: la misma regla de la pestaña Consumo */
+const consCardRx=rx=>String(Math.round(rx*10)/10).replace('.',',');
+function consCardChips(c){
+  const d=consCardDatos(c);if(!d)return '';
+  return (d.sen?`<span class="chip bad">Señal ${consCardRx(d.sen.rx)} dBm</span>`:'')+d.et;
+}
+function consCardLinea(c){
+  const d=consCardDatos(c);if(!d||!d.f)return '';
+  const f=d.f;
+  return `<div class="cstat">${consSpark(f.u7)}<span><b>${fmtB(d.prom)}</b> por día</span>${f.pk?`<span class="muted">pico ${Math.round(f.pk)}${d.mb?' de '+d.mb:''} Mbps</span>`:''}</div>`;
+}
 async function consDetalle(k,nombre,mb){
   let r;try{r=await NET.api('GET','/api/consumo/cliente?'+(/^\d/.test(k)?'ip=':'n=')+encodeURIComponent(k));}catch(err){toast(err.message,'bad');return;}
   const dias=(r.dias||[]).slice().reverse(),fd=d=>d.slice(8)+'/'+d.slice(5,7);
@@ -8677,7 +8721,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='cbbfa229b6';
+const BUILD='bc33e15e58';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
