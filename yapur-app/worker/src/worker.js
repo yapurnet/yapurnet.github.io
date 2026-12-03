@@ -1589,6 +1589,9 @@ export class YapurDB extends DurableObject {
     this.clearFail(key);
     const b = readBody(raw, 9e5), lect = Array.isArray(b.lect) ? b.lect : [];
     if (lect.length > 8000) throw httpErr(413, 'Demasiadas ONU en una tanda.', 'quota_exceeded');
+    /* «Leer ahora»: si el lector no pudo leer una ONU lo avisa acá, y la app se lo dice al técnico enseguida en vez de hacerlo esperar 60 s */
+    const fallo = Array.isArray(b.fallo) ? b.fallo.slice(0, 20) : [];
+    if (fallo.length) { this.oltFalloGuardar(fallo); if (!lect.length && !Array.isArray(b.mapa)) return { ok: true, guardadas: 0, fallos: fallo.length }; }
     const ts = Date.now(), num = v => { const n = typeof v === 'string' ? parseFloat(v.replace(',', '.')) : v; return typeof n === 'number' && isFinite(n) && n > -60 && n < 30 ? Math.round(n * 100) / 100 : null; };
     let n = 0, mapaN = null;
     const igual = (a, b) => (a == null && b == null) || (a != null && b != null && Math.abs(a - b) < 0.3), prev = new Map(this.q('SELECT k, rx, tx, est, port, name, ts FROM onus').map(r => [r.k, r]));
@@ -1597,16 +1600,23 @@ export class YapurDB extends DurableObject {
         if (!isPlain(x)) continue;
         const k = String(x.sn || x.mac || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
         if (k.length < 6) continue;
-        const rx = num(x.rx), tx = num(x.tx), est = String(x.est || '').toLowerCase().slice(0, 12), port = String(x.port || '').slice(0, 20), name = String(x.name || '').slice(0, 40), p0 = prev.get(k);
+        const rx = num(x.rx), tx = num(x.tx), est = String(x.est || '').toLowerCase().slice(0, 12), port = String(x.port || '').slice(0, 20), p0 = prev.get(k),
+          name = x.name === undefined && p0 && p0.est !== 'manual' ? p0.name : String(x.name || '').slice(0, 40);   /* una lectura suelta («Leer ahora») no trae el nombre: se conserva el que ya tenía */
         /* plan gratis: solo se escribe la ONU si algo cambió (potencia más de 0,3 dB, estado, puerto o nombre) o si su lectura guardada ya tiene más de 30 minutos */
         if (!(p0 && p0.est !== 'manual' && p0.est === est && p0.port === port && p0.name === name && igual(p0.rx, rx) && igual(p0.tx, tx) && ts - p0.ts < 30 * 6e4)) this.sql.exec('INSERT OR REPLACE INTO onus(k,rx,tx,est,port,name,ts) VALUES(?,?,?,?,?,?,?)', k, rx, tx, est, port, name, ts);
         n++;
+      }
+      /* una ONU recién instalada que «Leer ahora» encontró en la OLT: se anota su puerto en el mapa sin esperar la lectura completa (así se puede vincular y leer enseguida) */
+      if (lect.length <= 20 && !Array.isArray(b.mapa)) {
+        const mp = this.oltMapa(); let cambio = false;
+        for (const x of lect) { if (!isPlain(x)) continue; const k = String(x.sn || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24), pt = String(x.port || ''); if (k.length >= 6 && /^\d+\/\d+$/.test(pt) && mp[k] !== pt && Object.keys(mp).length < 3000) { mp[k] = pt; cambio = true; } }
+        if (cambio) this.sql.exec('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', 'oltmapa', JSON.stringify(mp));
       }
       this.sql.exec("DELETE FROM onus WHERE (est<>'manual' AND ts<?) OR ts<?", ts - 3 * 864e5, ts - 30 * 864e5);
       /* el lector manda también la lista completa de ONU que la OLT tiene hoy (serie → puerto/ID): las altas y bajas se reflejan solas */
       if (Array.isArray(b.mapa) && b.mapa.length >= 50 && b.mapa.length <= 3000) { const r = this.oltMapaGuardar({ lista: b.mapa }); mapaN = r.onus; }
       if (mapaN !== null && Array.isArray(b.off)) this.caidasONU(ts, b.mapa, b.off);
-      c.visto = ts; this.oltSave(c);
+      if (lect.length > 20 || Array.isArray(b.mapa)) { c.visto = ts; this.oltSave(c); }   /* «visto» es la última lectura completa: una lectura suelta de «Leer ahora» no la tapa (ni gasta una escritura) */
     });
     /* las ONU nuevas se vinculan solas cuando el nombre que tienen en la OLT es el mismo que el del cliente (nunca si hay duda) */
     let auto = 0; try { if (mapaN !== null) auto = this.oltAuto({ aplicar: true }).seguras; } catch (e) { /* una falla de la vinculación no tiene que perder las lecturas */ }
@@ -1792,18 +1802,45 @@ export class YapurDB extends DurableObject {
   /* ----- «Leer ahora»: un técnico en el poste pide la potencia de una ONU sin esperar la ronda de 10 minutos. El pedido queda en meta('oltped');
      el programa del contenedor consulta cada pocos segundos (GET /api/olt/pedidos con el token), lee solo esa ONU y manda la lectura como cualquier otra ----- */
   oltPedidosRaw() { const r = this.q1("SELECT v FROM meta WHERE k='oltped'"); try { const m = r ? JSON.parse(r.v) : {}; return isPlain(m) ? m : {}; } catch (e) { return {}; } }
+  /* fallos de lectura que avisó el lector (clave = serie, o «Q» + final de la serie si el cliente no tiene ONU cargada); duran 5 minutos */
+  oltFalloRaw() { const r = this.q1("SELECT v FROM meta WHERE k='oltfallo'"); try { const m = r ? JSON.parse(r.v) : {}; return isPlain(m) ? m : {}; } catch (e) { return {}; } }
+  oltFalloGuardar(lista) {
+    const m = this.oltFalloRaw(), ahora = Date.now(), MOTIVOS = ['sin-potencia', 'no-esta', 'ambigua', 'olt'];
+    for (const k of Object.keys(m)) if (!(m[k].ts > ahora - 300e3)) delete m[k];
+    for (const x of lista) {
+      if (!isPlain(x)) continue;
+      const k = String(x.k || x.sn || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 26), motivo = MOTIVOS.includes(x.motivo) ? x.motivo : 'sin-potencia';
+      if (k.length >= 4) m[k] = { ts: ahora, motivo };
+    }
+    const ks = Object.keys(m); if (ks.length > 40) for (const k of ks.slice(0, ks.length - 40)) delete m[k];
+    this.sql.exec('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', 'oltfallo', JSON.stringify(m));
+  }
+  /* ¿el programa del contenedor que atiende «Leer ahora» está consultando? (se anota en memoria, sin escribir en la base). null = recién arrancó el servidor, todavía no se sabe */
+  oltLectorEstado() {
+    const ahora = Date.now(), vivo = Number(this.env.LECTOR_VIVO_MS) || 75e3; this.PED_T0 = this.PED_T0 || ahora;   /* 75 s: el lector puede estar un rato ocupado buscando una ONU nueva */
+    const v = this.PED_VISTO || null;
+    if (v) return { en_linea: ahora - v < vivo, hace: Math.round((ahora - v) / 1000) };
+    return ahora - this.PED_T0 > vivo ? { en_linea: false, hace: null } : { en_linea: null, hace: null };
+  }
   oltLeerAhora(u, b) {
     this.oltPermiso(u);
     const c = this.oltClienteDe(String(b.cid || ''));
     if (!c) throw httpErr(404, 'No se encontró el cliente.');
-    const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), sn = this.oltSnDe(c), port = String(this.oltMapa()[sn] || '');
-    if (!sn || !/^\d+\/\d+$/.test(port)) throw httpErr(400, 'Este cliente no tiene la ONU vinculada: no se puede leer.');
+    const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), mapa = this.oltMapa(), sn = this.oltSnDe(c, mapa), q = norm(b.q);
+    let key, port = '';
+    if (sn) {
+      const o = this.q1('SELECT port FROM onus WHERE k=?', sn);
+      port = String(mapa[sn] || (o && o.port) || ''); if (!/^\d+\/\d+$/.test(port)) port = '';   /* sin puerto conocido (ONU nueva): el lector la busca por la serie */
+      key = sn;
+    } else if (q.length >= 4) key = 'Q' + q;
+    else throw httpErr(400, 'Este cliente no tiene la ONU vinculada: escribí los últimos caracteres de la serie de la ONU.');
     const ped = this.oltPedidosRaw(), ahora = Date.now();
     for (const k of Object.keys(ped)) if (!(ped[k].ts > ahora - 120e3)) delete ped[k];
-    if (Object.keys(ped).length >= 20 && !ped[sn]) throw httpErr(429, 'Hay muchas lecturas pidiéndose a la vez. Probá en unos segundos.', 'resource_exhausted');
-    if (!ped[sn] || ped[sn].ts < ahora - 4e3) ped[sn] = { port, ts: ahora };
+    if (Object.keys(ped).length >= 20 && !ped[key]) throw httpErr(429, 'Hay muchas lecturas pidiéndose a la vez. Probá en unos segundos.', 'resource_exhausted');
+    if (!ped[key] || ped[key].ts < ahora - 4e3) ped[key] = sn ? { sn, port, ts: ahora } : { q, port: '', ts: ahora };
     this.sql.exec('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', 'oltped', JSON.stringify(ped));
-    return { ok: true, desde: ahora, sn, port };
+    const fl = this.oltFalloRaw(); if (fl[key]) { delete fl[key]; this.sql.exec('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', 'oltfallo', JSON.stringify(fl)); }
+    return { ok: true, desde: ahora, sn: sn || null, port, buscando: !port, lector: this.oltLectorEstado() };
   }
   async oltPedidos(request) {
     const ip = this.clientIp(request), key = 'olt|' + ip;
@@ -1811,9 +1848,10 @@ export class YapurDB extends DurableObject {
     const tk = String((request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')).trim(), c = this.oltRaw();
     if (!c.th || !tk || !safeEq(await sha(tk), c.th)) { this.addFail(key, 8); throw httpErr(401, 'Token inválido.', 'unauthenticated'); }
     this.clearFail(key);
+    this.PED_VISTO = Date.now(); this.PED_T0 = this.PED_T0 || this.PED_VISTO;
     const r = this.q1("SELECT v FROM meta WHERE k='oltped'");
     if (!r) return { p: [] };
-    const ped = this.oltPedidosRaw(), ahora = Date.now(), p = Object.entries(ped).filter(([, x]) => x && x.ts > ahora - 120e3).map(([sn, x]) => ({ sn, port: x.port }));
+    const ped = this.oltPedidosRaw(), ahora = Date.now(), p = Object.entries(ped).filter(([, x]) => x && x.ts > ahora - 120e3).map(([k, x]) => ({ k, sn: x.sn || '', q: x.q || '', port: x.port || '' }));
     this.sql.exec("DELETE FROM meta WHERE k='oltped'");
     return { p };
   }
@@ -1909,7 +1947,7 @@ export class YapurDB extends DurableObject {
     return null;
   }
   oltPermiso(u) { if (u.role !== 'admin' && !effPerms(u).ubicacion && !effPerms(u).red) throw httpErr(403, 'Tu usuario no puede ver ni cargar la señal de la ONU.', 'permission_denied'); }
-  oltCliente(u, cid) {
+  oltCliente(u, cid, q) {
     this.oltPermiso(u);
     const c = this.oltClienteDe(String(cid || ''));
     if (!c) throw httpErr(404, 'No se encontró el cliente.');
@@ -1917,8 +1955,9 @@ export class YapurDB extends DurableObject {
     const mapa = this.oltMapa(), sn = this.oltSnDe(c, mapa);
     const l1 = sn ? this.q1('SELECT * FROM onus WHERE k=?', sn) : null, l2 = this.q1('SELECT * FROM onus WHERE k=?', 'CLI' + c.id);
     const o = l1 && l2 ? (l1.ts >= l2.ts ? l1 : l2) : (l1 || l2);
-    const hist = sn ? this.histONU(sn) : null;
-    return { umbral: cfg.umbral, sn: sn || null, port: (o && o.port && o.est !== 'manual' ? o.port : '') || (sn && mapa[sn]) || '', rx: o ? o.rx : null, est: o ? o.est : '', ts: o ? o.ts : null, manual: !!(o && o.est === 'manual'), por: o && o.est === 'manual' ? o.name : '', hist };
+    const hist = sn ? this.histONU(sn) : null, fl = this.oltFalloRaw(), qq = norm(q), fx = sn ? fl[sn] : (qq.length >= 4 ? fl['Q' + qq] : null);
+    const hit = !sn && qq.length >= 4 ? Object.keys(mapa).filter(k => k.endsWith(qq)) : [];   /* la ONU que el técnico está buscando por el final de la serie, si ya apareció */
+    return { fallo: fx && fx.ts > Date.now() - 300e3 ? { ts: fx.ts, motivo: fx.motivo } : null, hallada: hit.length === 1 ? { sn: hit[0], port: mapa[hit[0]] || '' } : null, umbral: cfg.umbral, sn: sn || null, port: (o && o.port && o.est !== 'manual' ? o.port : '') || (sn && mapa[sn]) || '', rx: o ? o.rx : null, est: o ? o.est : '', ts: o ? o.ts : null, manual: !!(o && o.est === 'manual'), por: o && o.est === 'manual' ? o.name : '', hist };
   }
   /* caídas de una ONU en los últimos 14 días: cuántas, cuánto tiempo en total, las últimas y si está caída ahora */
   histONU(sn) {
@@ -1966,7 +2005,7 @@ export class YapurDB extends DurableObject {
     const mala = lista.filter(o => o.rx != null && o.rx < cfg.umbral).sort((a, b) => a.rx - b.rx);
     const sin = lista.filter(o => !o.cid);
     const nom = new Map(this.q("SELECT k, name FROM onus").map(o => [o.k, o.name]));
-    return { umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
+    return { lector: this.oltLectorEstado(), umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
       sin: u.role === 'tecnico' ? [] : sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, rx: o.rx, port: o.port, name: nom.get(o.k) || '' })).sort((x, y) => (x.name || '~').localeCompare(y.name || '~')) };
   }
 
@@ -3989,7 +4028,7 @@ export class YapurDB extends DurableObject {
     if (p === '/api/olt/pedidos' && m === 'GET') return send(200, await this.oltPedidos(request));
     if (p === '/api/olt/medida' && m === 'POST') return send(200, this.oltMedida((await this.needAuth(request)).user, readBody(raw, 500)));
     { const mm = p.match(/^\/api\/olt\/sugerir\/([A-Za-z0-9_-]{1,40})$/); if (mm && m === 'GET') return send(200, this.oltSugerir((await this.needAuth(request)).user, mm[1])); }
-    { const mm = p.match(/^\/api\/olt\/cliente\/([A-Za-z0-9_-]{1,40})$/); if (mm && m === 'GET') return send(200, this.oltCliente((await this.needAuth(request)).user, mm[1])); }
+    { const mm = p.match(/^\/api\/olt\/cliente\/([A-Za-z0-9_-]{1,40})$/); if (mm && m === 'GET') return send(200, this.oltCliente((await this.needAuth(request)).user, mm[1], url.searchParams.get('q'))); }
     if (p === '/api/olt/config' && m === 'PUT') { await this.needAdmin(request); return send(200, this.oltConfig(readBody(raw, 500))); }
     if (p === '/api/olt/token' && m === 'POST') { await this.needAdmin(request); return send(200, await this.oltToken()); }
     if (p === '/api/ventas' && m === 'GET') { await this.needVentas(request); return send(200, { ventas: this.ventasLista(), pv2: this.arcaCfg().pv2 || null }); }
