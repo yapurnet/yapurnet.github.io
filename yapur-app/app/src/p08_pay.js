@@ -182,12 +182,17 @@ function abrirWhatsAppWeb(url){
   NET.openExternal(url);return false;
 }
 function mandarReciboWA(ev,d,tel,href){
-  const via=reciboVia(),afuera=()=>NET.openExternal(href);
-  if(!via){if(window.YapurApp){ev.preventDefault();afuera();}return;}   /* sin imagen posible: el enlace con el texto del recibo (en el APK lo abre el puente) */
-  ev.preventDefault();
   const nombre='Recibo-'+(d.anulado?'ANULADO-':'')+String(d.nro).replace(/[^A-Za-z0-9_-]/g,'')+'.png',cap=(d.anulado?'RECIBO ANULADO (sin validez) ':'Recibo ')+d.nro+' · '+(d.cliente.nombre||'')+' · '+fmtMoney(d.total);   /* el texto que acompaña la imagen dice a nombre de quién es: el abonado */
+  mandarImagenWA(ev,tel,href,nombre,cap,()=>receiptCanvas(d));
+}
+/* manda una imagen (recibo o factura) por WhatsApp según dónde esté la app; hacerCanvas devuelve el canvas o una promesa de él.
+   Si no se puede, se abre el enlace de WhatsApp con el texto (href) y no se pierde el envío. */
+function mandarImagenWA(ev,tel,href,nombre,cap,hacerCanvas){
+  const via=reciboVia(),afuera=()=>NET.openExternal(href);
+  if(!via){if(window.YapurApp){ev.preventDefault();afuera();}return;}   /* sin imagen posible: el enlace con el texto (en el APK lo abre el puente) */
+  ev.preventDefault();
+  const seguir=cv=>{
   try{
-    const cv=receiptCanvas(d);
     if(via==='nativo'){
       const r=String(window.YapurApp.shareImage(nombre,cv.toDataURL('image/png').split(',')[1],waNumber(tel),cap)||'');
       if(r!=='ok'){toast(r||'No se pudo abrir WhatsApp','bad');afuera();}
@@ -206,6 +211,8 @@ function mandarReciboWA(ev,d,tel,href){
       }catch(err){if(err&&err.name==='AbortError')return;afuera();}
     },'image/png');
   }catch(err){afuera();}
+  };
+  try{const r=hacerCanvas();if(r&&typeof r.then==='function')r.then(seguir,afuera);else seguir(r);}catch(err){afuera();}
 }
 /* al imprimir, el recibo entra en media hoja A4 (210 × 148 mm): se imprime arriba y la hoja se corta al medio */
 const RC_PRINT_CSS='@page{size:A4 portrait;margin:8mm 10mm}html,body{margin:0;background:#fff}.rc{max-width:none;width:100%;font-size:9pt;line-height:1.2;border-color:#000}.rc .h{display:flex;padding:4px 8px}.rc .h b{font-size:12pt}.rc .tt,.rc .nv{margin-top:0}.rc .tt{text-align:center}.rc .nv{text-align:right;font-size:8pt}.rc .b{padding:3px 8px}.rc .b div{margin:0}.rc th,.rc td{padding:1.5px 6px}.rc td{font-size:9pt}.rc th{font-size:7.5pt}.rc .cp{display:table-cell}.rc .w1{width:7%}.rc .w2{width:15%}.rc .w3{width:14%}.rc .tot{padding:4px 8px;font-size:11pt}.rc .al{padding:4px 8px;font-size:8.5pt}.rc .al div{margin:0}';
