@@ -30,6 +30,7 @@
 .chip.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent}
 .chip.warn{background:var(--warn-soft);color:var(--warn);border-color:transparent}
 .chip.bad{background:var(--bad-soft);color:var(--bad);border-color:transparent}
+.aviso{padding:8px 11px;border-radius:10px;font-size:13px;font-weight:600;line-height:1.4;background:var(--bad-soft);color:var(--bad)}   /* aviso de varias líneas (el chip no corta renglones) */
 .chip.info{background:var(--info-soft);color:var(--info);border-color:transparent}
 .chip.accent{background:var(--accent-soft);color:var(--accent);border-color:transparent}
 .tec-hu{margin-top:6px}.tec-hu summary{cursor:pointer;color:var(--warn);font-weight:600}.tec-hu ul{margin:6px 0 0}

@@ -60,6 +60,7 @@ VIEWS.senal={
     const viejo=d.visto&&Date.now()-d.visto>14*36e5,tec=S.role==='tecnico';   /* al técnico no se le muestran totales: solo las que tienen mala señal */
     let h=`<div class="card"><p>${d.visto?`Última lectura de la OLT: <b>${senalHace(d.visto)}</b>.${tec?'':' '+d.total+' ONU leídas.'}`:'Todavía no llegó ninguna lectura de la OLT.'}</p>
       ${viejo?'<p class="chip bad">Hace más de 14 horas que no llega ninguna lectura: revisá el lector.</p>':''}
+      ${tec||!d.lector||d.lector.en_linea==null?'':d.lector.en_linea?`<p class="small muted">«Leer ahora»: el lector del servidor está en línea (última consulta hace ${senalSeg(d.lector.hace)}).</p>`:`<p class="aviso">«Leer ahora»: el lector del servidor no está consultando${d.lector.hace!=null?' desde hace '+senalSeg(d.lector.hace):''}. Los técnicos no reciben lecturas: revisá el servicio <span class="mono">yapur-pedidos</span> del contenedor.</p>`}
       <p class="small muted">Se avisa cuando una ONU recibe <b>peor que ${d.umbral} dBm</b> (por ejemplo -29). Una potencia mejor, como -20, está bien.${d.sinCliente&&!tec?` ${d.sinCliente} ONU leídas no coinciden con ningún cliente (revisá la serie o MAC cargada en su ficha).`:''}</p></div>`;
     if(d.visto){
       h+=d.lista.length?`<h3>Con mala señal (${d.lista.length})</h3><div class="list">${d.lista.map(o=>`<div class="card sn-row" data-cid="${esc(o.cid||'')}"><div class="between"><b>${esc(o.cn||'ONU sin cliente')}</b><span class="chip bad">${o.rx} dBm</span></div><div class="small muted">${o.cd?esc(o.cd)+' · ':''}${o.port?'Puerto '+esc(o.port)+' · ':''}<span class="mono">${esc(o.k)}</span>${o.est?' · '+esc(o.est):''}</div></div>`).join('')}</div>`
@@ -94,6 +95,38 @@ VIEWS.senal={
   }
 };
 
+/* «Leer ahora» de una ONU ya cargada, o «buscarla» en la OLT cuando es nueva (se la encuentra por el final de su serie): pide la lectura y espera el resultado.
+   Cualquier falla se muestra en segundos (ONU apagada, serie que no está, lector de la OLT desconectado) en vez de dejar al técnico esperando. Devuelve la ficha de señal con la lectura nueva, o null. */
+const SENAL_FALLO={
+  'no-esta':'La OLT no tiene ninguna ONU con esa serie. Revisá la serie de la etiqueta (o la de «Equipo» en la ficha) y que la ONU esté encendida y conectada.',
+  'ambigua':'Hay más de una ONU que termina así. Escribí más caracteres de la serie.',
+  'sin-potencia':'La OLT ve la ONU pero no recibe su señal: está apagada, sin fibra o desconectada. Revisá el equipo y la fibra en el domicilio.',
+  'olt':'La OLT no contestó en este momento. Probá de nuevo; si sigue igual avisale a la oficina.'};
+const senalSeg=s=>s==null?'':s<90?s+' s':s<5400?Math.round(s/60)+' min':Math.round(s/3600)+' h';
+async function senalLeerAhora(id,box,{btn,st,q}){
+  const msg=(txt,mal)=>{st.className=mal?'small aviso':'small';st.textContent=txt;};
+  btn.disabled=true;msg('Pidiendo la lectura…');
+  try{
+    const r=await NET.api('POST','/api/olt/leer-ahora',{cid:id,q:q||undefined});
+    if(r.lector&&r.lector.en_linea===false){msg('El lector de la OLT no está conectado'+(r.lector.hace!=null?' (última consulta hace '+senalSeg(r.lector.hace)+')':'')+'. Avisale a la oficina. Mientras tanto medí con el medidor y cargá la medida a mano.',true);return null;}
+    const t0=Date.now(),tope=(r.buscando?90:60)*1000;
+    while(Date.now()-t0<tope){
+      await new Promise(res=>setTimeout(res,1500));
+      if(!box.isConnected)return null;
+      msg((r.buscando?'Buscando la ONU en la OLT… ':'Leyendo la ONU… ')+Math.round((Date.now()-t0)/1000)+' s');
+      let n=await NET.api('GET','/api/olt/cliente/'+encodeURIComponent(id)+(q?'?q='+encodeURIComponent(q):''));
+      if(n.fallo&&n.fallo.ts>=r.desde){msg(SENAL_FALLO[n.fallo.motivo]||SENAL_FALLO['sin-potencia'],true);return null;}
+      if(q&&n.hallada){   /* la encontró: se la vincula a este cliente y se trae la lectura */
+        await NET.api('POST','/api/olt/vincular',{cid:id,q});
+        n=await NET.api('GET','/api/olt/cliente/'+encodeURIComponent(id));
+      }
+      if(n.ts>=r.desde&&n.rx!=null&&!n.manual)return n;
+    }
+    msg('No llegó la lectura. Puede ser que la ONU esté apagada o que el lector de la OLT no esté conectado. Probá de nuevo y, si sigue igual, avisale a la oficina.',true);
+    return null;
+  }catch(err){msg(err.message,true);return null;}
+  finally{btn.disabled=false;}
+}
 /* ----- el técnico en el cliente: ver la última potencia de su ONU y cargar la que midió (EMS o medidor) ----- */
 async function openSenalCliente(id){
   const c=S.clientes.get(id);if(!c)return;
@@ -106,27 +139,16 @@ async function openSenalCliente(id){
     ${ult}
     ${d.hist?`<div class="stack"><p class="small"><b>Caídas en 14 días: ${d.hist.caidas}</b>${d.hist.caidas?` · ${cdDur(d.hist.min*6e4)} sin servicio en total`:''}${d.hist.on?'':' · <span class="chip bad">caída ahora, desde '+cdFecha(d.hist.desde)+'</span>'}</p>${d.hist.ult.length?`<ul class="small muted" style="margin:0;padding-left:18px">${d.hist.ult.map(e=>`<li>${cdFecha(e.ts)} · ${e.dur==null?'sigue caída':cdDur(e.dur)+' sin respuesta'}</li>`).join('')}</ul>`:''}</div>`:''}
     ${d.sn?'':'<div id="sg-sug"></div>'}
-    ${d.sn?'':`<div class="stack"><p class="small">Para ver la potencia automática, vinculá la ONU: escribí los últimos 6 caracteres de la serie (están en la etiqueta de la ONU, empieza con TPLG).</p><input id="sg-sn" placeholder="Ej: C70AD" autocapitalize="characters" autocomplete="off"><div class="actions"><button class="btn" type="button" id="sg-vinc">Vincular ONU</button></div></div>`}
+    ${d.sn?'':`<div class="stack"><p class="small">Para ver la potencia automática, vinculá la ONU: escribí los últimos 6 caracteres de la serie (están en la etiqueta de la ONU, empieza con TPLG).</p><input id="sg-sn" placeholder="Ej: C70AD" autocapitalize="characters" autocomplete="off"><div class="actions"><button class="btn" type="button" id="sg-vinc">Vincular ONU</button></div><p class="small muted" id="sg-vs">Si la ONU es nueva y todavía no aparece en la lista, se la busca directamente en la OLT.</p></div>`}
     <p class="small muted">${d.sn?`Serie <span class="mono">${esc(d.sn)}</span>`:'Este cliente no tiene la serie de la ONU cargada (campo «Equipo» en su ficha).'}${d.port?` · Puerto/ID en la OLT: <b>${esc(d.port)}</b>`:''}</p>
     ${fresca?`<p class="small muted">Lectura reciente de la OLT. No hace falta medir.</p><details><summary class="small">Cargar una medida a mano</summary>${campo_}</details>`:campo_}
-    ${d.sn&&d.port?`<div class="stack"><button class="btn" type="button" id="sg-ahora">Leer ahora</button><p class="small muted" id="sg-lr">Pide la potencia a la OLT en este momento (tarda unos segundos), sin esperar la lectura automática.</p></div>`:''}
+    ${d.sn?`<div class="stack"><button class="btn" type="button" id="sg-ahora">Leer ahora</button><p class="small muted" id="sg-lr">${d.port?'Pide la potencia a la OLT en este momento (tarda unos segundos), sin esperar la lectura automática.':'Esta ONU es nueva para la app (la lista de la OLT se actualiza dos veces por día): «Leer ahora» la busca directamente en la OLT y puede tardar unos 20 segundos.'}</p></div>`:''}
     <div class="actions"><button class="btn primary" type="button" id="sg-go">Guardar medida</button></div></div>`,
   onClose:()=>setTimeout(()=>{if(S.clientes.has(id))openClient(id);},0),
   onMount(box){
     const la=$('#sg-ahora',box);if(la)la.addEventListener('click',async()=>{
-      const st=$('#sg-lr',box);la.disabled=true;st.className='small';st.textContent='Pidiendo la lectura…';
-      try{
-        const r=await NET.api('POST','/api/olt/leer-ahora',{cid:id});
-        for(let i=0;i<24;i++){
-          await new Promise(res=>setTimeout(res,2500));
-          if(!box.isConnected)return;
-          st.textContent='Leyendo la ONU… '+(i+1)*2.5+' s';
-          const n=await NET.api('GET','/api/olt/cliente/'+encodeURIComponent(id));
-          if(n.ts>=r.desde&&n.rx!=null&&!n.manual){st.className='small';st.innerHTML=`Lectura nueva: <span class="chip ${est(n.rx)}">${n.rx} dBm</span> · recién leída de la OLT`;SENAL.t=0;la.disabled=false;return;}
-        }
-        st.textContent='La OLT no devolvió lectura: la ONU puede estar apagada o sin señal, o el lector no está en línea.';
-      }catch(err){st.textContent=err.message;}
-      la.disabled=false;
+      const st=$('#sg-lr',box),n=await senalLeerAhora(id,box,{btn:la,st});
+      if(n){st.className='small';st.innerHTML=`Lectura nueva: <span class="chip ${est(n.rx)}">${n.rx} dBm</span> · recién leída de la OLT${n.port?' · PON '+esc(n.port):''}`;SENAL.t=0;}
     });
     /* ONU que parecen ser de este cliente (nombre parecido en la OLT, o recién aparecidas si el cliente es nuevo): se confirma con un toque */
     const sg=$('#sg-sug',box);if(sg)NET.api('GET','/api/olt/sugerir/'+encodeURIComponent(id)).then(r=>{
@@ -137,8 +159,14 @@ async function openSenalCliente(id){
         catch(err){toast(err.message,'bad');b.disabled=false;}});
     }).catch(()=>{});
     const vb=$('#sg-vinc',box);if(vb)vb.addEventListener('click',async()=>{
-      try{const r=await NET.api('POST','/api/olt/vincular',{cid:id,q:$('#sg-sn',box).value});toast('ONU vinculada · puerto/ID '+(r.port||'?'));SENAL.t=0;closeModal();}
-      catch(err){toast(err.message,'bad');}
+      const q=$('#sg-sn',box).value;
+      try{const r=await NET.api('POST','/api/olt/vincular',{cid:id,q});toast('ONU vinculada · puerto/ID '+(r.port||'?'));SENAL.t=0;closeModal();}
+      catch(err){
+        if(!/no está en la OLT/.test(String(err.message||''))){toast(err.message,'bad');return;}
+        /* no está en la lista de la app: puede ser una ONU instalada hace un rato; se la busca directo en la OLT */
+        const n=await senalLeerAhora(id,box,{btn:vb,st:$('#sg-vs',box),q:String(q).toUpperCase().replace(/[^A-Z0-9]/g,'')});
+        if(n){toast('ONU vinculada · '+n.rx+' dBm · PON '+(n.port||'?'));SENAL.t=0;closeModal();}
+      }
     });
     $('#sg-go',box).addEventListener('click',async()=>{
       const v=num($('#sg-rx',box).value);if(!(v<0)){toast('Escribí la potencia en dBm, en negativo (por ejemplo -22,5)','bad');return;}

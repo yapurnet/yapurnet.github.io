@@ -66,6 +66,7 @@ async function call(method, p, body, token) {
     t('el administrador carga el mapa serie → puerto/ID', r.s === 200 && r.j.onus === 2, r);
     r = await call('POST', '/api/olt/leer-ahora', { cid: 'a' }, T);
     t('el técnico puede pedir «Leer ahora» de una ONU vinculada', r.s === 200 && r.j.port === '1/3' && r.j.sn === 'TPLG1234ABCD', r);
+    t('recién arrancado el servidor todavía no se sabe si el lector está en línea (no se lo da por caído)', r.j.lector && r.j.lector.en_linea === null, r.j.lector);
     r = await call('POST', '/api/olt/leer-ahora', { cid: 'a' }, T);
     t('pedir dos veces seguidas no duplica el pedido', r.s === 200, r);
     r = await call('POST', '/api/olt/leer-ahora', { cid: 'zzz' }, T);
@@ -230,6 +231,70 @@ async function call(method, p, body, token) {
     t('la ficha encuentra la ONU por la MAC del comodato (TPLGB09491A0 ↔ 6C:5A:B0:94:91:A0)', r.j.sn === 'TPLGB09491A0' && r.j.port === '3/102' && r.j.rx === -21.4, r.j);
     r = await call('POST', '/api/olt/leer-ahora', { cid: 'm1' }, T);
     t('«Leer ahora» también la encuentra por el comodato', r.s === 200 && r.j.sn === 'TPLGB09491A0', r);
+    /* «Leer ahora» de una ONU recién instalada (la lista completa se actualiza cada 12 horas: la app todavía no la conoce) */
+    r = await call('PATCH', '/api/doc/clientes/c001', { data: { items: { q1: { id: 'q1', nombre: 'Instalacion Sin Equipo', estado: 'activo' }, q2: { id: 'q2', nombre: 'Instalacion Con Equipo', estado: 'activo', equipo: 'TPLGNUEVA001' } } } }, A);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'q1' }, T);
+    t('cliente sin ONU cargada y sin final de serie: no se puede leer (400)', r.s === 400, r);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'q1', q: 'ab' }, T);
+    t('un final de serie de menos de 4 caracteres no alcanza', r.s === 400, r);
+    r = await call('GET', '/api/olt/pedidos', undefined, TK);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'q1', q: 'eva-001' }, T);
+    t('con el final de la serie que escribió el técnico se pide a la OLT que la busque', r.s === 200 && r.j.buscando === true && r.j.port === '' && r.j.sn === null, r);
+    t('y el pedido avisa si el programa del contenedor está en línea', r.j.lector && r.j.lector.en_linea === true, r.j.lector);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'q2' }, T);
+    t('un cliente con la serie cargada pero ONU nueva (sin puerto conocido) también se puede pedir', r.s === 200 && r.j.sn === 'TPLGNUEVA001' && r.j.port === '' && r.j.buscando === true, r);
+    r = await call('GET', '/api/olt/pedidos', undefined, TK);
+    const pq = (r.j.p || []).find(x => x.q === 'EVA001'), ps = (r.j.p || []).find(x => x.sn === 'TPLGNUEVA001');
+    t('el contenedor recibe los dos pedidos (por final y por serie completa, sin puerto)', pq && pq.k === 'QEVA001' && pq.sn === '' && pq.port === '' && ps && ps.port === '' && ps.k === 'TPLGNUEVA001', r.j);
+    r = await call('GET', '/api/olt', undefined, A); const vistoAntes = r.j.visto;
+    t('el administrador ve si el lector de «Leer ahora» está en línea', r.j.lector && r.j.lector.en_linea === true, r.j.lector);
+    r = await call('POST', '/api/olt/ingest', { fallo: [{ k: 'TPLGNUEVA001', motivo: 'no-esta' }, { k: 'QEVA001', motivo: 'ambigua' }] }, TK);
+    t('el contenedor avisa los fallos de lectura', r.s === 200 && r.j.fallos === 2 && r.j.guardadas === 0, r);
+    r = await call('GET', '/api/olt', undefined, A);
+    t('un aviso de fallo no cuenta como lectura nueva de la OLT', r.j.visto === vistoAntes, [vistoAntes, r.j.visto]);
+    r = await call('GET', '/api/olt/cliente/q2', undefined, T);
+    t('la app ve el fallo de ese cliente enseguida', r.j.fallo && r.j.fallo.motivo === 'no-esta' && r.j.fallo.ts > 0, r.j);
+    r = await call('GET', '/api/olt/cliente/q1?q=EVA001', undefined, T);
+    t('y el del final de serie que está buscando', r.j.fallo && r.j.fallo.motivo === 'ambigua' && r.j.hallada === null, r.j);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'q2' }, T);
+    r = await call('GET', '/api/olt/cliente/q2', undefined, T);
+    t('un pedido nuevo borra el fallo anterior', r.j.fallo === null, r.j);
+    r = await call('POST', '/api/olt/ingest', { lect: [{ sn: 'TPLGNUEVA001', rx: -21.5, tx: 2, est: 'online', port: '4/66' }] }, TK);
+    t('el contenedor manda la lectura de la ONU que encontró (con su puerto)', r.s === 200 && r.j.guardadas === 1, r);
+    r = await call('GET', '/api/olt/cliente/q2', undefined, T);
+    t('el cliente ya muestra potencia y puerto de la ONU nueva', r.j.rx === -21.5 && r.j.port === '4/66' && r.j.sn === 'TPLGNUEVA001', r.j);
+    r = await call('GET', '/api/olt/cliente/q1?q=eva-001', undefined, T);
+    t('quien la busca por el final de la serie ya la ve «hallada»', r.j.hallada && r.j.hallada.sn === 'TPLGNUEVA001' && r.j.hallada.port === '4/66', r.j);
+    r = await call('POST', '/api/olt/vincular', { cid: 'q1', q: 'EVA001' }, T);
+    t('y la puede vincular sin esperar la lectura completa (el puerto quedó en el mapa)', r.s === 200 && r.j.sn === 'TPLGNUEVA001' && r.j.port === '4/66', r);
+    /* una lectura suelta de «Leer ahora» no le borra el nombre que la OLT le dio a la ONU */
+    await call('POST', '/api/olt/ingest', { lect: [{ sn: 'TPLGKEEP0001', rx: -20, tx: 2, est: 'online', port: '1/9', name: 'Juan Perez Nombre' }] }, TK);
+    await call('POST', '/api/olt/ingest', { lect: [{ sn: 'TPLGKEEP0001', rx: -24, tx: 2, est: 'online', port: '1/9' }] }, TK);
+    r = await call('GET', '/api/olt', undefined, A);
+    const keep = (r.j.sin || []).find(x => x.k === 'TPLGKEEP0001');
+    t('una lectura suelta no borra el nombre de la ONU (y sí actualiza la potencia)', keep && keep.name === 'Juan Perez Nombre' && keep.rx === -24, keep);
   } finally { srv.stop && srv.stop(); }
+  /* lector de «Leer ahora» caído: el servidor lo dice en el momento (con otro servidor de prueba que da por caído al lector a los 0,4 s sin consultas) */
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'yapur-olt2-')), srv2 = await start({ code, dir: dir2, vars: { DISP_APROBAR: '0', LECTOR_VIVO_MS: '400' } });
+  BASE = srv2.base;
+  try {
+    let r = await call('POST', '/api/setup', { codigo: code, usuario: 'mauro', clave: 'claveSegura1', nombre: 'Mauro' });
+    const A2 = r.j.token; r = await call('POST', '/api/olt/token', {}, A2); const TK2 = r.j.token;
+    await call('PATCH', '/api/doc/clientes/c001', { data: { items: { z: { id: 'z', nombre: 'Zeta Prueba', estado: 'activo', equipo: 'TPLGZETA0001' } } } }, A2);
+    await call('PUT', '/api/olt/mapa', { lista: [{ sn: 'TPLGZETA0001', port: '1/1' }] }, A2);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'z' }, A2);
+    t('recién arrancado no se da al lector por caído', r.j.lector.en_linea === null, r.j);
+    await new Promise(res => setTimeout(res, 600));
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'z' }, A2);
+    t('si pasa un rato sin que el lector consulte, el pedido avisa que no está en línea', r.j.lector.en_linea === false && r.j.lector.hace === null, r.j);
+    await call('GET', '/api/olt/pedidos', undefined, TK2);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'z' }, A2);
+    t('apenas el lector consulta vuelve a figurar en línea', r.j.lector.en_linea === true, r.j);
+    await new Promise(res => setTimeout(res, 600));
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'z' }, A2);
+    t('y si deja de consultar se da por caído y dice hace cuánto', r.j.lector.en_linea === false && r.j.lector.hace >= 0, r.j);
+    r = await call('GET', '/api/olt', undefined, A2);
+    t('el administrador también lo ve en la pantalla de señal', r.j.lector && r.j.lector.en_linea === false, r.j.lector);
+  } finally { srv2.stop && srv2.stop(); }
   console.log('\n' + okN + ' ok, ' + failN + ' con fallas'); process.exit(failN ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
