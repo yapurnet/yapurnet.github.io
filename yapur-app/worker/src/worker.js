@@ -1995,18 +1995,34 @@ export class YapurDB extends DurableObject {
   }
   /* a qué cliente pertenece una ONU leída (por la serie, el comodato, un vínculo hecho a mano o una medida cargada a mano) */
   oltDeOnu(o, mapa, porId) { return (o.k.startsWith('CLI') && porId.get(o.k.slice(3))) || mapa.get(o.k) || (o.k.length >= 8 ? [...mapa].find(([k]) => k.endsWith(o.k.slice(-8)) || o.k.endsWith(k.slice(-8)))?.[1] : null) || null; }
-  oltVer(u) {
+  oltVer(u, vec) {
     if (u.role !== 'admin' && !effPerms(u).red) throw httpErr(403, 'Tu usuario no puede ver la señal de las ONU.', 'permission_denied');
     const cfg = this.oltCfg(), norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), { mapa, porId } = this.oltIndice();
     const lista = this.q('SELECT * FROM onus').map(o => {
       const c = this.oltDeOnu(o, mapa, porId);
       return { k: o.k, rx: o.rx, tx: o.tx, est: o.est, port: o.port, ts: o.ts, cid: c ? c.id : null, cn: c ? c.nombre : null, cd: c ? [c.dir, c.loc].filter(Boolean).join(', ') : null };
     });
-    const mala = lista.filter(o => o.rx != null && o.rx < cfg.umbral).sort((a, b) => a.rx - b.rx);
+    /* Una ONU que no apareció en las dos últimas lecturas completas (18 h) está apagada o la sacaron: su última potencia ya no es de hoy,
+       así que no cuenta como «mala señal» (las caídas se ven en su propia gráfica) y en «ONU sin cliente» se marca como sin lectura. */
+    const lim = cfg.visto ? cfg.visto - (Number(this.env.ONU_VIEJA_MS) || 18 * 36e5) : 0, viejaH = o => (lim && o.ts < lim) ? Math.max(1, Math.round((cfg.visto - o.ts) / 36e5)) : 0;
+    const mala = lista.filter(o => o.rx != null && o.rx < cfg.umbral && !viejaH(o)).sort((a, b) => a.rx - b.rx);
     const sin = lista.filter(o => !o.cid);
     const nom = new Map(this.q("SELECT k, name FROM onus").map(o => [o.k, o.name]));
-    return { lector: this.oltLectorEstado(), umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
-      sin: u.role === 'tecnico' ? [] : sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, rx: o.rx, port: o.port, name: nom.get(o.k) || '' })).sort((x, y) => (x.name || '~').localeCompare(y.name || '~')) };
+    /* Para las ONU que no son de ningún cliente: quiénes están cerca en el mismo PON (el OLT da los números de ONU en el orden en que se van conectando,
+       así que las vecinas ayudan a ubicar de quién es). Solo si la pantalla lo pide (?vec=1) y nunca para el técnico. */
+    let vecinas;
+    if (vec && u.role !== 'tecnico') {
+      vecinas = {};
+      const porPon = new Map();
+      for (const o of lista) { const m = /^(\d+)\/(\d+)$/.exec(o.port || ''); if (m && o.cid) { const l = porPon.get(m[1]) || []; l.push([+m[2], o.cn, o.cd]); porPon.set(m[1], l); } }
+      for (const o of lista.filter(x => !x.cid && x.port)) {
+        const m = /^(\d+)\/(\d+)$/.exec(o.port); if (!m) continue;
+        const cerca = (porPon.get(m[1]) || []).filter(x => Math.abs(x[0] - +m[2]) <= 3).sort((a, b) => a[0] - b[0]);
+        if (cerca.length) vecinas[o.port] = cerca;
+      }
+    }
+    return { lector: this.oltLectorEstado(), vec: vecinas, umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
+      sin: u.role === 'tecnico' ? [] : sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, rx: viejaH(o) ? null : o.rx, port: o.port, name: nom.get(o.k) || '', sinLectura: viejaH(o) || undefined })).sort((x, y) => (x.name || '~').localeCompare(y.name || '~')) };
   }
 
   /* ===== Ventas de otra actividad (mismo CUIT, otro punto de venta): factura suelta, sin clientes, caja ni cobranzas de internet.
@@ -4020,7 +4036,7 @@ export class YapurDB extends DurableObject {
     if (p === '/api/consumo/cliente' && m === 'GET') return send(200, this.consumoCliente((await this.needAuth(request)).user, String(url.searchParams.get('ip') || ''), url.searchParams.get('n')));
     if (p === '/api/caidas' && m === 'GET') return send(200, this.caidasVer((await this.needAuth(request)).user));
     if (p === '/api/olt/ingest' && m === 'POST') return send(200, await this.oltIngest(request, raw));
-    if (p === '/api/olt' && m === 'GET') return send(200, this.oltVer((await this.needAuth(request)).user));
+    if (p === '/api/olt' && m === 'GET') return send(200, this.oltVer((await this.needAuth(request)).user, url.searchParams.get('vec') === '1'));
     if (p === '/api/olt/mapa' && m === 'PUT') { await this.needAdmin(request); return send(200, this.oltMapaGuardar(readBody(raw, 4e5))); }
     if (p === '/api/olt/auto' && m === 'POST') { await this.needAdmin(request); return send(200, this.oltAuto(readBody(raw, 500))); }
     if (p === '/api/olt/vincular' && m === 'POST') return send(200, this.oltVincular((await this.needAuth(request)).user, readBody(raw, 500)));
