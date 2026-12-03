@@ -8345,9 +8345,43 @@ function egresosDraw(body,full){
 /* ===== Señal de las ONU (potencia óptica recibida) =====
    Un lector dentro de la red consulta la OLT y manda las lecturas; acá se ven las ONU con mala señal (peor que el umbral, -27 dBm de arranque). */
 const SENAL={d:null,t:0};
-async function senalCargar(forzar){
-  if(!forzar&&SENAL.d&&Date.now()-SENAL.t<60e3)return SENAL.d;
-  SENAL.d=await NET.api('GET','/api/olt');SENAL.t=Date.now();senalBadge();return SENAL.d;
+async function senalCargar(forzar,vec){
+  if(!forzar&&SENAL.d&&Date.now()-SENAL.t<60e3&&(!vec||SENAL.vec))return SENAL.d;
+  SENAL.d=await NET.api('GET','/api/olt'+(vec?'?vec=1':''));SENAL.t=Date.now();
+  if(SENAL.d.vec)SENAL.vec=SENAL.d.vec;   /* las vecinas de las ONU sin cliente solo vienen cuando la pantalla de Señal las pide: se guardan aparte para que el aviso de cada 15 min no las borre */
+  senalBadge();return SENAL.d;
+}
+/* ONU sin cliente: quiénes están cerca en el mismo PON (los números de ONU se asignan en el orden en que se conectan) */
+function senalVecinas(port){
+  const l=(SENAL.vec||{})[port];if(!l||!l.length)return '';
+  const pon=String(port).split('/')[0];
+  return `<div class="small muted" style="margin-top:4px">Vecinas en el PON ${esc(pon)}: ${l.map(x=>`ONU ${x[0]} · ${esc(x[1])}${x[2]?' ('+esc(x[2])+')':''}`).join(' — ')}</div>`;
+}
+/* buscador para vincular una ONU suelta a la ficha de su cliente (lo usan la lista de «ONU sin cliente» y la ficha de la ONU) */
+function senalBuscador(q,res,k,alVincular){
+  const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  q.addEventListener('input',()=>{
+    const w=norm(q.value).split(/\s+/).filter(x=>x.length>1);res.innerHTML='';if(!w.length)return;
+    const hit=[...S.clientes.values()].filter(c=>c.estado!=='baja'&&w.every(x=>norm(c.nombre).includes(x)||String(c.ip||'').includes(x))).slice(0,6);
+    res.innerHTML=hit.length?hit.map(c=>`<button class="btn small" type="button" data-cid="${esc(c.id)}">${esc(c.nombre)}${c.ip?' · '+esc(c.ip):''}${c.dir?' · '+esc(c.dir):''}</button>`).join(''):'<span class="small muted">Ningún cliente con ese nombre.</span>';
+  });
+  res.addEventListener('click',async ev=>{
+    const bt=ev.target.closest('button[data-cid]');if(!bt)return;
+    try{await NET.api('POST','/api/olt/vincular',{cid:bt.dataset.cid,q:k});toast('ONU vinculada a '+bt.textContent.split(' · ')[0]);alVincular();}
+    catch(err){toast(err.message,'bad');}
+  });
+}
+/* ficha de una ONU que no es de ningún cliente (se abre tocando la tarjeta en «Con mala señal») */
+function senalOnuSuelta(o,alVincular){
+  const nombre=o.name||'(sin nombre en la OLT)',pon=String(o.port||'').split('/')[0],id=String(o.port||'').split('/')[1];
+  openModal({title:'ONU sin cliente',html:`<div class="stack">
+    <p><b>${esc(nombre)}</b>${o.rx!=null?` <span class="chip ${o.rx<(SENAL.d&&SENAL.d.umbral)?'bad':''}">${o.rx} dBm</span>`:''}</p>
+    <p class="small muted">${o.port?`PON ${esc(pon)} · ONU ${esc(id)} · `:''}Serie <span class="mono">${esc(o.k)}</span>${o.est?' · '+esc(o.est):''}</p>
+    ${o.name?'':'<p class="small muted">En la OLT no tiene ningún nombre cargado: buscala por la serie, o entrá al PON y mirá ese número de ONU.</p>'}
+    ${senalVecinas(o.port)||'<p class="small muted">No hay otras ONU con cliente cerca en este PON.</p>'}
+    <p class="small muted">Buscá el cliente por su nombre o su IP y tocalo: la ONU queda vinculada y su potencia aparece en su ficha.</p>
+    <input class="sn-q" placeholder="Buscar cliente por nombre o IP…" autocomplete="off"><div class="sn-res"></div></div>`,
+    onMount:body=>senalBuscador($('.sn-q',body),$('.sn-res',body),o.k,()=>{closeModal();alVincular();})});
 }
 function senalBadge(){tabsHtml='';try{renderTabs();}catch(e){}}
 /* aviso para todos los que ven la red: cada 15 minutos mientras la app está abierta */
@@ -8396,7 +8430,7 @@ VIEWS.senal={
   update(){},
   async recargar(f){
     const el=this.el,box=el&&$('#sn-cuerpo',el);if(!box)return;
-    try{const d=await senalCargar(f);box.className='';box.innerHTML=this.html(d);this.bind(box,d);}
+    try{const d=await senalCargar(f,S.role!=='tecnico');box.className='';box.innerHTML=this.html(d);this.bind(box,d);}
     catch(err){box.textContent=err.network?'No se pudo conectar con el servidor.':err.message;return;}
     const cd=$('#sn-caidas',box);if(cd)NET.api('GET','/api/caidas').then(c=>{cd.innerHTML=caidasHtml(c);$$('.sn-cd',cd).forEach(r=>r.addEventListener('click',()=>{const id=r.dataset.cid;if(id&&S.clientes.has(id))openClient(id);}));}).catch(()=>{cd.innerHTML='<div class="card"><p class="small muted">No se pudieron cargar las caídas.</p></div>';});
   },
@@ -8407,10 +8441,10 @@ VIEWS.senal={
       ${tec||!d.lector||d.lector.en_linea==null?'':d.lector.en_linea?`<p class="small muted">«Leer ahora»: el lector del servidor está en línea (última consulta hace ${senalSeg(d.lector.hace)}).</p>`:`<p class="aviso">«Leer ahora»: el lector del servidor no está consultando${d.lector.hace!=null?' desde hace '+senalSeg(d.lector.hace):''}. Los técnicos no reciben lecturas: revisá el servicio <span class="mono">yapur-pedidos</span> del contenedor.</p>`}
       <p class="small muted">Se avisa cuando una ONU recibe <b>peor que ${d.umbral} dBm</b> (por ejemplo -29). Una potencia mejor, como -20, está bien.${d.sinCliente&&!tec?` ${d.sinCliente} ONU leídas no coinciden con ningún cliente (revisá la serie o MAC cargada en su ficha).`:''}</p></div>`;
     if(d.visto){
-      h+=d.lista.length?`<h3>Con mala señal (${d.lista.length})</h3><div class="list">${d.lista.map(o=>`<div class="card sn-row" data-cid="${esc(o.cid||'')}"><div class="between"><b>${esc(o.cn||'ONU sin cliente')}</b><span class="chip bad">${o.rx} dBm</span></div><div class="small muted">${o.cd?esc(o.cd)+' · ':''}${o.port?'Puerto '+esc(o.port)+' · ':''}<span class="mono">${esc(o.k)}</span>${o.est?' · '+esc(o.est):''}</div></div>`).join('')}</div>`
+      h+=d.lista.length?`<h3>Con mala señal (${d.lista.length})</h3><div class="list">${d.lista.map(o=>`<div class="card sn-row" data-cid="${esc(o.cid||'')}" data-k="${esc(o.k)}"><div class="between"><b>${esc(o.cn||'ONU sin cliente')}</b><span class="chip bad">${o.rx} dBm</span></div><div class="small muted">${o.cd?esc(o.cd)+' · ':''}${o.port?'Puerto '+esc(o.port)+' · ':''}<span class="mono">${esc(o.k)}</span>${o.est?' · '+esc(o.est):''}</div>${!o.cid&&!tec?senalVecinas(o.port)+'<div class="small" style="margin-top:4px"><b>Tocá para ver de quién puede ser y vincularla</b></div>':''}</div>`).join('')}</div>`
         :'<div class="card"><p>✔ Ninguna ONU está por debajo del límite.</p></div>';
     }
-    if(!tec&&d.sin&&d.sin.length)h+=`<div class="card"><details><summary><b>ONU sin cliente (${d.sin.length})</b></summary><p class="small muted">Buscá el cliente por su nombre o su IP y tocalo: la ONU queda vinculada y su potencia aparece en su ficha.</p><div class="list" id="sn-sin">${d.sin.map(o=>`<div class="sn-sin" data-k="${esc(o.k)}"><div class="between"><b>${esc(o.name||'(sin nombre en la OLT)')}</b>${o.rx!=null?`<span class="chip ${o.rx<d.umbral?'bad':''}">${o.rx} dBm</span>`:''}</div><div class="small muted">Puerto ${esc(o.port||'?')} · <span class="mono">${esc(o.k)}</span></div><input class="sn-q" placeholder="Buscar cliente por nombre o IP…" autocomplete="off"><div class="sn-res"></div></div>`).join('')}</div></details></div>`;
+    if(!tec&&d.sin&&d.sin.length)h+=`<div class="card"><details><summary><b>ONU sin cliente (${d.sin.length})</b></summary><p class="small muted">Buscá el cliente por su nombre o su IP y tocalo: la ONU queda vinculada y su potencia aparece en su ficha.</p><div class="list" id="sn-sin">${d.sin.map(o=>`<div class="sn-sin" data-k="${esc(o.k)}"><div class="between"><b>${esc(o.name||'(sin nombre en la OLT)')}</b>${o.rx!=null?`<span class="chip ${o.rx<d.umbral?'bad':''}">${o.rx} dBm</span>`:''}</div><div class="small muted">Puerto ${esc(o.port||'?')} · <span class="mono">${esc(o.k)}</span></div>${senalVecinas(o.port)}<input class="sn-q" placeholder="Buscar cliente por nombre o IP…" autocomplete="off"><div class="sn-res"></div></div>`).join('')}</div></details></div>`;
     h+='<div id="sn-caidas"></div>';
     if(isAdmin())h+=`<div class="card"><h3>Configuración (administrador)</h3>
       ${F('Límite de alerta (dBm)','sn-um',`<input id="sn-um" inputmode="decimal" value="${d.umbral}">`,'Se avisa cuando la potencia recibida es peor (más negativa) que este valor.')}
@@ -8419,21 +8453,12 @@ VIEWS.senal={
     return h;
   },
   bind(box,d){
-    const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-    $$('.sn-sin',box).forEach(fila=>{
-      const q=$('.sn-q',fila),res=$('.sn-res',fila);
-      q.addEventListener('input',()=>{
-        const w=norm(q.value).split(/\s+/).filter(x=>x.length>1);res.innerHTML='';if(!w.length)return;
-        const hit=[...S.clientes.values()].filter(c=>c.estado!=='baja'&&w.every(x=>norm(c.nombre).includes(x)||String(c.ip||'').includes(x))).slice(0,6);
-        res.innerHTML=hit.length?hit.map(c=>`<button class="btn small" type="button" data-cid="${esc(c.id)}">${esc(c.nombre)}${c.ip?' · '+esc(c.ip):''}${c.dir?' · '+esc(c.dir):''}</button>`).join(''):'<span class="small muted">Ningún cliente con ese nombre.</span>';
-      });
-      res.addEventListener('click',async ev=>{
-        const bt=ev.target.closest('button[data-cid]');if(!bt)return;
-        try{const r=await NET.api('POST','/api/olt/vincular',{cid:bt.dataset.cid,q:fila.dataset.k});toast('ONU vinculada a '+bt.textContent.split(' · ')[0]);this.recargar(true);}
-        catch(err){toast(err.message,'bad');}
-      });
-    });
-    $$('.sn-row',box).forEach(r=>r.addEventListener('click',()=>{const id=r.dataset.cid;if(id&&S.clientes.has(id))openClient(id);}));
+    const tec=S.role==='tecnico';
+    $$('.sn-sin',box).forEach(fila=>senalBuscador($('.sn-q',fila),$('.sn-res',fila),fila.dataset.k,()=>this.recargar(true)));
+    $$('.sn-row',box).forEach(r=>r.addEventListener('click',()=>{
+      const id=r.dataset.cid;if(id&&S.clientes.has(id)){openClient(id);return;}
+      const o=!id&&!tec&&d.lista.find(x=>x.k===r.dataset.k);if(o)senalOnuSuelta(Object.assign({name:((d.sin||[]).find(x=>x.k===o.k)||{}).name},o),()=>this.recargar(true));
+    }));
     const um=$('#sn-um-go',box);if(um)um.addEventListener('click',async()=>{try{await NET.api('PUT','/api/olt/config',{umbral:num($('#sn-um',box).value)});toast('Límite guardado');this.recargar(true);}catch(err){toast(err.message,'bad');}});
     const tk=$('#sn-tok',box);if(tk)tk.addEventListener('click',async()=>{if(d.tok&&!confirm('El token anterior dejará de servir. ¿Generar uno nuevo?'))return;try{const r=await NET.api('POST','/api/olt/token',{});$('#sn-tokbox',box).innerHTML=`<p class="small">Copialo ahora, no se vuelve a mostrar:</p><p class="mono" style="word-break:break-all">${esc(r.token)}</p><button class="btn small" type="button" id="sn-cp">Copiar</button>`;$('#sn-cp',box).addEventListener('click',()=>copyText(r.token,'Token'));}catch(err){toast(err.message,'bad');}});
   }
@@ -8873,7 +8898,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='77529e94b8';
+const BUILD='a70dc207db';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

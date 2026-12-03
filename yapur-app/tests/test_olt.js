@@ -274,6 +274,29 @@ async function call(method, p, body, token) {
     const keep = (r.j.sin || []).find(x => x.k === 'TPLGKEEP0001');
     t('una lectura suelta no borra el nombre de la ONU (y sí actualiza la potencia)', keep && keep.name === 'Juan Perez Nombre' && keep.rx === -24, keep);
   } finally { srv.stop && srv.stop(); }
+  /* ONU sin cliente: las vecinas del mismo PON (con cliente) ayudan a ubicar de quién es; solo si se piden y nunca para el técnico */
+  {
+    const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'yapur-olt3-')), srv3 = await start({ code, dir: dir3, vars: { DISP_APROBAR: '0' } });
+    BASE = srv3.base;
+    try {
+      let r = await call('POST', '/api/setup', { codigo: code, usuario: 'mauro', clave: 'claveSegura1', nombre: 'Mauro' });
+      const A3 = r.j.token; r = await call('POST', '/api/olt/token', {}, A3); const TK3 = r.j.token;
+      await call('POST', '/api/users', { usuario: 'tec', nombre: 'Tecnico Uno', role: 'tecnico', clave: 'tecnico12' }, A3);
+      const T3 = (await call('POST', '/api/login', { usuario: 'tec', clave: 'tecnico12' })).j.token;
+      const cl = (id, nombre, dir, equipo) => ({ id, nombre, dir, equipo, estado: 'activo' });
+      await call('PATCH', '/api/doc/clientes/c001', { data: { items: Object.fromEntries([cl('a', 'Ana Vecina', 'Calle Uno 10', 'TPLGVEC00019'), cl('b', 'Beto Vecino', 'Calle Dos 20', 'TPLGVEC00022'), cl('c', 'Carla Lejana', 'Calle Tres 30', 'TPLGVEC00030')].map(c => [c.id, c])) } }, A3);
+      const lect = [['TPLGVEC00019', '5/19', -20], ['TPLGVEC00022', '5/22', -21], ['TPLGVEC00030', '5/30', -22], ['TPLGHUER0020', '5/20', -31], ['TPLGOTRO0021', '6/21', -29]].map(([sn, port, rx]) => ({ sn, port, rx, name: '' }));
+      await call('POST', '/api/olt/ingest', { lect, mapa: lect.map(x => ({ sn: x.sn, port: x.port })), off: [] }, TK3);
+      r = await call('GET', '/api/olt?vec=1', undefined, A3);
+      const v = r.j.vec || {};
+      t('pide las vecinas y vienen las del mismo PON a ±3 con su cliente', Array.isArray(v['5/20']) && v['5/20'].length === 2 && v['5/20'][0][0] === 19 && v['5/20'][0][1] === 'Ana Vecina' && v['5/20'][1][0] === 22 && v['5/20'][1][2].includes('Calle Dos'), v);
+      t('no incluye la que está lejos ni las de otro PON', !JSON.stringify(v['5/20']).includes('Carla') && v['6/21'] === undefined, v);
+      r = await call('GET', '/api/olt', undefined, A3);
+      t('sin pedirlas no se mandan (la lectura de cada 15 minutos no engorda)', r.j.vec === undefined, Object.keys(r.j));
+      r = await call('GET', '/api/olt?vec=1', undefined, T3);
+      t('el técnico nunca las recibe', r.j.vec === undefined && r.j.sin.length === 0, Object.keys(r.j));
+    } finally { srv3.stop && srv3.stop(); }
+  }
   /* lector de «Leer ahora» caído: el servidor lo dice en el momento (con otro servidor de prueba que da por caído al lector a los 0,4 s sin consultas) */
   const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'yapur-olt2-')), srv2 = await start({ code, dir: dir2, vars: { DISP_APROBAR: '0', LECTOR_VIVO_MS: '400' } });
   BASE = srv2.base;

@@ -701,6 +701,14 @@ En **Señal** (debajo de la lista de mala señal) hay dos tarjetas nuevas, y en 
   - Al abrir la ficha desde acá (`openClientForm(null, pre)`) los datos precargados se mezclan con los de un cliente nuevo.
 - Pruebas: `tests/test_olt.js`, `tests/e2e_consumo.py` (usa la fecha de Argentina: con la UTC fallaba de 21 a 24 hs), `tests/e2e_consumo_tarjeta.py`, `tests/e2e_consumo_sincliente.py`.
 
+## ONU sin cliente: de quién es (3/12)
+
+Una ONU que la OLT ve pero ninguna ficha reclama aparece en **Señal**: en «Con mala señal» (si está por debajo del límite) y en la lista plegable «ONU sin cliente».
+- **Vecinas del mismo PON:** cada una muestra «Vecinas en el PON 4: ONU 51 · Fulano (dirección) — ONU 53 · …» (las ONU del mismo PON con cliente, hasta 3 números de ONU antes y después). Sirve porque la OLT numera las ONU en el orden en que se van conectando: las vecinas dan una pista de cuándo y dónde se instaló. Las pide la pantalla con `GET /api/olt?vec=1` (solo administración y quien ve la red; **el técnico nunca las recibe**); la lectura de cada 15 minutos que hace la app para el aviso no las trae, así que no engorda. El dato (`vec`, por puerto) se guarda aparte en `SENAL.vec`.
+- **La tarjeta de «Con mala señal» sin cliente se toca:** abre la ficha de la ONU (PON, número de ONU, serie, potencia, si la OLT le puso nombre, vecinas) con el buscador para **vincularla** a la ficha del cliente (el mismo que la lista «ONU sin cliente»; si es de otra ficha ya cargada, queda vinculada y la tarjeta pasa a mostrar al cliente).
+- **Cómo ubicarla en el EMS de TP-Link:** el árbol muestra cada ONU como `[últimos 6 de la serie] nombre` (por ejemplo la serie TPLGB783F2D0 aparece como `[83F2D0]`). Una ONU **sin nombre en la OLT** casi siempre es una ONU que se conectó y nunca se cargó en el EMS: no figura en su árbol, así que no se la encuentra ahí; hay que buscarla por su serie en la OLT o por su número de ONU dentro del PON.
+- Pruebas: `tests/test_olt.js` (servidor: vecinas, solo si se piden, nunca al técnico) y `tests/e2e_onu_vecinas.py` (la tarjeta, la ficha y el vínculo en el navegador).
+
 ## «Leer ahora» (lectura inmediata de una ONU) (21/11, rehecho el 3/12)
 
 **Qué pasaba:** los técnicos tocaban «Leer ahora» en una ONU recién instalada y la potencia tardaba o directamente no aparecía. Causas: (1) desde el 27/11 la lista completa de ONU de la OLT se lee cada 12 horas, así que una ONU nueva no tenía puerto en la app durante hasta 12 h y «Leer ahora» ni siquiera se ofrecía o no sabía dónde leer; (2) cuando la lectura fallaba (ONU apagada, serie que no está, lector caído) la app esperaba 60 s y daba un aviso genérico; (3) una lectura suelta pisaba el nombre de la ONU con vacío y tapaba la hora de «última lectura completa».
