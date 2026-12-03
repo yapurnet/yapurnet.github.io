@@ -1,9 +1,9 @@
 # Pestaña Consumo: lo que bajó cada cliente, el que llega al límite de su plan, el detalle por día. El técnico no la ve. Chromium real contra workerd.
-import asyncio, sys, os, time
+import asyncio, sys, os, time, datetime
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'e2e_caidas.py'), encoding='utf-8').read().split('async def main')[0]
 exec(src)
 async def main():
-    hoy = time.strftime('%Y-%m-%d')
+    hoy = (datetime.datetime.utcnow() - datetime.timedelta(hours=3)).strftime('%Y-%m-%d')   # fecha de Argentina, como la del servidor (con la UTC falla de 21 a 24 hs)
     st, j = api('POST', '/api/setup', {'codigo': CODE, 'usuario': 'mauro', 'clave': 'claveSegura1', 'nombre': 'Mauro'}); TA = j['token']
     api('POST', '/api/users', {'usuario': 'pedro', 'nombre': 'Pedro Tecnico', 'role': 'tecnico', 'clave': 'pedro123'}, TA)
     st, j = api('POST', '/api/olt/token', {}, TA); TK = j['token']
