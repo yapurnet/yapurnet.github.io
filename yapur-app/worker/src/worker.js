@@ -2002,7 +2002,10 @@ export class YapurDB extends DurableObject {
       const c = this.oltDeOnu(o, mapa, porId);
       return { k: o.k, rx: o.rx, tx: o.tx, est: o.est, port: o.port, ts: o.ts, cid: c ? c.id : null, cn: c ? c.nombre : null, cd: c ? [c.dir, c.loc].filter(Boolean).join(', ') : null };
     });
-    const mala = lista.filter(o => o.rx != null && o.rx < cfg.umbral).sort((a, b) => a.rx - b.rx);
+    /* Una ONU que no apareció en las dos últimas lecturas completas (18 h) está apagada o la sacaron: su última potencia ya no es de hoy,
+       así que no cuenta como «mala señal» (las caídas se ven en su propia gráfica) y en «ONU sin cliente» se marca como sin lectura. */
+    const lim = cfg.visto ? cfg.visto - (Number(this.env.ONU_VIEJA_MS) || 18 * 36e5) : 0, viejaH = o => (lim && o.ts < lim) ? Math.max(1, Math.round((cfg.visto - o.ts) / 36e5)) : 0;
+    const mala = lista.filter(o => o.rx != null && o.rx < cfg.umbral && !viejaH(o)).sort((a, b) => a.rx - b.rx);
     const sin = lista.filter(o => !o.cid);
     const nom = new Map(this.q("SELECT k, name FROM onus").map(o => [o.k, o.name]));
     /* Para las ONU que no son de ningún cliente: quiénes están cerca en el mismo PON (el OLT da los números de ONU en el orden en que se van conectando,
@@ -2019,7 +2022,7 @@ export class YapurDB extends DurableObject {
       }
     }
     return { lector: this.oltLectorEstado(), vec: vecinas, umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
-      sin: u.role === 'tecnico' ? [] : sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, rx: o.rx, port: o.port, name: nom.get(o.k) || '' })).sort((x, y) => (x.name || '~').localeCompare(y.name || '~')) };
+      sin: u.role === 'tecnico' ? [] : sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, rx: viejaH(o) ? null : o.rx, port: o.port, name: nom.get(o.k) || '', sinLectura: viejaH(o) || undefined })).sort((x, y) => (x.name || '~').localeCompare(y.name || '~')) };
   }
 
   /* ===== Ventas de otra actividad (mismo CUIT, otro punto de venta): factura suelta, sin clientes, caja ni cobranzas de internet.

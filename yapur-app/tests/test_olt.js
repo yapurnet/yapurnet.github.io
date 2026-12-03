@@ -276,7 +276,7 @@ async function call(method, p, body, token) {
   } finally { srv.stop && srv.stop(); }
   /* ONU sin cliente: las vecinas del mismo PON (con cliente) ayudan a ubicar de quién es; solo si se piden y nunca para el técnico */
   {
-    const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'yapur-olt3-')), srv3 = await start({ code, dir: dir3, vars: { DISP_APROBAR: '0' } });
+    const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'yapur-olt3-')), srv3 = await start({ code, dir: dir3, vars: { DISP_APROBAR: '0', ONU_VIEJA_MS: '400' } });
     BASE = srv3.base;
     try {
       let r = await call('POST', '/api/setup', { codigo: code, usuario: 'mauro', clave: 'claveSegura1', nombre: 'Mauro' });
@@ -295,6 +295,16 @@ async function call(method, p, body, token) {
       t('sin pedirlas no se mandan (la lectura de cada 15 minutos no engorda)', r.j.vec === undefined, Object.keys(r.j));
       r = await call('GET', '/api/olt?vec=1', undefined, T3);
       t('el técnico nunca las recibe', r.j.vec === undefined && r.j.sin.length === 0, Object.keys(r.j));
+      /* una ONU que dejó de aparecer en las lecturas completas (apagada o retirada) no cuenta como «mala señal» con su última potencia de hace rato */
+      await call('POST', '/api/olt/ingest', { lect: [{ sn: 'TPLGFANT0001', port: '5/40', rx: -33, name: '' }] }, TK3);
+      await new Promise(res => setTimeout(res, 700));
+      const relleno = Array.from({ length: 50 }, (_, i) => ({ sn: 'TPLGRELL' + String(i).padStart(4, '0'), port: '1/' + (i + 1) }));
+      await call('POST', '/api/olt/ingest', { lect: lect.map(x => ({ ...x, rx: x.rx + 0.5 })), mapa: [...lect.map(x => ({ sn: x.sn, port: x.port })), { sn: 'TPLGFANT0001', port: '5/40' }, ...relleno], off: ['TPLGFANT0001'] }, TK3);   // la potencia cambió: el servidor la vuelve a guardar
+      r = await call('GET', '/api/olt', undefined, A3);
+      t('la ONU sin lectura reciente no cuenta como mala señal (ni suma al aviso)', !r.j.lista.some(o => o.k === 'TPLGFANT0001') && r.j.malas === 2 && r.j.lista.map(o => o.k).sort().join() === 'TPLGHUER0020,TPLGOTRO0021', r.j.lista.map(o => o.k));
+      const fan = r.j.sin.find(o => o.k === 'TPLGFANT0001'), hu = r.j.sin.find(o => o.k === 'TPLGHUER0020');
+      t('en «ONU sin cliente» se marca sin lectura y sin potencia', fan && fan.sinLectura >= 1 && fan.rx === null, fan);
+      t('las que sí se leyeron en la última lectura completa quedan como estaban', hu && hu.rx === -30.5 && hu.sinLectura === undefined, hu);
     } finally { srv3.stop && srv3.stop(); }
   }
   /* lector de «Leer ahora» caído: el servidor lo dice en el momento (con otro servidor de prueba que da por caído al lector a los 0,4 s sin consultas) */
