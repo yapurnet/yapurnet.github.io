@@ -625,14 +625,14 @@ function planPedidoHTML(c,pre){
   const pls=[...S.planes.values()].filter(p=>p.activo!==false||p.id===c.planId).sort((a,b)=>(a.bajada-b.bajada)||norm(a.nombre).localeCompare(norm(b.nombre)));
   return F('Plan que quiere el cliente',pre+'-plan',`<select id="${pre}-plan"><option value="">Todavía no eligió</option>${pls.map(p=>opt(p.id,p.nombre+' · '+planSpeed(p),p.id===c.planId)).join('')}</select>`,'Lo revisa la oficina antes de activar el servicio.');
 }
-function openClientForm(id){
+function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuevo (nombre, IP…), p. ej. desde una conexión del router */
   const old=id?S.clientes.get(id):null;
   const full=can('editarClientes');
   if(!full&&!can('ubicacion'))return toast('Tu perfil no puede editar clientes','bad');
   const alta=!old&&!full&&can('altaCampo');   /* técnico dando de alta una instalación ocasional en la calle */
   const comp=!full&&(alta||puedeCompletar(old));   /* técnico completando a un abonado nuevo */
   if(!old&&!full&&!alta)return toast('Tu perfil no puede dar de alta clientes','bad');
-  const c=old||(alta?{estado:'pendiente'}:{estado:'activo',alta:todayStr(),desde:addMonths(curMonth(),1),ciclo:1,codigo:nextCodigo()});
+  const c=old||(alta?{estado:'pendiente'}:Object.assign({estado:'activo',alta:todayStr(),desde:addMonths(curMonth(),1),ciclo:1,codigo:nextCodigo()},full&&pre?pre:{}));
   const svcs=serviciosList().filter(s=>s.activo!==false||(c.extras||[]).includes(s.id));
   const plans=[...S.planes.values()].filter(p=>p.activo!==false||p.id===c.planId).sort((a,b)=>(a.bajada-b.bajada)||(planNow(a)-planNow(b)));
   const html=`<form class="form" id="cform" novalidate>

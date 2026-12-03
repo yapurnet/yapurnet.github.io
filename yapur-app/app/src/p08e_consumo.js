@@ -39,6 +39,84 @@ function consArea(serie,col,alto,unidad){   /* área de los totales por día (GB
     ${marcas.map((i,k)=>`<text x="${xv(i).toFixed(1)}" y="${H+P+13}" font-size="9" fill="currentColor"${i===n-1?' font-weight="700"':' opacity=".6"'} text-anchor="${k===0?'start':i===n-1?'end':'middle'}">${i===n-1?'hoy':serie[i].d.slice(8)+'/'+serie[i].d.slice(5,7)}</text>`).join('')}</svg>
     <div class="gleg"><span><i style="background:${colr}"></i>${col==='bi'?'Bajada':'Subida'} (${unidad})</span><span><i style="background:var(--ink);height:2px;vertical-align:3px;opacity:.55"></i>Promedio ${gb1(avg*1e9)} GB</span></div>`;
 }
+/* ----- conexiones del router que no están cargadas como cliente -----
+   Una cola de ADMIN02 con consumo pero sin ninguna ficha con esa IP. Se resuelve en dos toques: crear el cliente (con la IP y el nombre ya puestos)
+   o decir de qué ficha es (la ficha se queda con la IP). Lo que no es un cliente (un enlace de la red) se puede ocultar en este equipo. */
+const CN_IGN_KEY='yapur_cn_ocultas';
+const cnOcultas=()=>{try{const l=JSON.parse(localStorage.getItem(CN_IGN_KEY)||'[]');return new Set(Array.isArray(l)?l:[]);}catch(e){return new Set();}};
+const cnOcultar=(ip,si)=>{try{const s=cnOcultas();si?s.add(ip):s.delete(ip);localStorage.setItem(CN_IGN_KEY,JSON.stringify([...s]));}catch(e){}};
+const cnPuedeEditar=()=>can('editarClientes');
+/* «Municipalidad Dante-378» / «MUNICIPALIDAD DANTE» → «Municipalidad Dante» */
+function cnNombreLimpio(n){
+  let t=String(n||'').replace(/[-_ ]\d{1,4}$/,'').replace(/_/g,' ').replace(/\s+/g,' ').trim();
+  if(t&&t===t.toUpperCase())t=t.toLowerCase().replace(/(^|\s)(\S)/g,(m,a,b)=>a+b.toUpperCase());
+  return t;
+}
+const cnTecDe=ip=>/^192\.168\.100\./.test(ip)?'wireless':/^10\.20\./.test(ip)?'fibra':'';
+const CN_POCO=new Set(['esuco','municipalidad','municipal','posta','casa','libre','nuevo','oficina','dpto','depto','del','las','los','con','sin']);
+function cnEdit(a,b){   /* distancia de edición, cortando si ya pasó de 2 */
+  if(Math.abs(a.length-b.length)>2)return 3;
+  let prev=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){const cur=[i];for(let j=1;j<=b.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=cur;}
+  return prev[b.length];
+}
+function cnParecidas(nombre){   /* fichas SIN IP que se parecen al nombre de la conexión, las más parecidas primero */
+  const tok=t=>norm(t).replace(/[^a-z ]/g,' ').split(/\s+/).filter(w=>w.length>=3);
+  const tq=tok(cnNombreLimpio(nombre)),fq=tq.filter(a=>!CN_POCO.has(a)),out=[];
+  if(!fq.length||(fq.length===1&&fq[0].length<5))return out;   /* un solo nombre corto («Jose») parece a cualquiera: no se sugiere */
+  const igual=(a,b)=>a===b||(a.length>=4&&b.startsWith(a))||(b.length>=4&&a.startsWith(b))||(a.length>=5&&b.length>=5&&cnEdit(a,b)<=(a.length>=8?2:1));   /* Santi/Santiago, Velloso/Veloso */
+  const piden=Math.min(2,fq.length);   /* con dos palabras fuertes o más tienen que coincidir dos: un apellido o un nombre solos dan falsas coincidencias */
+  for(const c of S.clientes.values()){
+    if(c.ip||c.estado==='baja')continue;
+    const tc=tok(c.nombre);let fuertes=0,pts=0;
+    for(const a of tq){
+      if(!tc.some(b=>igual(a,b)))continue;
+      if(CN_POCO.has(a))pts+=.4;else{pts+=2;fuertes++;}
+    }
+    if(fuertes>=piden)out.push({c,pts});
+  }
+  return out.sort((x,y)=>y.pts-x.pts).slice(0,3).map(x=>x.c);
+}
+function cnSinCliente(f){return f.filter(x=>!x.c&&x.ip).sort((a,b)=>b.bi-a.bi);}
+function cnHtml(f){
+  const lista=cnSinCliente(f);if(!lista.length)return '';
+  const ocu=cnOcultas(),ver=lista.filter(x=>!ocu.has(x.ip)),tapadas=lista.length-ver.length;
+  if(!ver.length&&!tapadas)return '';
+  const edit=cnPuedeEditar(),conTrafico=ver.filter(x=>x.bi>=1e9).length;
+  const fila=x=>{
+    const sug=edit?cnParecidas(x.n):[],poco=x.bi<1e9;
+    return `<div class="cn-sc" data-ip="${esc(x.ip)}" style="padding:10px 0;border-top:1px solid var(--line)">
+      <div class="between"><div style="min-width:0"><b>${esc(cnNombreLimpio(x.n)||x.n)}</b><div class="small muted"><span class="mono">${esc(x.ip)}</span> · ${poco?'casi sin uso':'baja '+fmtB(x.bi/Math.max(1,x.dias))+' al día'}</div></div></div>
+      ${edit?`<div class="actions start" style="margin-top:6px;flex-wrap:wrap;gap:6px">
+        <button class="btn small primary" type="button" data-sc="crear">Crear cliente</button>
+        ${sug.map(c=>`<button class="btn small" type="button" data-sc="pone" data-cid="${esc(c.id)}">Es «${esc(c.nombre)}»</button>`).join('')}
+        <button class="btn small ghost" type="button" data-sc="otra">Es otra ficha…</button>
+        <button class="btn small ghost" type="button" data-sc="ocultar">No es un cliente</button></div>`:''}</div>`;
+  };
+  return `<div class="card" id="cn-sc-card"><details${ver.length&&ver.length<=12?' open':''}><summary style="cursor:pointer"><b>${ver.length} ${ver.length===1?'conexión del router sin cliente':'conexiones del router sin cliente'}</b> <span class="small muted">${conTrafico} con tráfico</span></summary>
+    <p class="small muted" style="margin:6px 0 0">Consumen internet pero no hay ninguna ficha con su IP. Cargalas como clientes o decí de qué ficha son.</p>
+    <div>${ver.map(fila).join('')}</div>
+    ${tapadas?`<p class="small muted" style="margin:8px 0 0">${tapadas} ${tapadas===1?'oculta':'ocultas'} en este equipo. <a href="#" data-sc="mostrar">Mostrarlas</a></p>`:''}</details></div>`;
+}
+async function cnPonerIp(c,ip,nombreRouter){
+  if(!cnPuedeEditar())return toast('Tu perfil no puede editar clientes','bad');
+  if([...S.clientes.values()].some(x=>x.ip===ip&&x.id!==c.id))return toast('Esa IP ya está en otra ficha','bad');
+  if(c.ip&&c.ip!==ip&&!await askConfirm(`${c.nombre} ya tiene la IP ${c.ip}. ¿Cambiarla por ${ip}?`,'Cambiar IP'))return;
+  if(!c.ip&&!await askConfirm(`La conexión «${cnNombreLimpio(nombreRouter)||nombreRouter}» (${ip}) es de ${c.nombre}: la ficha se queda con esa IP y empieza a mostrar su consumo.`,'Poner la IP'))return;
+  try{
+    const patch={ip};if(!c.tec){const t=cnTecDe(ip);if(t)patch.tec=t;}
+    await saveClient(c,patch);
+    S.clientes.set(c.id,Object.assign({},c,patch,{mod:Date.now()}));dataChanged('clientes');
+    toast('IP puesta a '+c.nombre);
+  }catch(err){dbError(err);}
+}
+function cnAbrirOtra(x){
+  openModal({title:'¿De qué ficha es «'+(cnNombreLimpio(x.n)||x.n)+'»?',html:`<p class="hint">IP ${esc(x.ip)}. Buscá la ficha por nombre: solo aparecen las que todavía no tienen IP.</p><div id="cn-pick"></div><div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button></div>`,
+    onMount(el){
+      const p=mountClientPicker($('#cn-pick',el),{placeholder:'Buscar la ficha por nombre',filter:c=>!c.ip&&c.estado!=='baja',onPick:c=>{closeModal();cnPonerIp(c,x.ip,x.n);}});
+      setTimeout(()=>p.focus(),50);
+    }});
+}
 function consHtml(d){
   const f=consFilas(d);
   if(!f.length)return `<div class="card"><p>Todavía no llegan mediciones de consumo.</p><p class="small muted">Para medirlo, el programa que corre en la PC de la EMS tiene que estar instalado («Consumo clientes YAPUR»). El primer dato aparece en la primera hora.</p></div>`;
@@ -49,7 +127,8 @@ function consHtml(d){
   const lim=f.filter(x=>x.mb&&x.pk>=x.mb*0.9&&x.dias>=3).length,poco=f.filter(x=>x.dias>=5&&x.prom<2e8).length;
   const se=d.serie||[],pico=se.length?se.reduce((m,x)=>x.bi>m.bi?x:m,se[0]):null,hoyBi=se.length?se[se.length-1].bi:0,avgBi=se.length?se.reduce((a,x)=>a+x.bi,0)/se.length:0;
   let h=`<div class="gk g2 big"><div class="gt"><b>${f.length}</b><span>clientes medidos</span></div><div class="gt"><b>${fmtB(tot/f.length/dd)}</b><span>promedio por cliente al día</span></div><div class="gt"><b style="color:var(--accent)">${fmtB(tot)}</b><span>bajaron en total</span></div><div class="gt"><b style="color:var(--info)">${fmtB(tots)}</b><span>subieron en total</span></div></div>
-    ${lim||poco?`<p class="small" style="margin:0">${lim?`<span class="chip warn">${lim} llegan al límite de su plan</span> `:''}${poco?`<span class="chip">${poco} casi no usan</span>`:''}</p>`:''}`;
+    ${lim||poco?`<p class="small" style="margin:0">${lim?`<span class="chip warn">${lim} llegan al límite de su plan</span> `:''}${poco?`<span class="chip">${poco} casi no usan</span>`:''}</p>`:''}
+    ${cnHtml(f)}`;
   if(se.length>1)h+=`<div class="card"><div class="between"><h3 style="margin:0">Tráfico por día</h3><span class="small muted">GB de todos los clientes</span></div>${consArea(se,'bi',118,'GB')}<p class="small muted" style="margin:6px 0 0">${pico&&pico.d===se[se.length-1].d?'Hoy fue el día de mayor bajada del período':'Mayor bajada: el '+pico.d.slice(8)+'/'+pico.d.slice(5,7)+' ('+gb1(pico.bi)+' GB)'}. Promedio ${gb1(avgBi)} GB por día.</p>
     <div style="border-top:1px solid var(--line);margin-top:10px;padding-top:8px"><div class="between"><b class="small">Subida</b><span class="small muted">hoy ${gb1(se[se.length-1].bo)} GB</span></div>${consArea(se,'bo',50,'GB')}</div></div>`;
   const maxr=Math.max(1,...rl.map(r=>r.bi));
@@ -121,7 +200,7 @@ VIEWS.consumo={
     $('#cn-dias',el).addEventListener('change',e=>{CONS.dias=+e.target.value;this.recargar();});
     this.recargar();
   },
-  update(){},
+  update(){if(CONS.d&&this.el&&$('#cn-cuerpo',this.el))this.pintar();},   /* si se creó o completó una ficha, la lista de «sin cliente» se actualiza sola */
   async recargar(){
     const box=this.el&&$('#cn-cuerpo',this.el);if(!box)return;
     try{CONS.d=await NET.api('GET','/api/consumo?dias='+CONS.dias);box.className='';this.pintar();}
@@ -133,6 +212,17 @@ VIEWS.consumo={
     box.innerHTML=consHtml(CONS.d);
     const q=$('#cn-q',box);if(q){q.addEventListener('input',()=>{CONS.q=q.value;this.pintar();});if(foco){q.focus();q.setSelectionRange(pos,pos);}}
     const o=$('#cn-ord',box);if(o)o.addEventListener('change',()=>{CONS.orden=o.value;this.pintar();});
+    const sc=$('#cn-sc-card',box);
+    if(sc)sc.addEventListener('click',e=>{
+      const b=e.target.closest('[data-sc]');if(!b)return;e.preventDefault();
+      const row=b.closest('.cn-sc'),ip=row&&row.dataset.ip,x=ip&&CONS.d.clientes.find(y=>y.ip===ip),acc=b.dataset.sc;
+      if(acc==='mostrar'){try{localStorage.removeItem(CN_IGN_KEY);}catch(err){}this.pintar();return;}
+      if(!x)return;
+      if(acc==='crear'){openClientForm(null,{nombre:cnNombreLimpio(x.n),ip:x.ip,tec:cnTecDe(x.ip)||null,notas:'Cargado desde el router: «'+x.n+'» ('+x.ip+').'});}
+      else if(acc==='pone'){const c=S.clientes.get(b.dataset.cid);if(c)cnPonerIp(c,x.ip,x.n);}
+      else if(acc==='otra')cnAbrirOtra(x);
+      else if(acc==='ocultar'){cnOcultar(x.ip,true);this.pintar();toast('Oculta en este equipo');}
+    });
     $$('.cn-row',box).forEach(r=>r.addEventListener('click',()=>{const f=CONS.d.clientes.find(x=>x.k===r.dataset.k);if(f){const fl=consFilas(CONS.d).find(x=>x.k===f.k)||{};consDetalle(f.k,(consClienteDe(f)||{}).nombre||f.n,fl.mb);}}));
   }
 };
