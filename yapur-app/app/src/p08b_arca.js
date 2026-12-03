@@ -121,16 +121,42 @@ function imprimirHTML(html,titulo){
     setTimeout(()=>{try{w.focus();w.print();}catch(_){toast('Este navegador no puede imprimir.','bad');}setTimeout(()=>f.remove(),2000);},150);
   }catch(_){toast('Este navegador no puede imprimir.','bad');}
 }
+/* la factura como imagen PNG (para mandarla por WhatsApp): se dibuja el mismo HTML que se imprime, con su QR, sin pedir nada a internet.
+   Devuelve una promesa del canvas. */
+function facturaCanvas(fe,ps){
+  return new Promise((ok,mal)=>{
+    const W=780,K=2,host=document.createElement('div');
+    host.style.cssText='position:fixed;left:-10000px;top:0;width:'+W+'px;padding:10px;box-sizing:border-box;background:#fff';
+    host.innerHTML=facturaHTML(fe,ps);
+    document.body.appendChild(host);
+    try{
+      const H=Math.ceil(host.getBoundingClientRect().height);
+      host.style.cssText='width:'+W+'px;padding:10px;box-sizing:border-box;background:#fff';   /* sin la posición de afuera de pantalla, para que se dibuje */
+      const xml=new XMLSerializer().serializeToString(host);
+      host.remove();
+      const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'"><foreignObject x="0" y="0" width="'+W+'" height="'+H+'">'+xml+'</foreignObject></svg>';
+      const img=new Image();
+      img.onload=()=>{try{const cv=document.createElement('canvas');cv.width=W*K;cv.height=H*K;const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.scale(K,K);x.drawImage(img,0,0,W,H);ok(cv);}catch(e){mal(e);}};
+      img.onerror=()=>mal(new Error('no se pudo dibujar la factura'));
+      img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+    }catch(e){host.remove();mal(e);}
+  });
+}
 function openFactura(recibo,verNc){
   const ps=paymentsOfReceipt(recibo),p0=ps.find(x=>x.fe&&x.fe.cae);if(!p0)return toast('Este recibo no tiene factura','bad');
   const f0=p0.fe,fe=verNc&&f0.nc?Object.assign({},f0.nc,{esNc:true,orig:f0}):f0;
   const R=S.ajustes.recibo||{},c=S.clientes.get(ps[0].c),tel=c&&c.tel;
-  const txt=`${R.leyenda||R.razon||'YAPUR'} · ${FE_NOMBRE[fe.tipo]} ${FE_LETRA[fe.tipo]} ${feNro(fe)} por ${fePesos(fe.total)}. CAE ${fe.cae}. Podés verificarla en https://www.arca.gob.ar/fe/qr/?p=${btoa(JSON.stringify({ver:1,fecha:fe.fecha,cuit:Number(fe.cuit),ptoVta:fe.pv,tipoCmp:fe.tipo,nroCmp:fe.nro,importe:fe.total,moneda:'PES',ctz:1,tipoDocRec:fe.docTipo,nroDocRec:Number(fe.docNro),tipoCodAut:'E',codAut:Number(fe.cae)}))}`;
+  const cab=`${R.leyenda||R.razon||'YAPUR'} · ${FE_NOMBRE[fe.tipo]} ${FE_LETRA[fe.tipo]} ${feNro(fe)}`,
+    corto=`${cab} por ${fePesos(fe.total)}. CAE ${fe.cae}.`,   /* lo que va por WhatsApp: sin el enlace de verificación (es larguísimo y feo en el chat; la factura ya trae su QR) */
+    cap=`${cab} · ${fe.nombre?fe.nombre+' · ':''}${fePesos(fe.total)}`,
+    archivo='Factura-'+(fe.esNc?'NC-':'')+FE_LETRA[fe.tipo]+'-'+feNro(fe).replace(/[^0-9-]/g,'')+'.png',
+    txt=`${corto} Podés verificarla en https://www.arca.gob.ar/fe/qr/?p=${btoa(JSON.stringify({ver:1,fecha:fe.fecha,cuit:Number(fe.cuit),ptoVta:fe.pv,tipoCmp:fe.tipo,nroCmp:fe.nro,importe:fe.total,moneda:'PES',ctz:1,tipoDocRec:fe.docTipo,nroDocRec:Number(fe.docNro),tipoCodAut:'E',codAut:Number(fe.cae)}))}`;
   openModal({title:(verNc?'Nota de crédito ':'Factura ')+feNro(fe),wide:true,html:`${facturaHTML(fe,ps)}
-    <div class="actions start" style="margin-top:12px"><button class="btn primary" type="button" id="fe-print">Imprimir o guardar como PDF</button>${tel?`<a class="btn" target="_blank" rel="noopener" href="${waUrl(tel,txt)}">Mandar por WhatsApp</a>`:''}<button class="btn" type="button" id="fe-copy">Copiar datos</button><button class="btn ghost" type="button" data-close>Cerrar</button></div>`,
+    <div class="actions start" style="margin-top:12px"><button class="btn primary" type="button" id="fe-print">Imprimir o guardar como PDF</button>${tel?`<a class="btn" id="fe-wa" data-wa-img target="_blank" rel="noopener" href="${waUrl(tel,corto)}">Mandar por WhatsApp</a>`:''}<button class="btn" type="button" id="fe-copy">Copiar datos</button><button class="btn ghost" type="button" data-close>Cerrar</button></div>`,
     onMount(el){
       $('#fe-print',el).addEventListener('click',()=>imprimirHTML(facturaHTML(fe,ps,true),'Factura '+feNro(fe)));
       $('#fe-copy',el).addEventListener('click',()=>copyText(txt,'Datos de la factura'));
+      const wa=$('#fe-wa',el);if(wa)wa.addEventListener('click',ev=>mandarImagenWA(ev,tel,wa.href,archivo,cap,()=>facturaCanvas(fe,ps)));   /* la factura como imagen, igual que el recibo */
     }});
 }
 
