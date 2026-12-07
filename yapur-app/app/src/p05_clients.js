@@ -634,6 +634,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
   if(!old&&!full&&!alta)return toast('Tu perfil no puede dar de alta clientes','bad');
   const c=old||(alta?{estado:'pendiente'}:Object.assign({estado:'activo',alta:todayStr(),desde:addMonths(curMonth(),1),ciclo:1,codigo:nextCodigo()},full&&pre?pre:{}));
   const svcs=serviciosList().filter(s=>s.activo!==false||(c.extras||[]).includes(s.id));
+  const guia=alta||comp||(full&&(!old||old.estado==='pendiente'));   /* instalación en marcha: la guía le va sugiriendo qué cargar según sea fibra o antena */
   const plans=[...S.planes.values()].filter(p=>p.activo!==false||p.id===c.planId).sort((a,b)=>(a.bajada-b.bajada)||(planNow(a)-planNow(b)));
   const html=`<form class="form" id="cform" novalidate>
     ${!old?'<div class="notice info" id="cf-dup" hidden></div>':''}
@@ -661,6 +662,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
         <div class="hint">Los meses anteriores quedan como estaban: lo que ya pagó no se vuelve deuda.</div>
         <label class="per"><input id="cf-vig-fix" type="checkbox"><span class="grow">Es un error de carga: corregir todos los meses (descarta los precios anteriores de este cliente)</span></label></div>`:''}
       ${puedePlan(old)?planPedidoHTML(c,'cf'):''}
+      ${guia?'<div class="notice info" id="cf-guia" style="margin-bottom:10px"></div>':''}
       <div class="grid2">${F('Tecnología','cf-tec',`<select id="cf-tec"><option value="">Sin definir</option>${Object.entries(TECNOS).map(([k,v])=>opt(k,v,k===c.tec)).join('')}</select>`)}${F('Usuario (PPPoE o similar)','cf-usuario',`<input id="cf-usuario" class="mono" autocomplete="off" value="${esc(c.usuario||'')}">`)}</div>
       <div class="grid2">${F('IP del cliente','cf-ip',`<input id="cf-ip" class="mono" inputmode="decimal" autocomplete="off" placeholder="192.168.100.4" value="${esc(c.ip||'')}">`,'Es el target de su cola en MikroTik. <span id="cf-ip-h"></span>')}${nodoFieldHTML(c,'cf')}</div>
       ${F('Equipo (serie de ONU o MAC)','cf-equipo',`<input id="cf-equipo" class="mono" value="${esc(c.equipo||'')}">`)}
@@ -700,7 +702,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       };
       ['cf-nombre','cf-dni','cf-dir'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('blur',mira);});
     }
-    const read=bindGeoField(el,{dir:'cf-dir',loc:'cf-loc',desde:old&&hasGeo(old)?{lat:parseFloat(old.lat),lng:parseFloat(old.lng)}:null});const readNap=bindNapField(el,old&&old.id);const v=i=>{const n=$('#'+i,el);return n?n.value.trim():undefined;};
+    const read=bindGeoField(el,{dir:'cf-dir',loc:'cf-loc',desde:old&&hasGeo(old)?{lat:parseFloat(old.lat),lng:parseFloat(old.lng)}:null});const readNap=bindNapField(el,old&&old.id);bindGuia(el,old&&old.id);const v=i=>{const n=$('#'+i,el);return n?n.value.trim():undefined;};
     bindMoney($('#cf-precio',el),$('#cf-precio-h',el));
     const cicSel=$('#cf-ciclo',el);if(old&&cicSel&&!cicSel.disabled){const calc=()=>{const n=$('#cf-ciclo-calc',el),r=cicloCambio(old,cicSel.value);n.hidden=!r;n.textContent=r?cicloCambioTxt(r):'';};cicSel.addEventListener('change',calc);}   /* al pasar de un ciclo al otro, calcula solo lo que corresponde ajustar */
     const scChk=$('#cf-sc',el);if(scChk){const sync=()=>{$('#cf-sc-box',el).hidden=!scChk.checked;const w=$('#cf-sc-warn',el);if(w)w.hidden=!scChk.checked;};scChk.addEventListener('change',sync);sync();}
