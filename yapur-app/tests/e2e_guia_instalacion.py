@@ -1,0 +1,166 @@
+# Guía de instalación para el técnico: según sea fibra o antena le pregunta por la caja (fibra) o por el nodo (antena),
+# le dice qué red de IP corresponde (PON 1 → 10.20.41.X … Central 192.168.100.X, FM .101, Bomberos .102, Leo .103) y le sugiere la IP libre.
+import asyncio, json, os, sys, time, urllib.request, urllib.error
+from playwright.async_api import async_playwright
+
+BASE = os.environ['YAPUR_BASE']; CODE = os.environ['YAPUR_CODE']
+res = []
+def check(n, c, x=''):
+    res.append(bool(c)); print(('ok   ' if c else 'FAIL ') + n + ('' if c else f'  -> {x}'))
+def api(method, path, body=None, token=None):
+    req = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={'Content-Type': 'application/json', **({'Authorization': 'Bearer ' + token} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r: return r.status, json.loads(r.read() or b'null')
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b'null')
+def shard(cid):   # igual que clientShard() de la app
+    h = 2166136261
+    for ch in cid: h = ((h ^ ord(ch)) * 16777619) & 0xffffffff
+    return 'c%02d' % (h % 16)
+ERR = []
+async def entrar(br, user, clave):
+    ctx = await br.new_context(bypass_csp=True, viewport={'width': 390, 'height': 900}, geolocation={'latitude': -28.46, 'longitude': -62.83, 'accuracy': 10}, permissions=['geolocation'])
+    await ctx.route('**/fonts.g*/**', lambda r: r.abort())
+    pg = await ctx.new_page()
+    pg.on('pageerror', lambda e: ERR.append('PAGEERROR ' + str(e)))
+    await pg.goto(BASE, wait_until='domcontentloaded'); await pg.wait_for_selector('#lg-form', timeout=8000)
+    await pg.fill('#lg-user', user); await pg.fill('#lg-pass', clave); await pg.click('#lg-form button[type=submit]')
+    await pg.wait_for_selector('#tabs .tab', timeout=10000)
+    await pg.wait_for_function('S.loaded.clientes && S.loaded.ordenes', timeout=15000)
+    try:
+        await pg.wait_for_selector('[role=dialog] [data-act=si]', timeout=3000)
+        await pg.click('[role=dialog] [data-act=si]'); await pg.wait_for_selector('[role=dialog]', state='detached', timeout=4000)
+    except Exception: pass
+    b = pg.get_by_text('Entendido, aceptar')
+    if await b.count(): await b.click(); await pg.wait_for_timeout(300)
+    return pg
+async def guia(pg): return await pg.inner_text('#cf-guia')
+
+async def main():
+    hoy = time.strftime('%Y-%m-%d'); cur = time.strftime('%Y-%m')
+    st, j = api('POST', '/api/setup', {'codigo': CODE, 'usuario': 'mauro', 'clave': 'claveSegura1', 'nombre': 'Mauro'}); TA = j['token']
+    api('POST', '/api/users', {'usuario': 'pedro', 'nombre': 'Pedro', 'role': 'tecnico', 'clave': 'pedro123', 'permisos': {'clientesTodos': True}}, TA)
+    api('POST', '/api/users', {'usuario': 'juan', 'nombre': 'Juan', 'role': 'tecnico', 'clave': 'juan1234'}, TA)
+    st, ul = api('GET', '/api/users', token=TA)
+    pedro = next(u for u in ul['users'] if u['usuario'] == 'pedro'); juan = next(u for u in ul['users'] if u['usuario'] == 'juan')
+    # una caja NAP con dos clientes del PON 3, y clientes de antena en Leo y FM (uno de baja: su IP queda libre)
+    api('PATCH', '/api/doc/red/puntos', {'data': {'items': {'n1': {'tipo': 'nap', 'nombre': 'N3 · Caja 1/4 pon 43', 'puertos': 8, 'lat': -28.4601, 'lng': -62.8301, 'creado': 1, 'mod': 1},
+        'n2': {'tipo': 'nap', 'nombre': 'N9 · Caja lejana', 'puertos': 8, 'lat': -28.50, 'lng': -62.90, 'creado': 1, 'mod': 1},
+        'n3': {'tipo': 'nap', 'nombre': 'N5 · Caja sin ubicación', 'puertos': 8, 'creado': 1, 'mod': 1}}}}, TA)
+    def cli(cid, nombre, **kw):
+        d = {'nombre': nombre, 'estado': 'activo', 'dir': 'Calle ' + cid, 'loc': 'Añatuya', 'tel': '3844000000', 'creado': 1, 'mod': 1}; d.update(kw)
+        api('PATCH', '/api/doc/clientes/' + shard(cid), {'data': {'items': {cid: d}}}, TA)
+    cli('a1', 'Fibra Uno', tec='fibra', ip='10.20.43.2', nodo='PON_3_OLT_1', nap='n1', napPuerto=1)
+    cli('a2', 'Fibra Dos', tec='fibra', ip='10.20.43.3', nodo='PON_3_OLT_1', nap='n1', napPuerto=2)
+    cli('w1', 'Antena Uno', tec='wireless', ip='192.168.103.2', nodo='NODO LEO')
+    cli('w2', 'Antena Dos', tec='wireless', ip='192.168.103.3', nodo='NODO LEO')
+    cli('w3', 'Antena Baja', tec='wireless', ip='192.168.103.4', nodo='NODO LEO', estado='baja')
+    cli('w4', 'Antena FM', tec='wireless', ip='192.168.101.3', nodo='FM')
+    cli('w5', 'Antena Central', tec='wireless', ip='192.168.100.2', nodo='Central')
+    cli('g', 'Rosa Gómez', estado='pendiente', lat=-28.4602, lng=-62.8302)
+    cli('h', 'Ana Herrera', estado='pendiente')
+    api('PATCH', '/api/doc/ordenes/' + cur, {'data': {'items': {
+        'o1': {'tipo': 'instalacion', 'clientId': 'g', 'estado': 'pendiente', 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': pedro['id']},
+        'o2': {'tipo': 'instalacion', 'clientId': 'h', 'estado': 'pendiente', 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': juan['id']}}}}, TA)
+    async with async_playwright() as p:
+        br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
+        pg = await entrar(br, 'pedro', 'pedro123')
+        await pg.click('#tabs [data-tab=ordenes]'); await pg.wait_for_selector('[data-oid="o1"]')
+        av = await pg.inner_text('[data-oid="o1"] [data-guia-orden]')
+        check('la orden de instalación avisa antes de instalar qué falta cargar', 'Antes de instalar' in av and 'definir si es por fibra o por antena' in av and 'caja NAP' not in av, av)
+        await pg.click('[data-oid="o1"] [data-guia-orden] [data-oact=guia]'); await pg.wait_for_selector('#cf-guia', timeout=5000)
+        t = await guia(pg)
+        check('al abrir pregunta si es por fibra o por antena', 'fibra o por antena' in t and 'Fibra óptica' in t and 'Antena wireless' in t, t)
+
+        # ---- antena ----
+        await pg.click('#cf-guia [data-g=tec][data-v=wireless]')
+        check('al elegir antena se completa la tecnología', await pg.input_value('#cf-tec') == 'wireless')
+        t = await guia(pg)
+        check('pregunta a qué nodo apunta, con los 4 nodos', 'nodo apunta la antena' in t and all(x in t for x in ['Central', 'Leo', 'FM', 'Bomberos']), t)
+        await pg.click('#cf-guia [data-g=zona][data-v=leo]')
+        check('al elegir Leo pone el nodo que ya usan los clientes de Leo', await pg.input_value('#cf-nodo') == 'NODO LEO', await pg.input_value('#cf-nodo'))
+        t = await guia(pg)
+        check('muestra la red de Leo (192.168.103.X)', '192.168.103.X' in t, t)
+        check('sugiere la primera IP libre: la del cliente de baja no cuenta', 'Usar la IP libre 192.168.103.4' in t, t)
+        await pg.click('#cf-guia [data-g=ip]')
+        check('al tocarla la carga en el campo IP', await pg.input_value('#cf-ip') == '192.168.103.4', await pg.input_value('#cf-ip'))
+        t = await guia(pg)
+        check('con nodo e IP de antena queda «datos técnicos completos»', 'Datos técnicos completos' in t, t)
+        await pg.click('#cf-guia [data-g=zona][data-v=fm]')
+        t = await guia(pg)
+        check('si cambia de nodo avisa que la IP es de otro y ofrece la libre del nodo elegido (FM: la .2, hay un hueco)', 'el nodo dice FM y la IP es de Leo' in t and 'Usar la IP libre 192.168.101.2' in t, t)
+        await pg.select_option('#cf-nodo-sel', 'NODO LEO'); await pg.fill('#cf-ip', '192.168.100.9')
+        t = await guia(pg)
+        check('si el nodo dice una cosa y la IP otra, lo marca', 'Ojo' in t and 'Leo' in t and 'Central' in t, t)
+
+        # ---- fibra ----
+        await pg.select_option('#cf-tec', 'fibra')
+        t = await guia(pg)
+        check('al pasar a fibra, sin caja, sugiere designar una', 'todavía no tiene caja NAP' in t and 'Designá una' in t and 'Elegir de la lista' in t, t)
+        check('ya no le manda a preguntar a la oficina', 'Pedile a la oficina' not in t, t)
+        check('el sistema mira solo cuál es la más cercana con lugar (la lejana y la que no tiene ubicación no)', 'N3 · Caja 1/4 pon 43' in t and 'N9' not in t and 'N5' not in t and 'Usar la más cercana' in t, t)
+        check('y avisa que esa IP es de antena', 'es de una antena' in t, t)
+        await pg.fill('#cf-geo', '-28.60, -62.95')
+        t = await guia(pg)
+        check('si la caja más cercana queda lejos, avisa que puede faltar la de esa zona', 'Queda lejos' in t and 'falte cargar la caja de esta zona' in t, t)
+        await pg.fill('#cf-geo', '-28.4602, -62.8302')
+        # una caja sin ubicación: el sistema lo detecta y deja geolocalizarla ahí mismo
+        await pg.select_option('#cf-nap', 'n3')
+        t = await guia(pg)
+        check('con una caja sin ubicación lo detecta y ofrece geolocalizarla', 'Caja: N5' in t and 'no está geolocalizada' in t and 'Estoy frente a la caja' in t, t)
+        check('y el aviso lo cuenta entre lo que falta', 'geolocalizar la caja' in t, t)
+        await pg.click('#cf-guia [data-g=caja-geo]')
+        await pg.wait_for_timeout(300); await pg.context.set_geolocation({'latitude': -28.46, 'longitude': -62.83, 'accuracy': 8})   # el GPS de mentira entrega la lectura
+        await pg.wait_for_selector('#cf-guia [data-g=caja-geo-ok]', timeout=15000)
+        t = await guia(pg)
+        check('toma el GPS y muestra la precisión y la distancia a la casa antes de guardar', 'Tomé tu ubicación' in t and 'de la casa del cliente' in t and 'Guardar como ubicación de la caja' in t, t)
+        check('todavía no la guardó', not await pg.evaluate("hasGeo(S.red.get('n3'))"))
+        await pg.click('#cf-guia [data-g=caja-geo-ok]')
+        await pg.wait_for_function("hasGeo(S.red.get('n3'))", timeout=8000)
+        t = await guia(pg)
+        check('al guardar queda geolocalizada y la advertencia desaparece', 'Caja: N5' in t and 'no está geolocalizada' not in t, t)
+        await pg.select_option('#cf-nap', '')
+        t = await guia(pg)
+        check('sin caja vuelve a sugerir designar una (ahora el sistema ve las dos cajas con ubicación)', 'todavía no tiene caja NAP' in t and 'Usar la más cercana' in t, t)
+        await pg.click('#cf-guia [data-g=caja-usar]')
+        check('«Usar esa caja» la elige en el campo', await pg.input_value('#cf-nap') == 'n1', await pg.input_value('#cf-nap'))
+        t = await guia(pg)
+        check('muestra la caja elegida, dice que falta el puerto y de qué PON es', 'Caja: N3' in t and 'Falta el puerto' in t and 'PON 3' in t, t)
+        await pg.click('#cf-guia [data-g=zona][data-v=pon3]')
+        check('«Usar PON 3» pone el nodo de ese PON', await pg.input_value('#cf-nodo') == 'PON_3_OLT_1', await pg.input_value('#cf-nodo'))
+        t = await guia(pg)
+        check('sugiere la IP libre de 10.20.43.X (la .2 y la .3 están usadas)', '10.20.43.X' in t and 'Usar la IP libre 10.20.43.4' in t, t)
+        await pg.click('#cf-guia [data-g=ip]')
+        await pg.fill('#cf-nap-puerto', '5')
+        t = await guia(pg)
+        check('con caja, puerto, PON e IP queda completo', 'Datos técnicos completos' in t and 'puerto 5' in t, t)
+        await pg.click('#cform button[type=submit]')
+        await pg.wait_for_function("S.clientes.get('g').tec==='fibra'", timeout=8000)
+        c = await pg.evaluate("(()=>{const c=S.clientes.get('g');return {tec:c.tec,nodo:c.nodo,ip:c.ip,nap:c.nap,p:c.napPuerto}})()")
+        check('se guardó lo que la guía fue completando', c == {'tec': 'fibra', 'nodo': 'PON_3_OLT_1', 'ip': '10.20.43.4', 'nap': 'n1', 'p': 5}, c)
+        try: await pg.wait_for_function("!document.querySelector('[data-oid=\"o1\"] [data-guia-orden]')", timeout=5000)
+        except Exception: pass
+        check('la orden ya no avisa que falta nada', await pg.query_selector('[data-oid="o1"] [data-guia-orden]') is None, await pg.inner_text('[data-oid="o1"]'))
+        await pg.close()
+
+        # ---- un técnico que no ve todos los clientes: no se le inventa una IP ----
+        pj = await entrar(br, 'juan', 'juan1234')
+        await pj.click('#tabs [data-tab=ordenes]'); await pj.wait_for_selector('[data-oid="o2"]')
+        await pj.click('[data-oid="o2"] [data-guia-orden] [data-oact=guia]'); await pj.wait_for_selector('#cf-guia', timeout=5000)
+        await pj.click('#cf-guia [data-g=tec][data-v=wireless]'); await pj.click('#cf-guia [data-g=zona][data-v=central]')
+        t = await guia(pj)
+        check('sin ver todos los clientes muestra la red pero no sugiere una IP: la pide a la oficina', '192.168.100.X' in t and 'Usar la IP libre' not in t and 'Pedile a la oficina la IP' in t, t)
+
+        await pj.click('#cf-guia [data-g=tec][data-v=fibra]') if False else await pj.select_option('#cf-tec', 'fibra')
+        t = await guia(pj)
+        check('si el cliente no tiene ubicación, le pide cargarla para sugerir la caja más cercana', 'Cargá la ubicación del cliente' in t, t)
+
+        # ---- la oficina, con un cliente activo, no ve la guía ----
+        po = await entrar(br, 'mauro', 'claveSegura1')
+        await po.evaluate("openClientForm('a1')"); await po.wait_for_selector('#cform')
+        check('al editar un cliente ya instalado no aparece la guía', await po.query_selector('#cf-guia') is None)
+        await po.evaluate("closeModal(); openClientForm('h')"); await po.wait_for_selector('#cform')
+        check('al editar uno por instalar sí', await po.query_selector('#cf-guia') is not None)
+        await br.close()
+    check('sin errores de página', not ERR, ERR)
+    sys.exit(0 if all(res) else 1)
+asyncio.run(main())
