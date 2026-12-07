@@ -46,6 +46,7 @@ function orderCard(o){
     <div><div class="t" style="font-weight:700;overflow-wrap:anywhere">${esc(c?c.nombre:'Cliente no encontrado')}</div>
       <div class="s muted" style="overflow-wrap:anywhere">${esc(c?(c.dir||'')+(c.loc?', '+c.loc:''):'')}${c&&c.ref?' · '+esc(c.ref):''}</div></div>
     ${o.notas?`<div>${esc(o.notas)}</div>`:''}${o.resultado?`<div class="notice info"><b>Resultado:</b> ${esc(o.resultado)}</div>`:''}
+    ${veServicios()&&o.extrasPedidos&&o.extrasPedidos.length?`<div class="small"><b>Servicios que pidió:</b> ${esc(o.extrasPedidos.map(svcNombre).join(', '))}${o.auto&&o.auto.sinAplicar&&o.auto.sinAplicar.length?'. <b>No se agregaron al cliente</b> (ya tenía otra instalación o pagos): revisá su ficha.':''}</div>`:''}${veServicios()&&o.auto&&o.auto.alta?`<div class="small muted">Al cerrar quedó el alta el ${esc(dmy(o.auto.alta))} y se empieza a cobrar desde ${esc(monthLabel(o.auto.desde))}.</div>`:''}
     ${o.tipo==='instalacion'&&o.estado==='hecha'&&instSaldo(S.clientes.get(o.clientId))>0?`<div class="notice"><b>Instalación cobrada en parte:</b> faltan ${fmtMoney(instSaldo(S.clientes.get(o.clientId)))}.</div>${can('cobrar')?'<div class="actions start"><button class="btn small primary" type="button" data-oact="cobrar">Cobrar el saldo</button></div>':''}`:o.tipo==='instalacion'&&o.sinCobro&&o.estado==='hecha'?(ordSinCobrar(o)?`<div class="notice"><b>Instalación sin cobrar:</b> ${esc(SIN_COBRO[o.sinCobro]||o.sinCobro)}${o.sinCobroNota?' · '+esc(o.sinCobroNota):''}.</div>${can('cobrar')?'<div class="actions start"><button class="btn small primary" type="button" data-oact="cobrar">Cobrar la instalación</button></div>':''}`:'<div class="small muted">La instalación se cobró después de cerrar la orden.</div>'):''}
     <div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre):''}</div>
     ${puedeComentarOrden(o)||(o.comentarios&&o.comentarios.length)?`<div class="actions start"><button class="btn small ghost" type="button" data-oact="comentarios">Comentarios${o.comentarios&&o.comentarios.length?' ('+o.comentarios.length+')':''}</button></div>`:''}
@@ -127,6 +128,18 @@ const CONC_ORD={instalacion:'instalacion',falla:'reclamo',visita:'reclamo',recon
 const puedeCobrarOrden=(c,o)=>!!c&&!!o&&(o.tipo==='reconexion'?can('cobrar')&&conDeuda(c):(can('cobrar')||can('cobrarCampo')));
 /* a quien todavía no pagó la instalación no se le puede cerrar la orden de instalación sin cobrar y sin decir por qué */
 const exigeMotivo=(o,c)=>o.tipo==='instalacion'&&!instCobrada(c);
+/* servicios adicionales (Multimedia…) que el cliente contrata al instalarse: se cobran desde el primer día, junto con la instalación, en el mismo recibo.
+   El técnico los anota acá (no ve lo que el cliente ya tenga) y el servidor los suma a la ficha del abonado nuevo. */
+const svcPrecio=s=>Number(histPrice(s,curMonth()))||0;
+const svcDisponibles=()=>serviciosList().filter(s=>s&&s.id&&s.activo!==false&&svcPrecio(s)>0);
+const svcNombre=id=>{const s=serviciosList().find(x=>x.id===id);return s?s.nombre:id;};
+function svcOrdenHTML(o){
+  const l=o.tipo==='instalacion'?svcDisponibles():[];
+  if(!l.length)return '';
+  return `<div class="fgroup" id="ff-svc-box"><div class="legend">Servicios adicionales que contrata</div>
+    ${l.map(s=>`<label class="per"><input type="checkbox" data-svc="${esc(s.id)}"><span class="grow">${esc(s.nombre)}<br><span class="small muted">${fmtMoney(svcPrecio(s))} · se cobra desde el primer día</span></span></label>`).join('')}
+    <div class="hint" id="ff-svc-tot"></div></div>`;
+}
 function cobroOrdenHTML(o,c){
   const lista=conceptosCobro(c,soloCampo());
   let con0=CONC_ORD[o.tipo]||'otro';
@@ -155,6 +168,7 @@ function openFinishOrder(o){
     ${c&&!hasGeo(c)?`<div class="notice">Este cliente no tiene ubicación. Si estás en el domicilio, cargala ahora.</div>${geoFieldHTML(c)}`:''}
     ${c&&o.tipo==='instalacion'&&can('red')?`<div class="fgroup"><div class="legend">Caja NAP de la que sale</div>${napFieldHTML(c)}</div>`:''}
     ${c&&o.tipo==='instalacion'&&(puedePlan(c)||can('ubicacion'))?`<div class="fgroup"><div class="legend">Servicio del abonado</div>${puedePlan(c)?planPedidoHTML(c,'ff'):''}${can('ubicacion')?nodoFieldHTML(c,'ff'):''}</div>`:''}
+    ${c?svcOrdenHTML(o):''}
     ${puedeCobrarOrden(c,o)?cobroOrdenHTML(o,c):(!can('cobrar')&&!can('cobrarCampo')&&['instalacion','falla','visita'].includes(o.tipo)?'<div class="notice info">Tu perfil no registra cobros: si cobraste este trabajo, avisale a la oficina cuánto para que lo cargue.</div>':'')}
     ${sug?`<label class="per"><input id="ff-est" type="checkbox" checked><span class="grow">${sug[1]}</span></label>`:''}
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">Marcar como hecha</button></div></form>`;
@@ -190,6 +204,20 @@ function openFinishOrder(o){
       else{if(pf){m.value=pf;m.readOnly=soloCampo();}$('#ff-fijo',el).textContent=pf&&soloCampo()?'Precio fijo: '+fmtMoney(pf)+'. Lo define el administrador.':'';if(dv)dv.habilitar(true);}
     }
     if(parc){parc.addEventListener('change',()=>{parcSync();if(parc.checked)$('#ff-monto',el).focus();});$('#ff-monto',el).addEventListener('input',()=>{if(parc.checked)parcTxt();});}
+    /* servicios adicionales: cuánto se cobra hoy; con servicios el cobro va en un solo medio (el recibo lleva la instalación y cada servicio) */
+    const svcSel=()=>[...el.querySelectorAll('input[data-svc]:checked')].map(i=>i.dataset.svc);
+    const svcMonto=ids=>ids.reduce((t,id)=>{const sv=serviciosList().find(x=>x.id===id);return t+(sv?svcPrecio(sv):0);},0);
+    const svcConInst=()=>!!ckc&&ckc.checked&&(selCon?selCon.value:'')==='instalacion';
+    const svcSync=()=>{
+      const ids=svcSel(),box=$('#ff-svc-tot',el);if(!box)return;
+      const pf=selCon?precioFijo(selCon.value)||0:0,conCobro=svcConInst();
+      box.textContent=!ids.length?'':conCobro?`Cobrás hoy: instalación ${fmtMoney(pf)} + servicios ${fmtMoney(svcMonto(ids))} = ${fmtMoney(pf+svcMonto(ids))}. Sale en un solo recibo y en un solo medio de pago.`:ckc&&ckc.checked?'Los servicios se cobran junto con la instalación.':'Quedan anotados: el primer mes del servicio lo cobra la oficina.';
+      if(dv)dv.habilitar(!(ids.length&&conCobro)&&!(parc&&parc.checked));
+    };
+    el.querySelectorAll('input[data-svc]').forEach(i=>i.addEventListener('change',svcSync));
+    if(ckc)ckc.addEventListener('change',svcSync);
+    if(selCon)selCon.addEventListener('change',svcSync);
+    if(parc)parc.addEventListener('change',svcSync);
     $('#fform',el).addEventListener('submit',async e=>{
       e.preventDefault();
       const g=read?read():{empty:true};if(g.invalid)return toast('Revisá las coordenadas','bad');
@@ -204,9 +232,10 @@ function openFinishOrder(o){
       /* una instalación que se cierra sin cobrar lleva el motivo (y, si es «otro», qué pasó) */
       const motivo=!cobra&&mot?mot.value:'',notaMot=motivo?$('#ff-motivo-nota',el).value.trim().slice(0,200):'';
       if(!cobra&&mot){if(!motivo)return toast('Si no cobraste la instalación, elegí el motivo','bad');if(motivo==='otro'&&!notaMot)return toast('Contá qué pasó para no cobrar la instalación','bad');}
+      const svcIds=svcSel(),svcLineas=svcConInst()&&!rp?svcIds.map(id=>{const sv=serviciosList().find(x=>x.id===id);return {concepto:'otro',monto:svcPrecio(sv),nota:sv.nombre+' (primer mes)',svc:id};}):[];
       try{
         const quien=!o.tecnico&&S.tecId?{tecnico:S.tecId,tecNombre:(tecById(S.tecId)||{}).nombre||null}:{};   /* si se cierra sin haber «salido para allá», queda a nombre de quien la cierra */
-        await saveOrder(o,Object.assign({estado:'hecha',resultado:$('#ff-res',el).value.trim(),cierre:todayStr()+' '+nowTime()},quien,motivo?{sinCobro:motivo,sinCobroNota:notaMot}:{}));
+        await saveOrder(o,Object.assign({estado:'hecha',resultado:$('#ff-res',el).value.trim(),cierre:todayStr()+' '+nowTime()},quien,motivo?{sinCobro:motivo,sinCobroNota:notaMot}:{},svcIds.length?{extrasPedidos:svcIds}:{}));
         const cp={};
         if(!g.empty&&c)Object.assign(cp,{lat:g.lat,lng:g.lng});
         if(nf&&c&&(nf.nap!==(c.nap||null)||nf.puerto!==(c.napPuerto||null)))Object.assign(cp,{nap:nf.nap,napPuerto:nf.puerto});
@@ -215,14 +244,14 @@ function openFinishOrder(o){
         if(c&&ndIn&&ndIn.value.trim()!==String(c.nodo||'').trim())cp.nodo=ndIn.value.trim();
         const ck=$('#ff-est',el);
         if(ck&&ck.checked&&sug){cp.estado=sug[0];if(sug[0]==='baja'){cp.retiro='ok';cp.retiroFecha=todayStr();if(!c.bajaFecha)cp.bajaFecha=todayStr();}if(sug[0]==='activo'){cp.corteMora=null;if(c.estado==='pendiente'){cp.alta=todayStr();cp.desde=addMonths(curMonth(),1);}}}
-        if(c&&Object.keys(cp).length)await saveClient(c,cp);
+        if(c&&Object.keys(cp).length)await putItem('clientes',clientShard(c.id),c.id,Object.assign({},cp,{mod:Date.now()}));   /* solo lo que cambió: el servidor acaba de ajustar el alta, el «cobrar desde» y los servicios, y una copia vieja del cliente los pisaría */
         let rec=null;
         if(cobra){
           /* la orden ya quedó cerrada: si el cobro falla se avisa claro y se carga a mano, sin repetir nada */
-          try{rec=await cobrarOtro(c,{concepto:$('#ff-con',el).value,monto,metodo:rp?rp.medios[0].metodo:$('#ff-met',el).value,medios:rp?rp.medios:null,nota:(TIPOS_ORD[o.tipo]||'')+(esParc?' · pago parcial, faltan '+fmtMoney(listaP-monto):''),lista:esParc?listaP:0,comp:comp?comp.id():null});}
+          try{rec=await cobrarOtro(c,{concepto:$('#ff-con',el).value,monto,metodo:rp?rp.medios[0].metodo:$('#ff-met',el).value,medios:rp?rp.medios:null,nota:(TIPOS_ORD[o.tipo]||'')+(esParc?' · pago parcial, faltan '+fmtMoney(listaP-monto):''),lista:esParc?listaP:0,comp:comp?comp.id():null,extras:svcLineas});}
           catch(err2){toast('La orden se cerró, pero el cobro NO se registró. Cargalo con «Cobrar».','bad');}
         }
-        toast(rec?(esParc?'Orden cerrada: cobro parcial registrado, faltan '+fmtMoney(listaP-monto):'Orden cerrada y cobro registrado'):motivo?'Orden cerrada: la instalación queda «sin cobrar» para la oficina':'Orden cerrada');closeModal();
+        toast(rec?(esParc?'Orden cerrada: cobro parcial registrado, faltan '+fmtMoney(listaP-monto):svcLineas.length?'Orden cerrada: cobraste la instalación y '+svcLineas.map(x=>x.nota.replace(' (primer mes)','')).join(' y ')+' en un solo recibo':'Orden cerrada y cobro registrado'):motivo?'Orden cerrada: la instalación queda «sin cobrar» para la oficina'+(svcIds.length?' y los servicios anotados':''):svcIds.length?'Orden cerrada: servicios anotados, el primer mes lo cobra la oficina':'Orden cerrada');closeModal();
         if(rec)openReceipt(rec);
       }catch(err){dbError(err);}
     });
