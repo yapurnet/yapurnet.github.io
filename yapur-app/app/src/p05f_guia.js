@@ -8,6 +8,7 @@ const GUIA_ANTENAS=[
   {k:'fm',corto:'FM',nombre:'FM',red:'192.168.101.',re:/(^|[^a-z])fm([^a-z]|$)/},
   {k:'bomberos',corto:'Bomberos',nombre:'BOMBEROS',red:'192.168.102.',re:/bombero/}];
 const GUIA_PONS=[1,2,3,4,5,6,7,8].map(n=>({k:'pon'+n,n,corto:'PON '+n,nombre:'PON_'+n+'_OLT_1',red:'10.20.4'+n+'.',re:new RegExp('^pon[ _-]?'+n+'([^0-9]|$)')}));
+const GUIA_LEJOS=300;   /* metros: una caja más lejos que esto de la casa del cliente es raro (¿falta la de esa zona? ¿no estaba frente a ella?) */
 const guiaZonas=tec=>tec==='fibra'?GUIA_PONS:GUIA_ANTENAS;
 /* el nombre con el que ya figura ese nodo en los clientes (PON_7, Central…); si todavía no hay ninguno, el de siempre */
 const guiaNombreNodo=z=>nodosConocidos().find(n=>z.re.test(norm(n)))||z.nombre;
@@ -52,16 +53,20 @@ function guiaCajaCerca(from){
   }
   return best;
 }
-/* qué le falta cargar a un cliente que se está instalando (c: tec, nodo, ip, nap, napPuerto); conCaja: el perfil puede cargar la caja */
+/* qué le falta a un cliente que se está instalando (c: tec, nodo, ip, nap, napPuerto); conCaja: el perfil puede cargar la caja */
 function guiaFaltan(c,conCaja){
   const f=[];
-  if(!c.tec)f.push('si es por fibra o por antena');
+  if(!c.tec)f.push('definir si es por fibra o por antena');
   else if(c.tec==='fibra'){
-    if(conCaja&&!c.nap)f.push('la caja NAP');
-    else if(conCaja&&!c.napPuerto)f.push('el puerto de la caja');
-    if(!String(c.nodo||'').trim())f.push('el PON');
-  }else if(!String(c.nodo||'').trim())f.push('el nodo al que apunta la antena');
-  if(c.tec&&!ipsDe(c).length)f.push('la IP');
+    if(conCaja&&!c.nap)f.push('designar la caja NAP');
+    else if(conCaja){
+      const p=redGet(c.nap);
+      if(p&&!hasGeo(p))f.push('geolocalizar la caja');
+      if(!c.napPuerto)f.push('elegir el puerto de la caja');
+    }
+    if(!String(c.nodo||'').trim())f.push('elegir el PON');
+  }else if(!String(c.nodo||'').trim())f.push('elegir el nodo al que apunta la antena');
+  if(c.tec&&!ipsDe(c).length)f.push('cargar la IP');
   return f;
 }
 /* el aviso de la tarjeta de una orden de instalación abierta */
@@ -69,7 +74,7 @@ function guiaOrdenHTML(c){
   if(!c||!(can('editarClientes')||can('ubicacion')))return '';
   const f=guiaFaltan(c,can('red'));
   if(!f.length)return '';
-  return `<div class="notice info" data-guia-orden><b>Antes de instalar:</b> falta cargar ${f.map(esc).join(', ')}. <button class="btn small" type="button" data-oact="guia">Completar</button></div>`;
+  return `<div class="notice info" data-guia-orden><b>Antes de instalar:</b> falta ${f.map(esc).join(', ')}. <button class="btn small" type="button" data-oact="guia">Completar</button></div>`;
 }
 
 function guiaRender(el,ctx){
@@ -84,17 +89,36 @@ function guiaRender(el,ctx){
   }else{
     const zs=guiaZonas(tec),{porNodo,porIp,z}=guiaZonaDe(tec,nodo,ip),fib=tec==='fibra';
     if(fib&&napSel){
-      if(nap){
-        const p=redGet(nap);
+      const p=nap?redGet(nap):null;
+      if(!nap){
+        /* el sistema mira solo: ¿el cliente tiene ubicación?, ¿hay cajas con ubicación?, ¿cuál queda más cerca?, ¿queda lejos? */
+        const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),cerca=guiaCajaCerca(from),hayGeo=redList().some(x=>x.tipo==='nap'&&hasGeo(x));
+        let t='<b>Esta instalación todavía no tiene caja NAP.</b> Designá una: elegí de cuál sale el cliente (hace falta un puerto libre).';
+        if(!from||!hasGeo(from))t+=' Cargá la ubicación del cliente y te sugiero la más cercana.';
+        else if(!hayGeo)t+=' Ninguna caja tiene ubicación cargada todavía, así que no puedo decirte cuál le queda más cerca: elegí una y geolocalizala.';
+        else if(!cerca)t+=' Ninguna de las cajas con ubicación tiene un puerto libre: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
+        else{
+          t+=' La más cercana con lugar es <b>'+esc(cerca.p.nombre)+'</b>, a '+esc(fmtDist(cerca.d))+'.';
+          if(cerca.d>GUIA_LEJOS)t+=' Queda lejos: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
+        }
+        h.push('<div>'+t+'</div>'+fila((cerca?btn('caja-usar',cerca.p.id,'Usar la más cercana'):'')+btn('caja-lista','','Elegir de la lista')));
+      }else{
         h.push('<div>✔ Caja: <b>'+esc(p?p.nombre:'elegida')+'</b>'+(pu?' · puerto '+esc(pu):'. <b>Falta el puerto.</b>')+'</div>');
+        if(p&&!hasGeo(p)){
+          const puede=can('red');
+          let t='<b>Esa caja no está geolocalizada.</b> '+(puede?'Si estás frente a ella, guardá su ubicación y queda para los próximos que se instalen.':'Hay que geolocalizarla (se hace en la pestaña Red, estando frente a la caja).');
+          if(ctx.cap&&ctx.capId===nap){
+            const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),d=from&&hasGeo(from)?distM(from,ctx.cap):null;
+            t='Tomé tu ubicación (precisión '+esc(Math.round(ctx.cap.acc))+' m)'+(d!=null?'; queda a <b>'+esc(fmtDist(d))+'</b> de la casa del cliente'+(d>GUIA_LEJOS?'. <b>Es lejos: ¿seguro que estás frente a la caja?</b>':''):'')+'.';
+            h.push('<div style="margin-top:6px">'+t+'</div>'+fila(btn('caja-geo-ok',nap,'Guardar como ubicación de la caja')+btn('caja-geo-no','','Descartar')));
+          }else if(ctx.buscando){
+            h.push('<div style="margin-top:6px">'+esc(ctx.msg||'Buscando tu ubicación…')+'</div>');
+          }else{
+            h.push('<div style="margin-top:6px">'+t+'</div>'+(ctx.msg?'<div class="small" style="margin-top:6px"><b>'+esc(ctx.msg)+'</b></div>':'')+(puede?fila(btn('caja-geo',nap,'Estoy frente a la caja: tomar su ubicación')):''));
+          }
+        }
         const ponCaja=guiaPonDeCaja(nap);
         if(ponCaja&&!(z&&z.n===ponCaja))h.push('<div style="margin-top:6px">Esa caja es del <b>PON '+ponCaja+'</b>.</div>'+fila(btn('zona','pon'+ponCaja,'Usar PON '+ponCaja)));
-      }else{
-        h.push('<div><b>¿Ya tenés designada y localizada la caja NAP?</b></div>'+fila(btn('caja-si','','Sí, elegirla')+btn('caja-no','','Todavía no',ctx.cajaNo)));
-        if(ctx.cajaNo){
-          const gp=$('#cf-geo',el),cerca=guiaCajaCerca(gp&&parseCoords(gp.value));
-          h.push('<div class="small" style="margin-top:6px">Pedile a la oficina que te designe la caja antes de instalar: hace falta un puerto libre.'+(cerca?' La más cercana con lugar es <b>'+esc(cerca.p.nombre)+'</b>, a '+esc(fmtDist(cerca.d))+'.':' Cargá la ubicación del cliente y te muestro la más cercana.')+'</div>'+(cerca?fila(btn('caja-usar',cerca.p.id,'Usar esa caja')):''));
-        }
       }
     }
     h.push('<div style="margin-top:'+(h.length?'10':'0')+'px"><b>'+(fib?'¿De qué PON sale?':'¿A qué nodo apunta la antena?')+'</b></div>'+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join('')));
@@ -109,7 +133,7 @@ function guiaRender(el,ctx){
       if(otra)h.push('<div style="margin-top:6px"><b>Ojo:</b> esa IP es de '+(fib?'una antena':'fibra')+' ('+esc(otra.corto)+'), no de '+(fib?'fibra':'una antena')+'.</div>');
     }
     const f=guiaFaltan({tec,nodo,nap,napPuerto:pu,ip},!!napSel);
-    h.push('<div class="small" style="margin-top:10px">'+(f.length?'Falta cargar: '+f.map(esc).join(', ')+'.':'✔ Datos técnicos completos.')+'</div>');
+    h.push('<div class="small" style="margin-top:10px">'+(f.length?'Falta: '+f.map(esc).join(', ')+'.':'✔ Datos técnicos completos.')+'</div>');
   }
   box.innerHTML=h.join('');
 }
@@ -119,22 +143,45 @@ function guiaPonerNodo(el,nombre){
   if(!o){o=new Option(nombre,nombre);s.insertBefore(o,[...s.options].find(x=>x.value===NODO_OTRO)||null);}
   s.value=o.value;t.hidden=true;t.value=o.value;
 }
+/* toma el GPS y deja la lectura en ctx.cap para que el técnico la confirme (no se guarda sola) */
+async function guiaTomarGps(el,ctx,id,draw){
+  if(ctx.buscando)return;
+  ctx.buscando=true;ctx.cap=null;ctx.msg='Buscando tu ubicación… quedate al lado de la caja.';draw();
+  try{
+    const r=await gpsStart(b=>{ctx.msg='Buscando tu ubicación… precisión '+Math.round(b.acc)+' m.';draw();}).promise;
+    ctx.cap=r;ctx.capId=id;ctx.msg='';
+  }catch(e){ctx.msg=e&&e.code===1?'No tengo permiso para usar la ubicación del celular: activala y probá de nuevo.':'No pude tomar tu ubicación. Probá de nuevo, mejor al aire libre.';}
+  ctx.buscando=false;draw();
+}
+async function guiaGuardarGps(el,ctx,id,draw){
+  const r=ctx.cap;if(!r||!can('red'))return;
+  try{
+    await putItem('red','puntos',id,{lat:r.lat,lng:r.lng,mod:Date.now()});
+    await esperarRed(id,x=>hasGeo(x));
+    ctx.cap=null;ctx.msg='';toast('Ubicación de la caja guardada');
+  }catch(e){dbError(e);}
+  draw();
+}
 function bindGuia(el,selfId){
   const box=$('#cf-guia',el);if(!box)return;
-  const ctx={cajaNo:false,selfId};
+  const ctx={selfId,cap:null,capId:'',buscando:false,msg:''};
   const draw=()=>guiaRender(el,ctx);
   box.addEventListener('click',e=>{
     const b=e.target.closest('[data-g]');if(!b)return;
     const a=b.dataset.g,v=b.dataset.v,tecSel=$('#cf-tec',el),napSel=$('#cf-nap',el);
     if(a==='tec'&&tecSel){tecSel.value=v;tecSel.dispatchEvent(new Event('change',{bubbles:true}));}
-    else if(a==='caja-si'&&napSel){napSel.scrollIntoView({block:'center'});napSel.focus();}
-    else if(a==='caja-no'){ctx.cajaNo=true;}
+    else if(a==='caja-lista'&&napSel){napSel.scrollIntoView({block:'center'});napSel.focus();}
     else if(a==='caja-usar'&&napSel){napSel.value=v;napSel.dispatchEvent(new Event('change',{bubbles:true}));}
+    else if(a==='caja-geo'){guiaTomarGps(el,ctx,v,draw);return;}
+    else if(a==='caja-geo-ok'){guiaGuardarGps(el,ctx,v,draw);return;}
+    else if(a==='caja-geo-no'){ctx.cap=null;ctx.msg='';}
     else if(a==='zona'){const z=guiaZonas(tecSel?tecSel.value:'').find(x=>x.k===v);if(z)guiaPonerNodo(el,guiaNombreNodo(z));}
     else if(a==='ip'){const i=$('#cf-ip',el);if(i){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));}}
     draw();
   });
-  ['cf-tec','cf-nodo-sel','cf-nap'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('change',draw);});
+  const cambio=()=>{ctx.cap=null;ctx.msg='';draw();};   /* otra caja: lo que se había tomado ya no corresponde */
+  ['cf-tec','cf-nodo-sel'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('change',draw);});
+  const ns=$('#cf-nap',el);if(ns)ns.addEventListener('change',cambio);
   ['cf-ip','cf-nodo','cf-nap-puerto','cf-geo'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('input',draw);});
   draw();
 }
