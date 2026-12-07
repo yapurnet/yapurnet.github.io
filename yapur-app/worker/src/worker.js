@@ -263,7 +263,7 @@ function guard(u, p, coll, existing, patch, ctx) {
   } else if (coll === 'red') {
     return guardRed(u, p, old, items);
   } else if (coll === 'pagos') {
-    const usadas = new Set();   /* fotos de comprobante ya tomadas por un cobro de este mismo lote */
+    const usadas = new Map();   /* fotos de comprobante ya tomadas por un cobro de este mismo lote (foto -> recibo): la misma foto sirve para los renglones de un mismo recibo */
     /* quien cobra en la calle puede repartir una instalación o reinstalación entre varios medios (50.000 por transferencia + 15.000 en efectivo): un solo recibo, un registro por medio.
        Se agrupa por cliente y concepto: lo que suman los medios tiene que ser exactamente el precio fijo, sin repetir el medio, y no puede haber dos cobros del mismo concepto en el lote */
     const fijoGrupo = new Map();
@@ -287,6 +287,12 @@ function guard(u, p, coll, existing, patch, ctx) {
           if (!p.cobrarCampo) return 'Tu usuario no puede registrar pagos.';
           if (!CAMPO_CONCEPTOS.includes(nw.concepto) || nw.per) return 'Tu usuario solo puede cobrar instalaciones, reinstalaciones, reclamos y otros cobros, no mensualidades ni reconexiones.';
           if (!isNum(nw.monto) || nw.monto <= 0 || nw.monto > 1e8) return 'El monto del cobro no es válido.';
+          /* servicio adicional cobrado en la puerta (Multimedia…): va a su precio de lista, el técnico no lo puede cambiar */
+          if ('svc' in nw) {
+            const pv = ctx && ctx.precioServicio ? ctx.precioServicio(nw.svc) : null;
+            if (nw.concepto !== 'otro' || typeof nw.svc !== 'string' || !pv) return 'Ese servicio no existe o no está disponible.';
+            if (nw.monto !== pv) return 'Ese servicio se cobra a su precio de lista: ' + pesos(pv) + '.';
+          }
           /* instalación y reinstalación se cobran al precio fijo que cargó el administrador: no se puede poner otro monto */
           const fijos = ctx && ctx.preciosFijos ? ctx.preciosFijos() : PRECIO_DEF;
           if (nw.concepto === 'instalacion' || nw.concepto === 'reinstalacion') {
@@ -310,8 +316,9 @@ function guard(u, p, coll, existing, patch, ctx) {
           if (!METODOS_PAGO.includes(nw.metodo)) return 'El medio de pago no es válido.';
           if (COMP_METODOS.includes(nw.metodo)) {
             if (typeof nw.comp !== 'string' || !COMP_ID_RE.test(nw.comp)) return 'Las transferencias llevan la foto del comprobante: adjuntala antes de cobrar.';
-            if (usadas.has(nw.comp) || !ctx || !ctx.comprobanteLibre(nw.comp, u.id)) return 'La foto del comprobante no sirve o ya se usó en otro cobro. Sacá una nueva.';
-            usadas.add(nw.comp);
+            const rc = typeof nw.recibo === 'string' ? nw.recibo : '';
+            if ((usadas.has(nw.comp) && (!rc || usadas.get(nw.comp) !== rc)) || !ctx || !ctx.comprobanteLibre(nw.comp, u.id)) return 'La foto del comprobante no sirve o ya se usó en otro cobro. Sacá una nueva.';
+            usadas.set(nw.comp, rc);
           } else delete nw.comp;
           /* «Instalación» se cobra una sola vez por cliente: si ya se le cobró (y no se anuló), una nueva instalación es una mudanza y se cobra «Reinstalación».
              No se mira el estado del cliente: la oficina carga al abonado nuevo como «activo» y el técnico no ve los pagos, así que lo controla el servidor */
@@ -740,6 +747,10 @@ function ubicMotivoDe(lat, estado, ahora, iniTr, apag) {
 }
 const arTime = ts => { const d = new Date(ts - 3 * 3600e3); return { fecha: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
 const arDayStart = fecha => Date.parse(fecha + 'T00:00:00-03:00');
+/* «2026-12» + 1 -> «2027-01»; y «2026-12-07» - 3 días -> «2026-12-04» */
+const sumaMes = (ym, n) => { const [y, m] = ym.split('-').map(Number), t = y * 12 + (m - 1) + n; return Math.floor(t / 12) + '-' + String(t % 12 + 1).padStart(2, '0'); };
+const sumaDiaStr = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const SERVICIOS_DEF = [{ id: 'multimedia', nombre: 'Multimedia', precio: 15000, activo: true }, { id: 'multimedia_net', nombre: 'Multimedia Net', precio: 5000, activo: true }];   // los mismos que usa la app mientras el administrador no cargue otros
 /* «2026-11» -> «2026-10»: para mirar también el mes anterior al calcular novedades cerca de un cambio de mes */
 const prevMesKey = cur => { let [y, m] = cur.split('-').map(Number); m--; if (m < 1) { m = 12; y--; } return y + '-' + String(m).padStart(2, '0'); };
 
@@ -1090,12 +1101,14 @@ export class YapurDB extends DurableObject {
     if (coll === 'ajustes') {
       if (id !== 'general') return u.role === 'admin' ? data : null;
       const d = Object.assign({}, data, { perfiles: this.perfilesView(), waActivo: this.waActivo(), arcaListo: this.arcaVer().listo, arcaProd: this.arcaCfg().amb === 'prod' });
-      if (!p.precios && Array.isArray(d.servicios)) d.servicios = d.servicios.map(s => { const c = Object.assign({}, s); delete c.precio; delete c.hist; return c; });
+      if (!p.precios && Array.isArray(d.servicios)) d.servicios = d.servicios.map(s => { const c = Object.assign({}, s); if (p.cobrarCampo) { const pv = this.precioServicio(c.id); if (pv != null) c.precio = pv; } else delete c.precio; delete c.hist; return c; });   /* quien cobra en la calle necesita el precio de lista para cobrar el servicio en la puerta */
       return d;
     }
     if (u.role === 'admin') return data;
     if (coll === 'red') return p.redSplitters ? data : this.redSinInternos(id, data);
     if (coll === 'planes') { if (!p.verPlan && !p.elegirPlan) return null; if (p.precios) return data; const c = Object.assign({}, data); delete c.precio; delete c.hist; return c; }
+    /* lo que el servidor cambió en el cliente al cerrar una instalación (fecha de alta, «cobrar desde», servicios) es de facturación: lo ve la oficina, no el técnico */
+    if (coll === 'ordenes') return p.cobrar || p.caja || p.editarClientes ? data : strip(data, ['auto']);
     if (coll === 'clientes') {
       const drop = [];
       if (!p.precios) drop.push('precio', 'hp');
@@ -1215,6 +1228,82 @@ export class YapurDB extends DurableObject {
     }
     return null;
   }
+  /* ===== Al terminar una instalación =====
+     El alta y el «cobrar desde» de un abonado nuevo se cargaban el día en que se daba de alta al cliente, no el día en que se terminaba la instalación: si pasaban días
+     (o cambiaba el mes) el cliente figuraba debiendo el mes de la instalación y había que corregirlo a mano. Los técnicos no pueden tocar datos de facturación, así que lo hace
+     el servidor al cerrar la orden, con reglas fijas, y de paso suma los servicios que el técnico anotó (Multimedia…) sin que vea precios ni lo que el cliente ya tiene. */
+  clienteDocDe(cid) {
+    for (const r of this.q('SELECT id, data FROM docs WHERE coll=?', 'clientes')) {
+      if (!r.data.includes(cid)) continue;
+      let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
+      if (d && isPlain(d.items) && isPlain(d.items[cid])) return { docId: r.id, d };
+    }
+    return null;
+  }
+  /* abonado nuevo: no tiene otra instalación terminada ni pagó ninguna mensualidad (un cliente que se muda o que ya paga no se toca) */
+  abonadoNuevo(cid, ordId) {
+    for (const r of this.q('SELECT data FROM docs WHERE coll=?', 'ordenes')) {
+      if (!r.data.includes(cid)) continue;
+      let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
+      for (const [k, o] of Object.entries((d && d.items) || {})) if (k !== ordId && isPlain(o) && o.clientId === cid && o.tipo === 'instalacion' && o.estado === 'hecha') return false;
+    }
+    for (const r of this.q('SELECT data FROM docs WHERE coll=?', 'pagos')) {
+      if (!r.data.includes(cid)) continue;
+      let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
+      for (const p of Object.values((d && d.items) || {})) if (isPlain(p) && p.c === cid && p.concepto === 'mensualidad' && !p.anulado) return false;
+    }
+    return true;
+  }
+  serviciosLista() { const a = this.readDoc('ajustes', 'general'); return a && Array.isArray(a.servicios) ? a.servicios.filter(x => isPlain(x) && typeof x.id === 'string' && x.activo !== false) : SERVICIOS_DEF; }
+  serviciosIds() { return this.serviciosLista().map(x => x.id); }
+  /* lo que vale hoy un servicio adicional (con su historial de precios si lo tiene); null si no existe o está desactivado */
+  precioServicio(id) {
+    const sv = this.serviciosLista().find(x => x.id === id);
+    if (!sv) return null;
+    const per = arTime(Date.now()).fecha.slice(0, 7), h = Array.isArray(sv.hist) && sv.hist.length ? sv.hist : null;
+    if (!h) return Number(sv.precio) || 0;
+    let v = null;
+    for (const e of h) if (isPlain(e) && e.d <= per) v = e.p;
+    return Number(v !== null ? v : h[0].p) || 0;
+  }
+  /* se llama dentro de la transacción, antes de guardar la orden: devuelve los cambios de clientes para avisarle a las pantallas abiertas */
+  cierreInstalacion(existing, data) {
+    const prevItems = existing && isPlain(existing.items) ? existing.items : {}, extra = [];
+    if (!isPlain(data.items)) return extra;
+    for (const id of Object.keys(data.items)) {
+      const nw = data.items[id];
+      if (!isPlain(nw)) continue;
+      const prev = isPlain(prevItems[id]) ? prevItems[id] : {};
+      if (prev.auto) nw.auto = prev.auto; else delete nw.auto;   /* lo que anota el servidor no se carga ni se pisa desde afuera */
+      if (Array.isArray(nw.extrasPedidos)) { nw.extrasPedidos = [...new Set(nw.extrasPedidos.filter(x => typeof x === 'string' && /^[a-z0-9_]{1,30}$/.test(x)))].slice(0, 6); if (!nw.extrasPedidos.length) delete nw.extrasPedidos; }
+      else delete nw.extrasPedidos;
+      const ord = Object.assign({}, prev, nw);
+      if (ord.tipo !== 'instalacion' || ord.estado !== 'hecha' || prev.estado === 'hecha') continue;
+      const cid = String(ord.clientId || ''), ped = Array.isArray(ord.extrasPedidos) ? ord.extrasPedidos : [];
+      const hit = ID_RE.test(cid) ? this.clienteDocDe(cid) : null, c = hit && hit.d.items[cid];
+      if (!c) continue;
+      /* el cliente se dio de alta junto con la orden (hasta 3 días antes): si es mucho más viejo, es un cliente que ya existía y no se le cambia la facturación */
+      const cre = String(ord.creado || '').slice(0, 10), cc = isNum(c.creado) ? arTime(c.creado).fecha : String(c.alta || '').slice(0, 10);
+      const nuevo = (c.estado === 'activo' || c.estado === 'pendiente') && !c.sinCargo && /^\d{4}-\d{2}-\d{2}$/.test(cre) && (!cc || cc >= sumaDiaStr(cre, -3)) && this.abonadoNuevo(cid, id);
+      if (!nuevo) { if (ped.length) nw.auto = { sinAplicar: ped }; continue; }
+      const hoy = arTime(Date.now()).fecha, sig = sumaMes(hoy.slice(0, 7), 1), patch = {};
+      if (c.alta !== hoy) patch.alta = hoy;
+      const dv = typeof c.desde === 'string' && /^\d{4}-\d{2}$/.test(c.desde) && c.desde > sig ? c.desde : sig;   /* nunca antes del mes siguiente a la instalación; si ya estaba más adelante, se respeta */
+      if (c.desde !== dv) patch.desde = dv;
+      const srv = this.serviciosIds(), ok = ped.filter(x => srv.includes(x)), act = Array.isArray(c.extras) ? c.extras : [], nuevos = ok.filter(x => !act.includes(x));
+      if (nuevos.length) patch.extras = act.concat(nuevos);
+      const sinAplicar = ped.filter(x => !ok.includes(x));
+      if (Object.keys(patch).length || ped.length) nw.auto = Object.assign({ alta: hoy, desde: dv }, ok.length ? { extras: ok } : {}, sinAplicar.length ? { sinAplicar } : {});
+      if (Object.keys(patch).length) {
+        patch.mod = Date.now();
+        Object.assign(c, patch);
+        this.putDoc('clientes', hit.docId, JSON.stringify(hit.d));
+        this.SEQ++;
+        extra.push({ docId: hit.docId, patch: { items: { [cid]: patch } }, seq: this.SEQ });
+      }
+    }
+    return extra;
+  }
   writeDoc(u, coll, id, op, data) {
     if (!COLS.has(coll) || !ID_RE.test(id)) throw httpErr(400, 'Ruta inválida.');
     if (!isPlain(data)) throw httpErr(400, 'Datos inválidos.');
@@ -1223,7 +1312,7 @@ export class YapurDB extends DurableObject {
     const bad = canWrite(u, p, coll, op);
     if (bad) throw httpErr(403, bad, 'permission_denied');
     if (coll === 'ajustes' && id !== 'general') throw httpErr(400, 'Ruta inválida.');
-    let out, waKeys = [];
+    let out, waKeys = [], extra = [];
     this.tx(() => {
       const existing = this.readDoc(coll, id);
       if (coll === 'ajustes') {
@@ -1234,6 +1323,7 @@ export class YapurDB extends DurableObject {
       const why = guard(u, p, coll, existing, data, this);
       if (why) throw httpErr(403, why, 'permission_denied');
       if (coll === 'red') { const inUse = this.redInUse(existing, data.items); if (inUse) throw httpErr(409, inUse, 'failed_precondition'); }
+      if (coll === 'ordenes') extra = this.cierreInstalacion(existing, data);   /* instalación terminada: alta, «cobrar desde» y servicios que anotó el técnico */
       /* cobro de quien cobra en la calle: el recibo le llega al cliente por WhatsApp (queda «pendiente» hasta que se envíe) */
       if (coll === 'pagos' && u.role !== 'admin' && !p.cobrar && p.cobrarCampo && this.waActivo()) {
         waKeys = Object.keys(data.items).filter(k => isPlain(data.items[k]) && !(existing && isPlain(existing.items) && k in existing.items));
@@ -1256,6 +1346,7 @@ export class YapurDB extends DurableObject {
     });
     const sendOp = coll === 'ajustes' ? 'set' : op;
     const payload = coll === 'ajustes' ? out.next : out.patch;
+    for (const e of extra) this.broadcastDoc('clientes', e.docId, 'merge', e.patch, e.seq);
     this.broadcastDoc(coll, id, sendOp, payload, out.seq);
     if (waKeys.length) this.waAvisar(id, waKeys);
     this.snapshotSoon();

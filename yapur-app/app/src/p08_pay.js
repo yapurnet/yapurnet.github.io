@@ -689,6 +689,12 @@ async function cobrarOtro(c,o){
     if(o.comp&&(lista.length===1||COMP_METODOS.includes(m.metodo)))it.comp=o.comp;
     items[i?id+i.toString(36):id]=it;
   });
+  /* servicios adicionales cobrados junto con el trabajo (Multimedia con la instalación): mismo recibo, mismo medio, un renglón por servicio */
+  (o.extras||[]).forEach((x,j)=>{
+    const m0=lista[0].metodo,it=Object.assign({},base,{metodo:m0,monto:x.monto,concepto:x.concepto||'otro',nota:x.nota||'',svc:x.svc});
+    if(o.comp&&COMP_METODOS.includes(m0))it.comp=o.comp;
+    items[id+'s'+j]=it;
+  });
   await putMany('pagos',doc,items);
   Object.keys(items).forEach(k=>S.pagos.set(k,Object.assign({},items[k],{id:k,_doc:doc})));rebuildDerived();dataChanged('pagos');
   return recibo;
