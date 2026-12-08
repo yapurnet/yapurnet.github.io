@@ -168,7 +168,7 @@ function openFinishOrder(o){
   const sug=c&&can('editarClientes')&&((o.tipo==='instalacion'&&c.estado==='pendiente')?['activo','Dejar al cliente como activo y empezar a cobrarle este mes']:(o.tipo==='reconexion'&&c.estado==='suspendido')?['activo','Reactivar al cliente (levantar la suspensión)']:(o.tipo==='retiro'&&c.estado!=='baja')?['baja','Dar de baja al cliente (y dar por retirados los equipos)']:(o.tipo==='retiro'&&bajaPend(c))?['baja','Confirmar que se retiraron los equipos del cliente']:null);
   const html=`<form class="form" id="fform" novalidate>${F('Qué se hizo','ff-res','<textarea id="ff-res" placeholder="Se instaló ONU, señal -19 dBm, cliente conforme."></textarea>')}
     ${c&&!hasGeo(c)?`<div class="notice">Este cliente no tiene ubicación. Si estás en el domicilio, cargala ahora.</div>${geoFieldHTML(c)}`:''}
-    ${c&&o.tipo==='instalacion'&&can('red')?`<div class="fgroup"><div class="legend">Caja NAP de la que sale</div>${napFieldHTML(c)}</div>`:''}
+    ${c&&o.tipo==='instalacion'&&can('red')&&c.tec!=='wireless'?`<div class="fgroup"><div class="legend">Caja NAP de la que sale</div>${napFieldHTML(c)}</div>`:''}
     ${c&&o.tipo==='instalacion'&&(puedePlan(c)||can('ubicacion'))?`<div class="fgroup"><div class="legend">Servicio del abonado</div>${puedePlan(c)?planPedidoHTML(c,'ff'):''}${can('ubicacion')?nodoFieldHTML(c,'ff'):''}</div>`:''}
     ${c?svcOrdenHTML(o):''}
     ${puedeCobrarOrden(c,o)?cobroOrdenHTML(o,c):(!can('cobrar')&&!can('cobrarCampo')&&['instalacion','falla','visita'].includes(o.tipo)?'<div class="notice info">Tu perfil no registra cobros: si cobraste este trabajo, avisale a la oficina cuánto para que lo cargue.</div>':'')}
@@ -176,7 +176,7 @@ function openFinishOrder(o){
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">Marcar como hecha</button></div></form>`;
   openModal({title:'Terminar orden',html,onMount(el){
     const read=c&&!hasGeo(c)?bindGeoField(el):null;
-    const readNap=c&&o.tipo==='instalacion'&&can('red')?bindNapField(el,c.id):null;
+    const readNap=c&&o.tipo==='instalacion'&&can('red')&&c.tec!=='wireless'?bindNapField(el,c.id):null;
     bindNodoField(el,'ff');
     const ckc=$('#ff-cobro',el);
     let dv=null;   /* el reparto en 2 medios: si está activo, el medio que cuenta para el comprobante es el del reparto */

@@ -521,8 +521,9 @@ function openAsignarPuerto(napId,port,q0,tab0){
     const da=dist(a),db=dist(b);if(da!==null&&db!==null&&da!==db)return da-db;if((da===null)!==(db===null))return da===null?1:-1;
     return nombre(a,b);
   };
-  const nuevos=[...S.clientes.values()].filter(c=>c.estado==='pendiente'&&!puesto(c)&&(!enCaja(c)||sinPto.has(c.id))&&(!vis||vis.has(c.id))).sort((a,b)=>cerca(a,b,true));
-  const ya=[...S.clientes.values()].filter(c=>c.estado!=='pendiente'&&c.estado!=='baja'&&!puesto(c)&&(!enCaja(c)||sinPto.has(c.id))).sort(cerca);
+  const deCaja=c=>c.tec!=='wireless'||sinPto.has(c.id);   /* los de antena no se ofrecen (buscándolos por nombre aparecen, marcados) */
+  const nuevos=[...S.clientes.values()].filter(c=>c.estado==='pendiente'&&deCaja(c)&&!puesto(c)&&(!enCaja(c)||sinPto.has(c.id))&&(!vis||vis.has(c.id))).sort((a,b)=>cerca(a,b,true));
+  const ya=[...S.clientes.values()].filter(c=>c.estado!=='pendiente'&&c.estado!=='baja'&&deCaja(c)&&!puesto(c)&&(!enCaja(c)||sinPto.has(c.id))).sort(cerca);
   let tab=tab0||(nuevos.length?'nuevo':'ya');
   const html=`<p>¿Qué cliente está conectado en el <b>puerto ${port}</b> de <b>${esc(p.nombre)}</b>?</p>
     <div class="seg" id="as-seg" role="group" aria-label="Qué clientes mostrar"><button type="button" data-t="nuevo">Por instalar (${nuevos.length})</button><button type="button" data-t="ya">Ya instalados</button></div>
@@ -533,7 +534,7 @@ function openAsignarPuerto(napId,port,q0,tab0){
     const q=$('#as-q',el),hint=$('#as-hint',el),list=$('#as-list',el),seg=$('#as-seg',el);
     const fila=(c,buscando)=>{
       const nm=c.nap&&redName(c.nap),d=dist(c),est=buscando&&c.estado==='pendiente'?estLabel(c):'';
-      return `<button class="item" type="button" data-as="${esc(c.id)}"><div><div class="t">${esc(c.nombre)}</div><div class="s">${esc(callePuerto(c)||'Sin domicilio')}</div></div><div class="side">${d!==null?`<span class="chip info">a ${esc(fmtDist(d))}</span>`:''}${est?`<span class="chip warn">${esc(est)}</span>`:''}${nm?`<span class="chip">${esc(nm)}${c.napPuerto?' · p. '+esc(c.napPuerto):''}</span>`:(buscando?'<span class="chip quiet">Sin caja</span>':'')}</div></button>`;
+      return `<button class="item" type="button" data-as="${esc(c.id)}"><div><div class="t">${esc(c.nombre)}</div><div class="s">${esc(callePuerto(c)||'Sin domicilio')}</div></div><div class="side">${d!==null?`<span class="chip info">a ${esc(fmtDist(d))}</span>`:''}${est?`<span class="chip warn">${esc(est)}</span>`:''}${c.tec==='wireless'?'<span class="chip warn">Antena</span>':''}${nm?`<span class="chip">${esc(nm)}${c.napPuerto?' · p. '+esc(c.napPuerto):''}</span>`:(buscando?'<span class="chip quiet">Sin caja</span>':'')}</div></button>`;
     };
     const buscar=()=>{
       const parts=norm(q.value).trim().split(/\s+/).filter(Boolean),txt=parts.join('');

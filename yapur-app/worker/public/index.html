@@ -2019,7 +2019,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       <div class="grid2">${F('Tecnología','cf-tec',`<select id="cf-tec"><option value="">Sin definir</option>${Object.entries(TECNOS).map(([k,v])=>opt(k,v,k===c.tec)).join('')}</select>`)}${F('Usuario (PPPoE o similar)','cf-usuario',`<input id="cf-usuario" class="mono" autocomplete="off" value="${esc(c.usuario||'')}">`)}</div>
       <div class="grid2">${F('IP del cliente','cf-ip',`<input id="cf-ip" class="mono" inputmode="decimal" autocomplete="off" placeholder="192.168.100.4" value="${esc(c.ip||'')}">`,'Es el target de su cola en MikroTik. <span id="cf-ip-h"></span>')}${nodoFieldHTML(c,'cf')}</div>
       ${F('Equipo (serie de ONU o MAC)','cf-equipo',`<input id="cf-equipo" class="mono" value="${esc(c.equipo||'')}">`)}
-      ${can('red')?napFieldHTML(c):''}</fieldset>
+      ${can('red')?`<div class="notice info" id="cf-nap-antena" hidden></div><div class="fgroup" id="cf-nap-box">${napFieldHTML(c)}</div>`:''}</fieldset>
     ${full?`<fieldset class="fgroup" style="border:0;padding:0;margin:0"><legend>Facturación</legend>
       <div class="grid2">${F('Fecha de alta','cf-alta',`<input id="cf-alta" type="date" value="${esc(c.alta||'')}">`)}${F('Cobrar desde (mes)','cf-desde',`<input id="cf-desde" type="month" value="${esc(c.desde||'')}">`,'Nuevo instalado: dejá el mes siguiente. Cliente que ya existía y falta cargar: poné este mes para cobrarle desde ahora.')}</div>
       <div class="grid2">${F('Ciclo de cobro','cf-ciclo',`<select id="cf-ciclo"${old&&cuentaHead(old)!==old?' disabled':''}>${[1,2].map(n=>opt(n,'Ciclo '+n+': '+cicloTxt(n),cicloOf(c)===n)).join('')}</select>`,old&&cuentaHead(old)!==old?'Sigue el ciclo de la cuenta de '+esc(cuentaHead(old).nombre)+'. Para cambiarlo, cambialo en la cuenta principal.':'')}${old?'<div class="notice info" id="cf-ciclo-calc" hidden></div>':''}${F('Precio especial del plan (opcional)','cf-precio',`<input id="cf-precio" type="text" inputmode="decimal" autocomplete="off" value="${c.precio==null?'':esc(c.precio)}">`,'Reemplaza el precio del plan de internet; los servicios adicionales se suman aparte. <span id="cf-precio-h"></span>')}</div>
@@ -2056,6 +2056,18 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       ['cf-nombre','cf-dni','cf-dir'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('blur',mira);});
     }
     const read=bindGeoField(el,{dir:'cf-dir',loc:'cf-loc',desde:old&&hasGeo(old)?{lat:parseFloat(old.lat),lng:parseFloat(old.lng)}:null});const readNap=bindNapField(el,old&&old.id);bindGuia(el,old&&old.id);const v=i=>{const n=$('#'+i,el);return n?n.value.trim():undefined;};
+    /* una antena no sale de una caja NAP: sin caja ni puerto. Si uno que ya era de antena figura en una, queda a la vista para poder sacarlo */
+    const napBox=$('#cf-nap-box',el),tecIn=$('#cf-tec',el);
+    const tecSync=()=>{
+      const t=tecIn?tecIn.value:'',eq=$('label[for=cf-equipo]',el);
+      if(eq)eq.textContent=t==='wireless'?'Equipo (MAC de la antena)':t==='fibra'?'Equipo (serie de la ONU)':'Equipo (serie de ONU o MAC)';
+      if(!napBox)return;
+      napBox.hidden=t==='wireless'&&!(old&&old.tec==='wireless'&&old.nap);
+      const aviso=$('#cf-nap-antena',el);aviso.hidden=!(napBox.hidden&&old&&old.nap);
+      if(!aviso.hidden)aviso.textContent='Una antena no sale de una caja NAP: al guardar queda libre '+(old.napPuerto?'el puerto '+old.napPuerto+' de ':'su lugar en ')+(redName(old.nap)||'la caja')+'.';
+    };
+    if(tecIn)tecIn.addEventListener('change',tecSync);
+    tecSync();
     bindMoney($('#cf-precio',el),$('#cf-precio-h',el));
     const cicSel=$('#cf-ciclo',el);if(old&&cicSel&&!cicSel.disabled){const calc=()=>{const n=$('#cf-ciclo-calc',el),r=cicloCambio(old,cicSel.value);n.hidden=!r;n.textContent=r?cicloCambioTxt(r):'';};cicSel.addEventListener('change',calc);}   /* al pasar de un ciclo al otro, calcula solo lo que corresponde ajustar */
     const scChk=$('#cf-sc',el);if(scChk){const sync=()=>{$('#cf-sc-box',el).hidden=!scChk.checked;const w=$('#cf-sc-warn',el);if(w)w.hidden=!scChk.checked;};scChk.addEventListener('change',sync);sync();}
@@ -2104,7 +2116,8 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
         const oc=nuevas.length?ipOcupada(nuevas.join(' '),old&&old.id):null;
         if(oc)return toast('La IP '+oc.ip+' ya la tiene '+ipDeQuien(oc)+'. Una IP no puede estar en dos clientes: revisala.','bad');
       }
-      const nf=readNap();if(nf){if(nf.bad)return toast(nf.bad,'bad');patch.nap=nf.nap;patch.napPuerto=nf.puerto;}
+      if(napBox&&napBox.hidden){if(old&&old.nap){patch.nap=null;patch.napPuerto=null;}}   /* pasó a antena: el puerto queda libre */
+      else{const nf=readNap();if(nf){if(nf.bad)return toast(nf.bad,'bad');patch.nap=nf.nap;patch.napPuerto=nf.puerto;}}
       if(comp){
         if(!v('cf-nombre'))return toast('Falta el nombre','bad');
         if(alta&&!v('cf-dir'))return toast('Falta el domicilio','bad');
@@ -2217,7 +2230,7 @@ VIEWS.clientes={
       if(CL.estado==='sincontrato')return c.estado!=='baja'&&!ctVig(c.id)&&!ctRev(c.id);
       if(CL.estado==='conrevision')return !!ctRev(c.id);
       if(CL.estado==='sincargo')return !!c.sinCargo&&c.estado!=='baja';
-      if(CL.estado==='nonap')return c.estado!=='baja'&&c.estado!=='pendiente'&&!(c.nap&&S.red.has(c.nap));
+      if(CL.estado==='nonap')return c.estado!=='baja'&&c.estado!=='pendiente'&&c.tec!=='wireless'&&!(c.nap&&S.red.has(c.nap));
       if(CL.estado==='deuda')return billing(c).vencidos>0;
       if(CL.estado==='dant')return deudaAntRest(c)>0;
       if(CL.estado==='instsaldo')return c.estado!=='baja'&&instSaldo(c)>0;
@@ -3617,8 +3630,9 @@ function openAsignarPuerto(napId,port,q0,tab0){
     const da=dist(a),db=dist(b);if(da!==null&&db!==null&&da!==db)return da-db;if((da===null)!==(db===null))return da===null?1:-1;
     return nombre(a,b);
   };
-  const nuevos=[...S.clientes.values()].filter(c=>c.estado==='pendiente'&&!puesto(c)&&(!enCaja(c)||sinPto.has(c.id))&&(!vis||vis.has(c.id))).sort((a,b)=>cerca(a,b,true));
-  const ya=[...S.clientes.values()].filter(c=>c.estado!=='pendiente'&&c.estado!=='baja'&&!puesto(c)&&(!enCaja(c)||sinPto.has(c.id))).sort(cerca);
+  const deCaja=c=>c.tec!=='wireless'||sinPto.has(c.id);   /* los de antena no se ofrecen (buscándolos por nombre aparecen, marcados) */
+  const nuevos=[...S.clientes.values()].filter(c=>c.estado==='pendiente'&&deCaja(c)&&!puesto(c)&&(!enCaja(c)||sinPto.has(c.id))&&(!vis||vis.has(c.id))).sort((a,b)=>cerca(a,b,true));
+  const ya=[...S.clientes.values()].filter(c=>c.estado!=='pendiente'&&c.estado!=='baja'&&deCaja(c)&&!puesto(c)&&(!enCaja(c)||sinPto.has(c.id))).sort(cerca);
   let tab=tab0||(nuevos.length?'nuevo':'ya');
   const html=`<p>¿Qué cliente está conectado en el <b>puerto ${port}</b> de <b>${esc(p.nombre)}</b>?</p>
     <div class="seg" id="as-seg" role="group" aria-label="Qué clientes mostrar"><button type="button" data-t="nuevo">Por instalar (${nuevos.length})</button><button type="button" data-t="ya">Ya instalados</button></div>
@@ -3629,7 +3643,7 @@ function openAsignarPuerto(napId,port,q0,tab0){
     const q=$('#as-q',el),hint=$('#as-hint',el),list=$('#as-list',el),seg=$('#as-seg',el);
     const fila=(c,buscando)=>{
       const nm=c.nap&&redName(c.nap),d=dist(c),est=buscando&&c.estado==='pendiente'?estLabel(c):'';
-      return `<button class="item" type="button" data-as="${esc(c.id)}"><div><div class="t">${esc(c.nombre)}</div><div class="s">${esc(callePuerto(c)||'Sin domicilio')}</div></div><div class="side">${d!==null?`<span class="chip info">a ${esc(fmtDist(d))}</span>`:''}${est?`<span class="chip warn">${esc(est)}</span>`:''}${nm?`<span class="chip">${esc(nm)}${c.napPuerto?' · p. '+esc(c.napPuerto):''}</span>`:(buscando?'<span class="chip quiet">Sin caja</span>':'')}</div></button>`;
+      return `<button class="item" type="button" data-as="${esc(c.id)}"><div><div class="t">${esc(c.nombre)}</div><div class="s">${esc(callePuerto(c)||'Sin domicilio')}</div></div><div class="side">${d!==null?`<span class="chip info">a ${esc(fmtDist(d))}</span>`:''}${est?`<span class="chip warn">${esc(est)}</span>`:''}${c.tec==='wireless'?'<span class="chip warn">Antena</span>':''}${nm?`<span class="chip">${esc(nm)}${c.napPuerto?' · p. '+esc(c.napPuerto):''}</span>`:(buscando?'<span class="chip quiet">Sin caja</span>':'')}</div></button>`;
     };
     const buscar=()=>{
       const parts=norm(q.value).trim().split(/\s+/).filter(Boolean),txt=parts.join('');
@@ -6051,7 +6065,7 @@ function openFinishOrder(o){
   const sug=c&&can('editarClientes')&&((o.tipo==='instalacion'&&c.estado==='pendiente')?['activo','Dejar al cliente como activo y empezar a cobrarle este mes']:(o.tipo==='reconexion'&&c.estado==='suspendido')?['activo','Reactivar al cliente (levantar la suspensión)']:(o.tipo==='retiro'&&c.estado!=='baja')?['baja','Dar de baja al cliente (y dar por retirados los equipos)']:(o.tipo==='retiro'&&bajaPend(c))?['baja','Confirmar que se retiraron los equipos del cliente']:null);
   const html=`<form class="form" id="fform" novalidate>${F('Qué se hizo','ff-res','<textarea id="ff-res" placeholder="Se instaló ONU, señal -19 dBm, cliente conforme."></textarea>')}
     ${c&&!hasGeo(c)?`<div class="notice">Este cliente no tiene ubicación. Si estás en el domicilio, cargala ahora.</div>${geoFieldHTML(c)}`:''}
-    ${c&&o.tipo==='instalacion'&&can('red')?`<div class="fgroup"><div class="legend">Caja NAP de la que sale</div>${napFieldHTML(c)}</div>`:''}
+    ${c&&o.tipo==='instalacion'&&can('red')&&c.tec!=='wireless'?`<div class="fgroup"><div class="legend">Caja NAP de la que sale</div>${napFieldHTML(c)}</div>`:''}
     ${c&&o.tipo==='instalacion'&&(puedePlan(c)||can('ubicacion'))?`<div class="fgroup"><div class="legend">Servicio del abonado</div>${puedePlan(c)?planPedidoHTML(c,'ff'):''}${can('ubicacion')?nodoFieldHTML(c,'ff'):''}</div>`:''}
     ${c?svcOrdenHTML(o):''}
     ${puedeCobrarOrden(c,o)?cobroOrdenHTML(o,c):(!can('cobrar')&&!can('cobrarCampo')&&['instalacion','falla','visita'].includes(o.tipo)?'<div class="notice info">Tu perfil no registra cobros: si cobraste este trabajo, avisale a la oficina cuánto para que lo cargue.</div>':'')}
@@ -6059,7 +6073,7 @@ function openFinishOrder(o){
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">Marcar como hecha</button></div></form>`;
   openModal({title:'Terminar orden',html,onMount(el){
     const read=c&&!hasGeo(c)?bindGeoField(el):null;
-    const readNap=c&&o.tipo==='instalacion'&&can('red')?bindNapField(el,c.id):null;
+    const readNap=c&&o.tipo==='instalacion'&&can('red')&&c.tec!=='wireless'?bindNapField(el,c.id):null;
     bindNodoField(el,'ff');
     const ckc=$('#ff-cobro',el);
     let dv=null;   /* el reparto en 2 medios: si está activo, el medio que cuenta para el comprobante es el del reparto */
@@ -9168,7 +9182,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='2115b9f07f';
+const BUILD='bcc84a61a6';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
