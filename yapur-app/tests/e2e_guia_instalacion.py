@@ -35,6 +35,7 @@ async def entrar(br, user, clave):
     return pg
 async def guia(pg): return await pg.inner_text('#cf-guia')
 async def guia_ip(pg):
+    if await pg.query_selector('#cf-guia [data-g=ver-ip]'): await pg.click('#cf-guia [data-g=ver-ip]')
     await pg.wait_for_selector('#cf-guia [data-g=ip]', timeout=8000)
     return await pg.inner_text('#cf-guia')
 
@@ -85,6 +86,9 @@ async def main():
         check('pregunta a qué nodo apunta, con los 4 nodos', 'nodo apunta la antena' in t and all(x in t for x in ['Central', 'Leo', 'FM', 'Bomberos']), t)
         await pg.click('#cf-guia [data-g=zona][data-v=leo]')
         check('al elegir Leo pone el nodo que ya usan los clientes de Leo', await pg.input_value('#cf-nodo') == 'NODO LEO', await pg.input_value('#cf-nodo'))
+        t = await guia(pg)
+        check('antes de llegar a la casa no pide la IP: avisa que va con la antena conectada', 'con la antena conectada' in t and 'cargar la IP' not in t and await pg.query_selector('#cf-guia [data-g=ip]') is None, t)
+        check('y no la cuenta entre lo que falta', 'Por ahora no falta nada' in t, t)
         t = await guia_ip(pg)
         check('muestra la red de Leo (192.168.103.X)', '192.168.103.X' in t, t)
         check('sugiere la primera libre mirando también al router: la .4 la ve una cola del router sin ficha, así que ofrece la .5', 'Usar la IP libre 192.168.103.5' in t and 'lista del router' in t, t)
@@ -160,6 +164,39 @@ async def main():
         await pj.click('#cf-guia [data-g=tec][data-v=fibra]') if False else await pj.select_option('#cf-tec', 'fibra')
         t = await guia(pj)
         check('si el cliente no tiene ubicación, le pide cargarla para sugerir la caja más cercana', 'Cargá la ubicación del cliente' in t, t)
+
+        # ---- en la casa del cliente («Llegué, empiezo») y al terminar: ahí sí se pide la IP ----
+        cli('k', 'Julio Kramer', estado='pendiente', tec='fibra', nodo='PON_3_OLT_1', nap='n1', napPuerto=6)
+        api('PATCH', '/api/doc/ordenes/' + cur, {'data': {'items': {'o3': {'tipo': 'instalacion', 'clientId': 'k', 'estado': 'en_camino', 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': juan['id']}}}}, TA)
+        await pj.evaluate("closeModal()")
+        await pj.click('#tabs [data-tab=ordenes]'); await pj.wait_for_selector('[data-oid="o3"] [data-oact=next]', timeout=10000)
+        check('en camino y con lo demás cargado, la tarjeta no pide nada', await pj.query_selector('[data-oid="o3"] [data-guia-orden]') is None)
+        await pj.click('[data-oid="o3"] [data-oact=next]')
+        await pj.wait_for_selector('[data-oid="o3"] [data-guia-orden]', timeout=8000)
+        av = await pj.inner_text('[data-oid="o3"] [data-guia-orden]')
+        check('al tocar «Llegué, empiezo» pide la IP antes de terminar', 'Antes de terminar' in av and 'cargar la IP' in av, av)
+        await pj.click('[data-oid="o3"] [data-guia-orden] [data-oact=guia]'); await pj.wait_for_selector('#cf-guia [data-g=ip]', timeout=8000)
+        check('y la guía ya ofrece la IP libre sin tocar nada más', await pj.query_selector('#cf-guia [data-g=ver-ip]') is None and 'cargar la IP' in await guia(pj), await guia(pj))
+        await pj.evaluate("closeModal()")
+        await pj.click('[data-oid="o3"] [data-oact=next]'); await pj.wait_for_selector('#fform #ff-ip')
+        await pj.wait_for_selector('#ff-ip-sug [data-g=ip]', timeout=8000)
+        sug = await pj.get_attribute('#ff-ip-sug [data-g=ip]', 'data-v')
+        check('al terminar la orden pide la IP y sugiere una libre del PON', sug.startswith('10.20.43.') and sug not in ('10.20.43.2', '10.20.43.3'), sug)
+        await pj.fill('#ff-ip', '10.20.43')
+        await pj.click('#fform button[type=submit]'); await pj.wait_for_timeout(500)
+        check('una IP mal escrita no deja cerrar', await pj.query_selector('#fform') is not None)
+        await pj.fill('#ff-ip', '')
+        await pj.click('#ff-ip-sug [data-g=ip]')
+        check('al tocar la sugerencia la carga', await pj.input_value('#ff-ip') == sug)
+        if await pj.query_selector('#ff-motivo'): await pj.select_option('#ff-motivo', index=1)
+        await pj.click('#fform button[type=submit]'); await pj.wait_for_selector('#fform', state='detached', timeout=10000)
+        guardada = ''
+        for _ in range(40):
+            st, d = api('GET', '/api/doc/clientes/' + shard('k'), token=TA)
+            guardada = (d.get('data', d).get('items', {}).get('k', {})).get('ip', '')
+            if guardada: break
+            time.sleep(0.2)
+        check('la IP queda guardada en la ficha (aun para un técnico que no ve todos los clientes)', guardada == sug, guardada)
 
         # ---- la oficina, con un cliente activo, no ve la guía ----
         po = await entrar(br, 'mauro', 'claveSegura1')
