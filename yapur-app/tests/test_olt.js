@@ -133,6 +133,25 @@ async function call(method, p, body, token) {
     t('una lectura nueva del lector reemplaza la medida a mano', r.j.rx === -19 && r.j.manual === false, r.j);
     r = await call('GET', '/api/olt/cliente/e', undefined, undefined);
     t('sin sesión no se ve la ONU del cliente', r.s === 401, r);
+    /* un cliente con dos ONU asociadas (la de su ficha y otra vinculada por nombre): la medida a mano limpia la alerta de la otra */
+    await call('PATCH', '/api/doc/clientes/c001', { data: { items: { dos: { id: 'dos', nombre: 'Doble Ona', estado: 'activo', equipo: 'TPLGDOS00001' } } } }, A);
+    await call('PUT', '/api/olt/mapa', { lista: [{ sn: 'TPLGDOS00001', port: '5/6' }, { sn: 'TPLGDOS00002', port: '5/90' }, { sn: 'TPLG-1234ABCD', port: '1/3' }, { sn: 'TPLGBBBB2222', port: '2/7' }] }, A);
+    await call('POST', '/api/olt/ingest', { lect: [{ sn: 'TPLGDOS00001', rx: -21, tx: 2, est: 'online', port: '5/6' }, { sn: 'TPLGDOS00002', rx: -29.2, tx: 2, est: 'online', port: '5/90' }] }, TK);
+    r = await call('POST', '/api/olt/vincular', { cid: 'dos', q: 'TPLGDOS00002' }, A);
+    r = await call('GET', '/api/olt', undefined, O);
+    t('el cliente con dos ONU aparece con la mala (la vinculada)', (r.j.lista || []).some(o => o.cn === 'Doble Ona' && o.k === 'TPLGDOS00002' && o.rx === -29.2), r.j.lista);
+    r = await call('POST', '/api/olt/medida', { cid: 'dos', rx: '-20,5' }, T);
+    t('la medida a mano se guarda', r.s === 200 && r.j.rx === -20.5 && r.j.mala === false, r);
+    r = await call('GET', '/api/olt', undefined, O);
+    t('...y la alerta de la otra ONU del mismo cliente se va', !(r.j.lista || []).some(o => o.cn === 'Doble Ona'), r.j.lista);
+    /* la OLT contesta -30 / -30 cuando la ONU no devolvió potencia real: no es mala señal */
+    await call('POST', '/api/olt/ingest', { lect: [{ sn: 'TPLGVACIA001', rx: -30, tx: -30, est: 'online', port: '5/91' }, { sn: 'TPLGREAL0001', rx: -30, est: 'online', port: '5/92' }] }, TK);
+    await call('PATCH', '/api/doc/clientes/c001', { data: { items: { vac: { id: 'vac', nombre: 'Sin Dato Vera', estado: 'activo', equipo: 'TPLGVACIA001' }, rea: { id: 'rea', nombre: 'Muy Mala Rita', estado: 'activo', equipo: 'TPLGREAL0001' } } } }, A);
+    r = await call('GET', '/api/olt', undefined, O);
+    t('-30 de Rx y de Tx a la vez es una lectura vacía: no figura como mala señal', !(r.j.lista || []).some(o => o.cn === 'Sin Dato Vera'), r.j.lista);
+    t('-30 de Rx sin Tx sigue contando como mala señal', (r.j.lista || []).some(o => o.cn === 'Muy Mala Rita' && o.rx === -30), r.j.lista);
+    r = await call('GET', '/api/olt/cliente/vac', undefined, T);
+    t('en la ficha del cliente no se muestra ese -30 como potencia', r.s === 200 && r.j.rx === null && r.j.sn === 'TPLGVACIA001', r.j);
     const lista = []; for (let i = 1; i <= 60; i++) lista.push({ sn: 'TPLGMAPA' + String(1000 + i), port: '2/' + i });
     r = await call('POST', '/api/olt/ingest', { lect: [], mapa: lista }, TK);
     t('el lector manda la lista de ONU de la OLT y reemplaza el mapa', r.s === 200 && r.j.mapa === 60, r);
