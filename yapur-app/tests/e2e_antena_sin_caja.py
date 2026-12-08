@@ -17,7 +17,7 @@ def shard(cid):   # igual que clientShard() de la app
     return 'c%02d' % (h % 16)
 ERR = []
 async def entrar(br, user, clave):
-    ctx = await br.new_context(bypass_csp=True, viewport={'width': 390, 'height': 900})
+    ctx = await br.new_context(bypass_csp=True, viewport={'width': 390, 'height': 900}, geolocation={'latitude': -28.46, 'longitude': -62.83, 'accuracy': 10}, permissions=['geolocation'])
     await ctx.route('**/fonts.g*/**', lambda r: r.abort())
     pg = await ctx.new_page()
     pg.on('pageerror', lambda e: ERR.append('PAGEERROR ' + str(e)))
@@ -29,6 +29,8 @@ async def entrar(br, user, clave):
         await pg.wait_for_selector('[role=dialog] [data-act=si]', timeout=3000)
         await pg.click('[role=dialog] [data-act=si]'); await pg.wait_for_selector('[role=dialog]', state='detached', timeout=4000)
     except Exception: pass
+    b = pg.get_by_text('Entendido, aceptar')   # en horario de trabajo aparece el aviso de ubicación
+    if await b.count(): await b.click(); await pg.wait_for_timeout(300)
     return pg
 
 async def main():

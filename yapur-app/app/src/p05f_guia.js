@@ -76,8 +76,10 @@ function guiaCajaCerca(from){
   }
   return best;
 }
-/* qué le falta a un cliente que se está instalando (c: tec, nodo, ip, nap, napPuerto); conCaja: el perfil puede cargar la caja */
-function guiaFaltan(c,conCaja){
+/* La IP se pide recién en la casa del cliente, con la ONU (o la antena) conectada: la orden de instalación está «en curso» (tocó «Llegué, empiezo») o se está terminando */
+const guiaEnCasa=cid=>!!cid&&[...S.ordenes.values()].some(o=>o.clientId===cid&&o.tipo==='instalacion'&&o.estado==='en_curso');
+/* qué le falta a un cliente que se está instalando (c: tec, nodo, ip, nap, napPuerto); conCaja: el perfil puede cargar la caja; conIp: ya es momento de pedir la IP */
+function guiaFaltan(c,conCaja,conIp){
   const f=[];
   if(!c.tec)f.push('definir si es por fibra o por antena');
   else if(c.tec==='fibra'){
@@ -89,15 +91,15 @@ function guiaFaltan(c,conCaja){
     }
     if(!String(c.nodo||'').trim())f.push('elegir el PON');
   }else if(!String(c.nodo||'').trim())f.push('elegir el nodo al que apunta la antena');
-  if(c.tec&&!ipsDe(c).length)f.push('cargar la IP');
+  if(conIp&&c.tec&&!ipsDe(c).length)f.push('cargar la IP');
   return f;
 }
 /* el aviso de la tarjeta de una orden de instalación abierta */
-function guiaOrdenHTML(c){
+function guiaOrdenHTML(c,o){
   if(!c||!(can('editarClientes')||can('ubicacion')))return '';
-  const f=guiaFaltan(c,can('red'));
+  const enCasa=o.estado==='en_curso',f=guiaFaltan(c,can('red'),enCasa);
   if(!f.length)return '';
-  return `<div class="notice info" data-guia-orden><div><b>Antes de instalar:</b> falta ${f.map(esc).join(', ')}.</div><button class="btn block" type="button" data-oact="guia" style="margin-top:8px">Completar</button></div>`;
+  return `<div class="notice info" data-guia-orden><div><b>${enCasa?'Antes de terminar':'Antes de instalar'}:</b> falta ${f.map(esc).join(', ')}.</div><button class="btn block" type="button" data-oact="guia" style="margin-top:8px">Completar</button></div>`;
 }
 /* baja la ficha recién abierta hasta la guía (queda varias pantallas abajo y en el celular no se veía) */
 function guiaMostrar(){
@@ -151,8 +153,11 @@ function guiaRender(el,ctx){
       }
     }
     h.push('<div style="margin-top:'+(h.length?'10':'0')+'px"><b>'+(fib?'¿De qué PON sale?':'¿A qué nodo apunta la antena?')+'</b></div>'+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join('')));
-    if(z){
-      const ips=ipsDe({ip}),ipOk=ips.some(i=>i.startsWith(z.red));
+    const enCasa=ctx.verIp||guiaEnCasa(ctx.selfId),ips=ipsDe({ip});
+    if(z&&!ips.length&&!enCasa){
+      h.push('<div class="small" style="margin-top:8px">La IP se carga en la casa del cliente, con '+(fib?'la ONU':'la antena')+' conectada.</div>'+fila(btn('ver-ip','','Ya está conectada: ver IP libre')));
+    }else if(z){
+      const ipOk=ips.some(i=>i.startsWith(z.red));
       h.push('<div class="small" style="margin-top:6px">'+(fib?'PON':'Nodo')+' <b>'+esc(z.corto)+'</b> · las IP son <b>'+esc(z.red)+'X</b>.</div>');
       if(porNodo&&porIp&&porNodo!==porIp)h.push('<div style="margin-top:6px"><b>Ojo:</b> el nodo dice <b>'+esc(porNodo.corto)+'</b> y la IP es de <b>'+esc(porIp.corto)+'</b>. Revisá cuál es.</div>'+guiaIpHTML(z,ctx,draw,btn,fila,' ('+porNodo.corto+')'));
       else if(!ips.length)h.push(guiaIpHTML(z,ctx,draw,btn,fila));
@@ -161,8 +166,8 @@ function guiaRender(el,ctx){
       const otra=guiaZonas(fib?'wireless':'fibra').find(x=>ipsDe({ip}).some(i=>i.startsWith(x.red)));
       if(otra)h.push('<div style="margin-top:6px"><b>Ojo:</b> esa IP es de '+(fib?'una antena':'fibra')+' ('+esc(otra.corto)+'), no de '+(fib?'fibra':'una antena')+'.</div>');
     }
-    const f=guiaFaltan({tec,nodo,nap,napPuerto:pu,ip},!!napSel);
-    h.push('<div class="small" style="margin-top:10px">'+(f.length?'Falta: '+f.map(esc).join(', ')+'.':'✔ Datos técnicos completos.')+'</div>');
+    const f=guiaFaltan({tec,nodo,nap,napPuerto:pu,ip},!!napSel,enCasa);
+    h.push('<div class="small" style="margin-top:10px">'+(f.length?'Falta: '+f.map(esc).join(', ')+'.':enCasa||ips.length?'✔ Datos técnicos completos.':'✔ Por ahora no falta nada: la IP va después.')+'</div>');
   }
   box.innerHTML=h.join('');
 }
@@ -191,6 +196,27 @@ async function guiaGuardarGps(el,ctx,id,draw){
   }catch(e){dbError(e);}
   draw();
 }
+/* Al terminar la instalación el equipo ya está conectado: si la ficha todavía no tiene IP, se pide ahí, con la libre del PON o nodo elegido (no es obligatoria) */
+const guiaPideIpAlTerminar=(c,o)=>!!c&&o.tipo==='instalacion'&&(can('editarClientes')||can('ubicacion'))&&!ipsDe(c).length;
+const guiaIpFinHTML=()=>F('IP del cliente','ff-ip','<input id="ff-ip" class="mono" inputmode="decimal" autocomplete="off">')+'<div class="notice info" id="ff-ip-sug"></div>';
+function guiaIpFin(el,c){
+  const box=$('#ff-ip-sug',el),inp=$('#ff-ip',el);if(!box||!inp)return;
+  GUIA_IP={};
+  const btn=(act,v,txt)=>`<button class="btn small" type="button" data-g="${act}" data-v="${esc(v)}">${esc(txt)}</button>`;
+  const fila=h=>`<div class="actions start" style="margin-top:6px">${h}</div>`;
+  const draw=()=>{
+    const nd=$('#ff-nodo',el),nodo=nd?nd.value.trim():String(c.nodo||'');
+    const z=guiaZonaDe(c.tec||'fibra',nodo,'').porNodo||(c.tec?null:guiaZonaDe('wireless',nodo,'').porNodo);
+    box.hidden=!!ipUnica(inp.value);
+    box.innerHTML=z?'<div class="small">'+esc(z.corto)+' · las IP son <b>'+esc(z.red)+'X</b>.</div>'+guiaIpHTML(z,{selfId:c.id},draw,btn,fila):'<div class="small">Elegí el nodo y te sugiero una IP libre.</div>';
+  };
+  box.addEventListener('click',e=>{const b=e.target.closest('[data-g=ip]');if(b){inp.value=b.dataset.v;draw();}});
+  inp.addEventListener('input',draw);
+  const sel=$('#ff-nodo-sel',el),txt=$('#ff-nodo',el);
+  if(sel)sel.addEventListener('change',draw);
+  if(txt)txt.addEventListener('input',draw);
+  draw();
+}
 function bindGuia(el,selfId){
   const box=$('#cf-guia',el);if(!box)return;
   GUIA_IP={};
@@ -206,6 +232,7 @@ function bindGuia(el,selfId){
     else if(a==='caja-geo-ok'){guiaGuardarGps(el,ctx,v,draw);return;}
     else if(a==='caja-geo-no'){ctx.cap=null;ctx.msg='';}
     else if(a==='zona'){const z=guiaZonas(tecSel?tecSel.value:'').find(x=>x.k===v);if(z)guiaPonerNodo(el,guiaNombreNodo(z));}
+    else if(a==='ver-ip')ctx.verIp=true;
     else if(a==='ip'){const i=$('#cf-ip',el);if(i){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));}}
     draw();
   });
