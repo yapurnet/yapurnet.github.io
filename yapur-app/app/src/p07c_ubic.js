@@ -110,10 +110,10 @@ function ubicChip(){
   let c=$('#ubChip'),g=$('#ubChipBg');
   /* en el APK nuevo, mientras falte el permiso «todo el tiempo»: un botón para darlo */
   if(UB.st&&UB.st.aplica&&UB.st.acepto&&S.realRole==='tecnico'&&!S.preview&&UB.nat&&UB.bg==='no'&&ubNativo()&&ubSiempreOk()){
-    if(!g){g=document.createElement('button');g.id='ubChipBg';g.type='button';g.className='chip warn';g.textContent='Activar ubicación «todo el tiempo»';g.addEventListener('click',ubicSiempreExplicar);const rc=$('#roleChip');if(rc&&rc.parentNode)rc.parentNode.insertBefore(g,rc);}
+    if(!g){g=document.createElement('button');g.id='ubChipBg';g.type='button';g.className='chip warn';g.textContent='Activar ubicación «todo el tiempo»';g.addEventListener('click',ubicSiempreExplicar);const bs=$('#brandStatus');if(bs)bs.appendChild(g);}
   }else if(g)g.remove();
   if(!UB.st||!UB.st.aplica||!UB.st.acepto||S.realRole!=='tecnico'||S.preview){if(c)c.remove();return;}
-  if(!c){c=document.createElement('span');c.id='ubChip';const rc=$('#roleChip');if(!rc||!rc.parentNode)return;rc.parentNode.insertBefore(c,rc);}
+  if(!c){c=document.createElement('span');c.id='ubChip';const bs=$('#brandStatus');if(!bs)return;bs.prepend(c);}
   const dentro=ubDentro();
   c.className='chip '+(UB.denied?'bad':dentro?'ok':'quiet');
   c.textContent=UB.denied?'Ubicación sin permiso':ubCortado()?'Ubicación cortada por la oficina':dentro?'Ubicación activa':'Ubicación fuera de horario';
