@@ -63,12 +63,15 @@ function napLine(c){
 }
 
 /* ----- campo «Caja NAP» + puerto del cliente (formulario y cierre de instalación) ----- */
+/* lo que el técnico escribió para encontrar la caja («Poste frente a la plaza…»), en una línea y recortado: ayuda a elegir la caja correcta en las listas */
+function napRef(p){const t=String(p&&p.ref||'').replace(/\s+/g,' ').trim();return t.length>70?t.slice(0,69).trimEnd()+'…':t;}
 function napOptionsHTML(sel,from,vacio){
   const l=redList().filter(p=>p.tipo==='nap').map(p=>({p,d:from&&hasGeo(p)?distM(from,p):null}));
   l.sort((a,b)=>(a.d!=null&&b.d!=null)?a.d-b.d:(a.d!=null?-1:(b.d!=null?1:redCmp(a.p,b.p))));
   return '<option value="">'+esc(vacio||'Sin caja asignada')+'</option>'+l.map(({p,d})=>{
     const u=napUsed(p.id);
-    return opt(p.id,p.nombre+' · '+(p.puertos?u+'/'+p.puertos+' puertos':u+(u===1?' cliente':' clientes'))+(d!=null?' · a '+fmtDist(d):''),p.id===sel);
+    const r=napRef(p);
+    return opt(p.id,p.nombre+(r?' ('+r+')':'')+' · '+(p.puertos?u+'/'+p.puertos+' puertos':u+(u===1?' cliente':' clientes'))+(d!=null?' · a '+fmtDist(d):''),p.id===sel);
   }).join('');
 }
 function napFieldHTML(c){
