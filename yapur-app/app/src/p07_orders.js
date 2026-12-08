@@ -51,7 +51,7 @@ function orderCard(o){
     <div class="between"><div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre):''}</div>
     ${puedeComentarOrden(o)||(o.comentarios&&o.comentarios.length)?`<button class="btn small ghost" type="button" data-oact="comentarios">Comentarios${o.comentarios&&o.comentarios.length?' ('+o.comentarios.length+')':''}</button>`:''}</div>
     ${o.estado==='cancelada'&&can('ordenesTodas')?'<div class="actions start"><button class="btn small" type="button" data-oact="reabrir">Reabrir la orden</button></div>':''}
-    ${open&&o.tipo==='instalacion'?guiaOrdenHTML(c,o):''}
+    ${open&&GUIA_TIPOS.includes(o.tipo)?guiaOrdenHTML(c,o):''}
     ${open&&c?`<div class="actions start">${geoActions(c)}${hasGeo(c)||!can('ubicacion')?'':'<button class="btn small" type="button" data-oact="geo">Cargar ubicación</button>'}</div>
       ${c.tel&&can('telefono')?`<div><div class="small muted">Teléfono del cliente: <span class="mono">${esc(c.tel)}</span></div>
         <div class="actions start" style="margin-top:6px"><a class="btn small" href="tel:${esc(String(c.tel).replace(/[^\d+]/g,''))}">Llamar</a><a class="btn small" href="${waUrl(c.tel,'')}" target="_blank" rel="noopener">WhatsApp</a><button class="btn small ghost" type="button" data-copy="${esc(c.tel)}" data-copy-label="Teléfono">Copiar</button></div></div>`:''}`:''}
@@ -171,6 +171,7 @@ function openFinishOrder(o){
     ${c&&o.tipo==='instalacion'&&can('red')&&c.tec!=='wireless'?`<div class="fgroup"><div class="legend">Caja NAP de la que sale</div>${napFieldHTML(c)}</div>`:''}
     ${c&&o.tipo==='instalacion'&&(puedePlan(c)||can('ubicacion'))?`<div class="fgroup"><div class="legend">Servicio del abonado</div>${puedePlan(c)?planPedidoHTML(c,'ff'):''}${can('ubicacion')?nodoFieldHTML(c,'ff'):''}</div>`:''}
     ${guiaPideIpAlTerminar(c,o)?guiaIpFinHTML():''}
+    ${potPideAlTerminar(c,o)?potFinHTML(c):''}
     ${c?svcOrdenHTML(o):''}
     ${puedeCobrarOrden(c,o)?cobroOrdenHTML(o,c):(!can('cobrar')&&!can('cobrarCampo')&&['instalacion','falla','visita'].includes(o.tipo)?'<div class="notice info">Tu perfil no registra cobros: si cobraste este trabajo, avisale a la oficina cuánto para que lo cargue.</div>':'')}
     ${sug?`<label class="per"><input id="ff-est" type="checkbox" checked><span class="grow">${sug[1]}</span></label>`:''}
@@ -180,6 +181,7 @@ function openFinishOrder(o){
     const readNap=c&&o.tipo==='instalacion'&&can('red')&&c.tec!=='wireless'?bindNapField(el,c.id):null;
     bindNodoField(el,'ff');
     if(c)guiaIpFin(el,c);
+    const readPot=c&&potPideAlTerminar(c,o)?potFinBind(el,c):null;
     const ckc=$('#ff-cobro',el);
     let dv=null;   /* el reparto en 2 medios: si está activo, el medio que cuenta para el comprobante es el del reparto */
     const comp=ckc&&soloCampo()?mountComp(el,'ff',()=>(dv&&dv.metodo())||$('#ff-met',el).value):null;
@@ -226,6 +228,7 @@ function openFinishOrder(o){
       e.preventDefault();
       const g=read?read():{empty:true};if(g.invalid)return toast('Revisá las coordenadas','bad');
       const nf=readNap?readNap():null;if(nf&&nf.bad)return toast(nf.bad,'bad');
+      const pot=readPot?readPot():null;if(pot&&pot.bad)return toast(pot.bad,'bad');
       const ipTxt=($('#ff-ip',el)||{value:''}).value.trim(),ipNueva=ipUnica(ipTxt);
       if(ipTxt&&!ipNueva)return toast('La IP no es válida: revisala o dejala vacía','bad');
       if(ipNueva){const oc=ipOcupada(ipNueva,c.id);if(oc)return toast('La IP '+oc.ip+' ya la tiene '+ipDeQuien(oc)+'. Una IP no puede estar en dos clientes: revisala.','bad');}
@@ -253,6 +256,7 @@ function openFinishOrder(o){
         const ck=$('#ff-est',el);
         if(ck&&ck.checked&&sug){cp.estado=sug[0];if(sug[0]==='baja'){cp.retiro='ok';cp.retiroFecha=todayStr();if(!c.bajaFecha)cp.bajaFecha=todayStr();}if(sug[0]==='activo'){cp.corteMora=null;if(c.estado==='pendiente'){cp.alta=todayStr();cp.desde=addMonths(curMonth(),1);}}}
         if(c&&Object.keys(cp).length)await putItem('clientes',clientShard(c.id),c.id,Object.assign({},cp,{mod:Date.now()}));   /* solo lo que cambió: el servidor acaba de ajustar el alta, el «cobrar desde» y los servicios, y una copia vieja del cliente los pisaría */
+        if(c&&pot){try{await potGuardar(c,o,pot);}catch(e3){toast('La orden se cerró, pero no pude anotar la potencia. Cargala desde «Potencia de la ONU» en la ficha.','bad');}}
         let rec=null;
         if(cobra){
           /* la orden ya quedó cerrada: si el cobro falla se avisa claro y se carga a mano, sin repetir nada */
@@ -300,7 +304,7 @@ async function orderAction(o,act){
     else if(act==='avisar'){if(!o.tecnico&&S.tecId){const t=tecById(S.tecId);await saveOrder(o,{tecnico:S.tecId,tecNombre:t?t.nombre:null,estado:'en_camino'});toast('Orden asignada a vos y marcada en camino');}}
     else if(act==='edit')openOrderForm({id:o.id});
     else if(act==='cliente')openClientForm(o.clientId);
-    else if(act==='guia'){openClientForm(o.clientId);guiaMostrar();}   /* «Completar»: abre la ficha ya parada en la guía */
+    else if(act==='guia'){GUIA_FORZAR=o.clientId;openClientForm(o.clientId);guiaMostrar();}   /* «Completar»: abre la ficha ya parada en la guía */
     else if(act==='geo')openGeoQuick(o.clientId);
     else if(act==='comentarios')openOrderComments(o);
     else if(act==='cancel'){if(await askConfirm('¿Cancelar esta orden de trabajo? Queda anotado quién la canceló y cuándo, y se puede reabrir.','Cancelar orden',true)){await saveOrder(o,{estado:'cancelada',cierre:todayStr()+' '+nowTime(),cancelPor:(S.me&&S.me.nombre)||''});toast('Orden cancelada');}}

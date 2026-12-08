@@ -77,9 +77,37 @@ function guiaCajaCerca(from){
   return best;
 }
 /* La IP se pide recién en la casa del cliente, con la ONU (o la antena) conectada: la orden de instalación está «en curso» (tocó «Llegué, empiezo») o se está terminando */
-const guiaEnCasa=cid=>!!cid&&[...S.ordenes.values()].some(o=>o.clientId===cid&&o.tipo==='instalacion'&&o.estado==='en_curso');
-/* qué le falta a un cliente que se está instalando (c: tec, nodo, ip, nap, napPuerto); conCaja: el perfil puede cargar la caja; conIp: ya es momento de pedir la IP */
-function guiaFaltan(c,conCaja,conIp){
+const GUIA_TIPOS=['instalacion','falla','visita'];   /* órdenes donde el técnico está en el domicilio: la guía le va pidiendo lo que falta */
+let GUIA_FORZAR='';   /* ficha abierta desde «Completar» de una orden: muestra la guía aunque el cliente ya esté activo */
+const guiaEnCasa=cid=>!!cid&&[...S.ordenes.values()].some(o=>o.clientId===cid&&GUIA_TIPOS.includes(o.tipo)&&o.estado==='en_curso');
+const guiaFibra=c=>c.tec==='fibra'||(!c.tec&&!guiaVacio(c.equipo));
+const guiaPotHoy=c=>(Array.isArray(c.hist)?c.hist:[]).some(h=>h&&h.t==='potencia'&&h.f===todayStr());
+/* Datos del cliente que conviene tener cargados al terminar la instalación: [clave, qué hacer, ¿falta?, campo de la ficha, texto del botón].
+   Cada perfil ve solo los que puede cargar (guiaCampos): el técnico no ve el DNI ni el plan, por ejemplo. */
+const guiaVacio=v=>!String(v==null?'':v).trim();
+const GUIA_CLI=[
+  ['geo','geolocalizar al cliente',(c)=>!hasGeo(c),'cf-geo','Ubicación'],
+  ['tel','cargar el teléfono',(c)=>guiaVacio(c.tel),'cf-tel','Teléfono'],
+  ['dir','cargar la calle y el número',(c)=>guiaVacio(c.dir),'cf-dir','Calle y número'],
+  ['plan','elegir el plan',(c)=>!c.planId,'cf-plan','Plan'],
+  ['dni','cargar el DNI',(c)=>guiaVacio(c.dni),'cf-dni','DNI'],
+  ['equipo','cargar la serie de la ONU',(c,casa)=>casa&&c.tec==='fibra'&&guiaVacio(c.equipo),'cf-equipo','Serie de la ONU'],
+  ['pot','anotar la potencia de la ONU',(c,casa)=>casa&&guiaFibra(c)&&!guiaVacio(c.equipo)&&!guiaPotHoy(c),'','Potencia']
+];
+/* qué datos del cliente puede cargar este perfil: con la ficha abierta, los campos que el formulario muestra; en la tarjeta de la orden, según los permisos */
+function guiaCampos(el,c){
+  const full=can('editarClientes'),h=i=>!!(el&&$('#'+i,el)),k=['geo','equipo'];
+  if(el?h('cf-tel'):(full||can('telefono')))k.push('tel');
+  if(el?h('cf-dir'):(full||puedeCompletar(c)))k.push('dir');
+  if(full&&(el?h('cf-plan'):can('verPlan')))k.push('plan');
+  if(full)k.push('dni');
+  if(!el)k.push('pot');   /* la potencia se anota al terminar la orden: la tarjeta lo recuerda */
+  return k;
+}
+const guiaFaltanCliente=(c,campos,casa)=>GUIA_CLI.filter(x=>campos.includes(x[0])&&x[2](c,casa));
+/* qué le falta a un cliente que se está instalando (c: tec, nodo, ip, nap, napPuerto, y con campos también tel, dir, lat/lng…); conCaja: el perfil puede cargar la caja; conIp: ya es momento de pedir la IP;
+   campos: qué datos del cliente se piden además de los técnicos (sin ellos, solo lo técnico) */
+function guiaFaltan(c,conCaja,conIp,campos){
   const f=[];
   if(!c.tec)f.push('definir si es por fibra o por antena');
   else if(c.tec==='fibra'){
@@ -91,15 +119,25 @@ function guiaFaltan(c,conCaja,conIp){
     }
     if(!String(c.nodo||'').trim())f.push('elegir el PON');
   }else if(!String(c.nodo||'').trim())f.push('elegir el nodo al que apunta la antena');
+  if(campos)for(const x of guiaFaltanCliente(c,campos,conIp))f.push(x[1]);
   if(conIp&&c.tec&&!ipsDe(c).length)f.push('cargar la IP');
   return f;
+}
+/* los primeros puertos sin usar de una caja (sin contar al propio cliente): el técnico toca uno en vez de escribirlo */
+function guiaPuertosLibres(napId,selfId,max){
+  const p=napId?redGet(napId):null;
+  if(!p||!p.puertos)return null;
+  const usados=new Set(napClients(napId).filter(c=>c.id!==selfId).map(c=>parseInt(c.napPuerto,10)).filter(n=>n>=1)),libres=[];
+  for(let i=1;i<=p.puertos&&libres.length<(max||4);i++)if(!usados.has(i))libres.push(i);
+  return {libres,llena:!libres.length&&usados.size>=p.puertos};
 }
 /* el aviso de la tarjeta de una orden de instalación abierta */
 function guiaOrdenHTML(c,o){
   if(!c||!(can('editarClientes')||can('ubicacion')))return '';
-  const enCasa=o.estado==='en_curso',f=guiaFaltan(c,can('red'),enCasa);
+  const enCasa=o.estado==='en_curso',f=guiaFaltan(c,can('red'),enCasa,guiaCampos(null,c));
   if(!f.length)return '';
-  return `<div class="notice info" data-guia-orden><div><b>${enCasa?'Antes de terminar':'Antes de instalar'}:</b> falta ${f.map(esc).join(', ')}.</div><button class="btn block" type="button" data-oact="guia" style="margin-top:8px">Completar</button></div>`;
+  const t=enCasa?'Antes de terminar':o.tipo==='instalacion'?'Antes de instalar':'Aprovechá la visita';
+  return `<div class="notice info" data-guia-orden><div><b>${t}:</b> falta ${f.map(esc).join(', ')}.</div><button class="btn block" type="button" data-oact="guia" style="margin-top:8px">Completar</button></div>`;
 }
 /* baja la ficha recién abierta hasta la guía (queda varias pantallas abajo y en el celular no se veía) */
 function guiaMostrar(){
@@ -114,7 +152,7 @@ function guiaRender(el,ctx){
   const tec=g('cf-tec'),nodo=g('cf-nodo'),ip=g('cf-ip'),napSel=$('#cf-nap',el),nap=napSel?napSel.value:'',pu=g('cf-nap-puerto');
   const btn=(act,v,txt,on)=>`<button class="btn small${on?' primary':''}" type="button" data-g="${act}" data-v="${esc(v)}">${esc(txt)}</button>`;
   const fila=h=>`<div class="actions start" style="margin-top:6px">${h}</div>`;
-  const h=[];
+  const h=[],enCasa=!!(ctx.verIp||guiaEnCasa(ctx.selfId));
   if(!tec){
     h.push('<div><b>¿La instalación es por fibra o por antena?</b></div>'+fila(btn('tec','fibra','Fibra óptica')+btn('tec','wireless','Antena wireless')));
   }else{
@@ -124,7 +162,7 @@ function guiaRender(el,ctx){
       if(!nap){
         /* el sistema mira solo: ¿el cliente tiene ubicación?, ¿hay cajas con ubicación?, ¿cuál queda más cerca?, ¿queda lejos? */
         const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),cerca=guiaCajaCerca(from),hayGeo=redList().some(x=>x.tipo==='nap'&&hasGeo(x));
-        let t='<b>Esta instalación todavía no tiene caja NAP.</b> Designá una: elegí de cuál sale el cliente (hace falta un puerto libre).';
+        let t='<b>Este cliente todavía no tiene caja NAP.</b> Designá una: elegí de cuál sale el cliente (hace falta un puerto libre).';
         if(!from||!hasGeo(from))t+=' Cargá la ubicación del cliente y te sugiero la más cercana.';
         else if(!hayGeo)t+=' Ninguna caja tiene ubicación cargada todavía, así que no puedo decirte cuál le queda más cerca: elegí una y geolocalizala.';
         else if(!cerca)t+=' Ninguna de las cajas con ubicación tiene un puerto libre: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
@@ -135,6 +173,11 @@ function guiaRender(el,ctx){
         h.push('<div>'+t+'</div>'+fila((cerca?btn('caja-usar',cerca.p.id,'Usar la más cercana'):'')+btn('caja-lista','','Elegir de la lista')));
       }else{
         h.push('<div>✔ Caja: <b>'+esc(p?p.nombre:'elegida')+'</b>'+(pu?' · puerto '+esc(pu):'. <b>Falta el puerto.</b>')+'</div>');
+        if(!pu){
+          const pl=guiaPuertosLibres(nap,ctx.selfId);
+          if(pl&&pl.libres.length)h.push('<div class="small" style="margin-top:4px">Puertos libres de la caja: <b>'+pl.libres.join(', ')+'</b>.</div>'+fila(pl.libres.map((n,i)=>btn('puerto',n,i?String(n):'Usar el puerto '+n+' (libre)',!i)).join('')));
+          else if(pl&&pl.llena)h.push('<div style="margin-top:6px"><b>Esa caja está llena.</b> Elegí otra.</div>'+fila(btn('caja-lista','','Elegir de la lista')));
+        }
         if(p&&!hasGeo(p)){
           const puede=can('red');
           let t='<b>Esa caja no está geolocalizada.</b> '+(puede?'Si estás frente a ella, guardá su ubicación y queda para los próximos que se instalen.':'Hay que geolocalizarla (se hace en la pestaña Red, estando frente a la caja).');
@@ -153,7 +196,7 @@ function guiaRender(el,ctx){
       }
     }
     h.push('<div style="margin-top:'+(h.length?'10':'0')+'px"><b>'+(fib?'¿De qué PON sale?':'¿A qué nodo apunta la antena?')+'</b></div>'+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join('')));
-    const enCasa=ctx.verIp||guiaEnCasa(ctx.selfId),ips=ipsDe({ip});
+    const ips=ipsDe({ip});
     if(z&&!ips.length&&!enCasa){
       h.push('<div class="small" style="margin-top:8px">La IP se carga en la casa del cliente, con '+(fib?'la ONU':'la antena')+' conectada.</div>'+fila(btn('ver-ip','','Ya está conectada: ver IP libre')));
     }else if(z){
@@ -169,6 +212,13 @@ function guiaRender(el,ctx){
     const f=guiaFaltan({tec,nodo,nap,napPuerto:pu,ip},!!napSel,enCasa);
     h.push('<div class="small" style="margin-top:10px">'+(f.length?'Falta: '+f.map(esc).join(', ')+'.':enCasa||ips.length?'✔ Datos técnicos completos.':'✔ Por ahora no falta nada: la IP va después.')+'</div>');
   }
+  /* los datos del cliente: lo que la ficha todavía no tiene, con un botón para ir al campo (la ubicación se toma con el GPS) */
+  const gp0=$('#cf-geo',el),cc=gp0?parseCoords(gp0.value):null,
+    d={tec,nodo,ip,tel:g('cf-tel'),dir:g('cf-dir'),dni:g('cf-dni'),planId:g('cf-plan'),equipo:g('cf-equipo'),lat:cc?cc.lat:null,lng:cc?cc.lng:null},
+    fc=guiaFaltanCliente(d,guiaCampos(el,null),enCasa);
+  h.push('<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line,#ddd)"><b>Datos del cliente</b></div>'+(fc.length
+    ?'<div class="small" style="margin-top:4px">Falta: '+fc.map(x=>esc(x[1])).join(', ')+'.</div>'+fila(fc.map(x=>x[0]==='geo'?btn('cli-gps','','Estoy en la casa: tomar la ubicación',true):btn('ir',x[3],x[4])).join(''))
+    :'<div class="small" style="margin-top:4px">✔ Datos del cliente completos.</div>'));
   box.innerHTML=h.join('');
 }
 function guiaPonerNodo(el,nombre){
@@ -228,10 +278,13 @@ function bindGuia(el,selfId){
     if(a==='tec'&&tecSel){tecSel.value=v;tecSel.dispatchEvent(new Event('change',{bubbles:true}));}
     else if(a==='caja-lista'&&napSel){napSel.scrollIntoView({block:'center'});napSel.focus();}
     else if(a==='caja-usar'&&napSel){napSel.value=v;napSel.dispatchEvent(new Event('change',{bubbles:true}));}
+    else if(a==='puerto'){const i=$('#cf-nap-puerto',el);if(i){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));}}
     else if(a==='caja-geo'){guiaTomarGps(el,ctx,v,draw);return;}
     else if(a==='caja-geo-ok'){guiaGuardarGps(el,ctx,v,draw);return;}
     else if(a==='caja-geo-no'){ctx.cap=null;ctx.msg='';}
     else if(a==='zona'){const z=guiaZonas(tecSel?tecSel.value:'').find(x=>x.k===v);if(z)guiaPonerNodo(el,guiaNombreNodo(z));}
+    else if(a==='cli-gps'){const gb=$('#cf-gps',el);if(gb){gb.scrollIntoView({block:'center'});gb.click();}return;}   /* el mismo botón del GPS de la ficha: llena la ubicación y la guía se redibuja sola */
+    else if(a==='ir'){const n=$('#'+v,el);if(n){n.scrollIntoView({block:'center'});n.focus();}return;}
     else if(a==='ver-ip')ctx.verIp=true;
     else if(a==='ip'){const i=$('#cf-ip',el);if(i){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));}}
     draw();
@@ -239,6 +292,49 @@ function bindGuia(el,selfId){
   const cambio=()=>{ctx.cap=null;ctx.msg='';draw();};   /* otra caja: lo que se había tomado ya no corresponde */
   ['cf-tec','cf-nodo-sel'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('change',draw);});
   const ns=$('#cf-nap',el);if(ns)ns.addEventListener('change',cambio);
-  ['cf-ip','cf-nodo','cf-nap-puerto','cf-geo'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('input',draw);});
+  ['cf-ip','cf-nodo','cf-nap-puerto','cf-geo','cf-tel','cf-dir','cf-dni','cf-equipo'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('input',draw);});
+  const pl=$('#cf-plan',el);if(pl)pl.addEventListener('change',draw);
   draw();
+}
+
+/* ----- Potencia de la ONU al terminar la orden: se lee de la OLT o se escribe la medida, y queda anotada en el historial del cliente ----- */
+const potPideAlTerminar=(c,o)=>!!c&&GUIA_TIPOS.includes(o.tipo)&&(can('ubicacion')||can('editarClientes'))&&guiaFibra(c);
+const potFmt=n=>String(n).replace('.',',');
+function potFinHTML(c){
+  const serie=!guiaVacio(c.equipo);
+  return `<div class="fgroup" id="ff-pot-box"><div class="legend">Potencia de la ONU</div>
+    ${serie?'<div class="actions start"><button class="btn small" type="button" id="ff-pot-leer">Leer la potencia ahora (OLT)</button></div>':'<div class="notice info">Para leerla sola de la OLT falta la serie de la ONU: cargala en «Completar». También podés escribir la que mediste.</div>'}
+    <div class="small" id="ff-pot-st" aria-live="polite"></div>
+    ${F('Potencia con la que queda (dBm)','ff-pot','<input id="ff-pot" inputmode="decimal" autocomplete="off" placeholder="-21,5">','Queda anotada en el historial del cliente.')}</div>`;
+}
+/* lo que hay que anotar al guardar: {rx, fuente:'olt'|'mano'} o null si no se cargó potencia; bad si no es un número válido */
+function potFinBind(el,c){
+  const inp=$('#ff-pot',el),st=$('#ff-pot-st',el),btn=$('#ff-pot-leer',el);
+  if(!inp)return ()=>null;
+  let fuente='mano',leida=null,umbral=null;
+  const aviso=rx=>{
+    if(rx==null||!(rx<0)){st.className='small';st.textContent='';return;}
+    const mala=umbral!=null&&rx<umbral;
+    st.className='small'+(mala?' aviso':'');
+    st.innerHTML=(fuente==='olt'?'Leída de la OLT: ':'')+'<span class="chip '+(mala?'bad':'ok')+'">'+esc(potFmt(rx))+' dBm</span>'+(mala?' Es peor que '+esc(potFmt(umbral))+' dBm: revisá los conectores y la fibra antes de irte.':'');
+  };
+  NET.api('GET','/api/olt/cliente/'+encodeURIComponent(c.id)).then(d=>{umbral=d.umbral;aviso(num(inp.value));}).catch(()=>{});   /* el límite de mala señal, para avisar también cuando escribe la medida */
+  inp.addEventListener('input',()=>{const v=num(inp.value);if(leida!=null&&v!==leida)fuente='mano';aviso(v);});
+  if(btn)btn.addEventListener('click',async()=>{
+    const n=await senalLeerAhora(c.id,el,{btn,st});
+    if(n){leida=n.rx;fuente='olt';umbral=n.umbral;inp.value=potFmt(n.rx);aviso(n.rx);}
+  });
+  return ()=>{
+    const t=inp.value.trim();if(!t)return null;
+    const v=num(t);
+    if(!(v<0&&v>-60))return {bad:'La potencia va en dBm y en negativo, por ejemplo -21,5.'};
+    return {rx:v,fuente:fuente==='olt'&&v===leida?'olt':'mano'};
+  };
+}
+/* anota la potencia: una medida a mano también queda en la pestaña Señal (y avisa si es mala); en el historial queda siempre */
+async function potGuardar(c,o,pot){
+  if(pot.fuente!=='olt')await NET.api('POST','/api/olt/medida',{cid:c.id,rx:pot.rx});
+  const cur=S.clientes.get(c.id)||c,h=Array.isArray(cur.hist)?cur.hist:[],quien=(tecById(S.tecId)||{}).nombre;
+  const d=((TIPOS_ORD[o.tipo]||'Visita')+' · '+potFmt(pot.rx)+' dBm · '+(pot.fuente==='olt'?'leída de la OLT':'medida a mano')+(quien?' · '+quien:'')).slice(0,120);
+  await putItem('clientes',clientShard(c.id),c.id,{hist:h.concat([{f:todayStr(),t:'potencia',d}]).slice(-80),mod:Date.now()});
 }

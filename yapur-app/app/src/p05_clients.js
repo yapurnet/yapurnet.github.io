@@ -634,8 +634,9 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
   if(!old&&!full&&!alta)return toast('Tu perfil no puede dar de alta clientes','bad');
   const c=old||(alta?{estado:'pendiente'}:Object.assign({estado:'activo',alta:todayStr(),desde:addMonths(curMonth(),1),ciclo:1,codigo:nextCodigo()},full&&pre?pre:{}));
   const svcs=serviciosList().filter(s=>s.activo!==false||(c.extras||[]).includes(s.id));
-  const guia=alta||comp||(full&&(!old||old.estado==='pendiente'));   /* instalación en marcha: la guía le va sugiriendo qué cargar según sea fibra o antena */
+  const guia=alta||comp||(full&&(!old||old.estado==='pendiente'))||(!!old&&GUIA_FORZAR===old.id);   /* instalación en marcha: la guía le va sugiriendo qué cargar según sea fibra o antena */
   const plans=[...S.planes.values()].filter(p=>p.activo!==false||p.id===c.planId).sort((a,b)=>(a.bajada-b.bajada)||(planNow(a)-planNow(b)));
+  GUIA_FORZAR='';   /* vale solo para esta apertura */
   const html=`<form class="form" id="cform" novalidate>
     ${!old?'<div class="notice info" id="cf-dup" hidden></div>':''}
     ${alta?'<div class="hint">Queda como «por instalar» y se crea una orden de instalación a tu nombre. La oficina completa el plan y la facturación.</div>':''}
