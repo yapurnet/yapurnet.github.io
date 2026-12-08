@@ -2071,7 +2071,7 @@ export class YapurDB extends DurableObject {
     const o = l1 && l2 ? (l1.ts >= l2.ts ? l1 : l2) : (l1 || l2);
     const hist = sn ? this.histONU(sn) : null, fl = this.oltFalloRaw(), qq = norm(q), fx = sn ? fl[sn] : (qq.length >= 4 ? fl['Q' + qq] : null);
     const hit = !sn && qq.length >= 4 ? Object.keys(mapa).filter(k => k.endsWith(qq)) : [];   /* la ONU que el técnico está buscando por el final de la serie, si ya apareció */
-    return { fallo: fx && fx.ts > Date.now() - 300e3 ? { ts: fx.ts, motivo: fx.motivo } : null, hallada: hit.length === 1 ? { sn: hit[0], port: mapa[hit[0]] || '' } : null, umbral: cfg.umbral, sn: sn || null, port: (o && o.port && o.est !== 'manual' ? o.port : '') || (sn && mapa[sn]) || '', rx: o ? o.rx : null, est: o ? o.est : '', ts: o ? o.ts : null, manual: !!(o && o.est === 'manual'), por: o && o.est === 'manual' ? o.name : '', hist };
+    return { fallo: fx && fx.ts > Date.now() - 300e3 ? { ts: fx.ts, motivo: fx.motivo } : null, hallada: hit.length === 1 ? { sn: hit[0], port: mapa[hit[0]] || '' } : null, umbral: cfg.umbral, sn: sn || null, port: (o && o.port && o.est !== 'manual' ? o.port : '') || (sn && mapa[sn]) || '', rx: o && !this.oltSinDato(o) ? o.rx : null, est: o ? o.est : '', ts: o ? o.ts : null, manual: !!(o && o.est === 'manual'), por: o && o.est === 'manual' ? o.name : '', hist };
   }
   /* caídas de una ONU en los últimos 14 días: cuántas, cuánto tiempo en total, las últimas y si está caída ahora */
   histONU(sn) {
@@ -2087,9 +2087,20 @@ export class YapurDB extends DurableObject {
     const n = typeof b.rx === 'string' ? parseFloat(b.rx.replace(',', '.')) : b.rx;
     if (typeof n !== 'number' || !isFinite(n) || n >= 0 || n <= -60) throw httpErr(400, 'La potencia va en dBm y es negativa, por ejemplo -22,5.');
     const rx = Math.round(n * 100) / 100, norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), mapa = this.oltMapa(), sn = this.oltSnDe(c, mapa), k = sn.length >= 6 ? sn : 'CLI' + c.id;
-    this.sql.exec('INSERT OR REPLACE INTO onus(k,rx,tx,est,port,name,ts) VALUES(?,?,?,?,?,?,?)', k, rx, null, 'manual', String((sn && mapa[sn]) || '').slice(0, 20), String(u.nombre || u.usuario || '').slice(0, 40), Date.now());
-    return { ok: true, rx, mala: rx < this.oltCfg().umbral };
+    const por = String(u.nombre || u.usuario || '').slice(0, 40), ahora = Date.now(), umbral = this.oltCfg().umbral;
+    this.sql.exec('INSERT OR REPLACE INTO onus(k,rx,tx,est,port,name,ts) VALUES(?,?,?,?,?,?,?)', k, rx, null, 'manual', String((sn && mapa[sn]) || '').slice(0, 20), por, ahora);
+    /* Un cliente puede tener asociadas dos ONU (la de su ficha y otra vinculada por nombre o a mano). La medida se guarda en la de la ficha, pero la lista de
+       «Con mala señal» muestra la otra: si siguiera con su lectura vieja, el técnico mediría bien y la alerta no se iría. Se reemplaza solo la que figuraba mala. */
+    const { mapa: im, porId } = this.oltIndice();
+    for (const o of this.q('SELECT k, rx, tx FROM onus WHERE k<>?', k)) {
+      if (o.rx == null || o.rx >= umbral) continue;
+      const cc = this.oltDeOnu(o, im, porId);
+      if (cc && cc.id === c.id) this.sql.exec("UPDATE onus SET rx=?, tx=NULL, est='manual', name=?, ts=? WHERE k=?", rx, por, ahora, o.k);
+    }
+    return { ok: true, rx, mala: rx < umbral };
   }
+  /* La OLT contesta -30 dBm de Rx y de Tx a la vez cuando la ONU no devolvió potencia real (una ONU en línea no transmite a -30): es una lectura sin datos, no mala señal. */
+  oltSinDato(o) { return o.rx != null && o.rx <= -30 && o.tx != null && o.tx <= -30; }
   /* serie de ONU → cliente (por el campo Equipo, el comodato y los vínculos hechos a mano) */
   oltIndice() {
     const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), mapa = new Map(), porId = new Map();
@@ -2114,7 +2125,8 @@ export class YapurDB extends DurableObject {
     const cfg = this.oltCfg(), norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), { mapa, porId } = this.oltIndice();
     const lista = this.q('SELECT * FROM onus').map(o => {
       const c = this.oltDeOnu(o, mapa, porId);
-      return { k: o.k, rx: o.rx, tx: o.tx, est: o.est, port: o.port, ts: o.ts, cid: c ? c.id : null, cn: c ? c.nombre : null, cd: c ? [c.dir, c.loc].filter(Boolean).join(', ') : null };
+      const sd = this.oltSinDato(o);
+      return { k: o.k, rx: sd ? null : o.rx, tx: sd ? null : o.tx, est: o.est, port: o.port, ts: o.ts, cid: c ? c.id : null, cn: c ? c.nombre : null, cd: c ? [c.dir, c.loc].filter(Boolean).join(', ') : null };
     });
     /* Una ONU que no apareció en las dos últimas lecturas completas (18 h) está apagada o la sacaron: su última potencia ya no es de hoy,
        así que no cuenta como «mala señal» (las caídas se ven en su propia gráfica) y en «ONU sin cliente» se marca como sin lectura. */
