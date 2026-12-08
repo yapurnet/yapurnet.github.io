@@ -126,7 +126,7 @@ function dbError(e){
 }
 /* Historial del cliente: cada cambio de estado (corte, reconexión, baja…) o de plan queda anotado con su fecha en c.hist = [{f,t,d}] (los 80 últimos).
    Se anota acá, en el único lugar por donde pasan todas las modificaciones de clientes, comparando con lo que había. */
-const HIST_TIPOS={corte:'Corte por falta de pago',reconexion:'Reconexión',activacion:'Servicio activado',baja:'Baja del servicio',reactivacion:'Reactivado',plan:'Cambio de plan'};
+const HIST_TIPOS={corte:'Corte por falta de pago',reconexion:'Reconexión',activacion:'Servicio activado',baja:'Baja del servicio',reactivacion:'Reactivado',plan:'Cambio de plan',potencia:'Potencia de la ONU'};
 function histEventos(old,nw){
   const ev=[],f=todayStr();
   if(!old||!nw)return ev;
