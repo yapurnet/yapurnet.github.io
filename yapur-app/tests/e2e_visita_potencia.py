@@ -76,7 +76,7 @@ async def main():
     mp = [{'sn': 'TPLGMAPA%04d' % (1000 + i), 'port': '2/%d' % i} for i in range(1, 61)] + [{'sn': 'TPLGREC00002', 'port': '3/9'}, {'sn': 'TPLGREC00003', 'port': '3/10'}]
     api('POST', '/api/olt/ingest', {'lect': [], 'mapa': mp, 'off': []}, TK)
     api('PATCH', '/api/doc/red/puntos', {'data': {'items': {
-        'n1': {'tipo': 'nap', 'nombre': 'N3 · Caja 1/4 pon 43', 'puertos': 8, 'lat': -28.4601, 'lng': -62.8301, 'creado': 1, 'mod': 1},
+        'n1': {'tipo': 'nap', 'nombre': 'N3 · Caja 1/4 pon 43', 'ref': 'Poste frente a la plaza,   esquina Mitre', 'puertos': 8, 'lat': -28.4601, 'lng': -62.8301, 'creado': 1, 'mod': 1},
         'nf': {'tipo': 'nap', 'nombre': 'N7 · Caja llena', 'puertos': 2, 'lat': -28.4602, 'lng': -62.8302, 'creado': 1, 'mod': 1}}}}, TA)
     def cli(cid, nombre, **kw):
         d = {'nombre': nombre, 'estado': 'activo', 'dir': 'Calle ' + cid, 'loc': 'Añatuya', 'tel': '3844000000', 'creado': 1, 'mod': 1}; d.update(kw)
@@ -113,6 +113,10 @@ async def main():
         await pg.wait_for_function("document.querySelector('#cf-guia').innerText.includes('Puertos libres')", timeout=5000)
         t = await pg.inner_text('#cf-guia')
         check('con la caja elegida ofrece el primer puerto libre (1 y 2 usados por vecinos; 5, 6 y 7 por otros clientes)', 'Puertos libres de la caja: 3, 4, 8' in t and 'Usar el puerto 3 (libre)' in t, t)
+        ops = await pg.eval_on_selector_all('#cf-nap option', 'o => o.map(x => x.textContent)')
+        check('la lista de cajas muestra la referencia que escribió el técnico (en una línea) y deja igual la que no tiene', any(x.startswith('N3 · Caja 1/4 pon 43 (Poste frente a la plaza, esquina Mitre) · 5/8 puertos') for x in ops) and any(x.startswith('N7 · Caja llena · 2/2 puertos') for x in ops), ops)
+        check('y en la guía, al elegirla, también', 'Caja: N3 · Caja 1/4 pon 43 (Poste frente a la plaza, esquina Mitre)' in await pg.inner_text('#cf-guia'), await pg.inner_text('#cf-guia'))
+        check('una referencia muy larga se recorta', await pg.evaluate("napRef({ref:'x'.repeat(200)}).length") == 70 and await pg.evaluate("napRef({})") == '')
         await pg.click('#cf-guia [data-g=puerto][data-v="3"]')
         check('al tocarlo lo carga en el campo Puerto', await pg.input_value('#cf-nap-puerto') == '3')
         t = await pg.inner_text('#cf-guia')

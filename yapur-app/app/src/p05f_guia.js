@@ -167,12 +167,12 @@ function guiaRender(el,ctx){
         else if(!hayGeo)t+=' Ninguna caja tiene ubicación cargada todavía, así que no puedo decirte cuál le queda más cerca: elegí una y geolocalizala.';
         else if(!cerca)t+=' Ninguna de las cajas con ubicación tiene un puerto libre: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
         else{
-          t+=' La más cercana con lugar es <b>'+esc(cerca.p.nombre)+'</b>, a '+esc(fmtDist(cerca.d))+'.';
+          t+=' La más cercana con lugar es <b>'+esc(cerca.p.nombre)+'</b>'+(napRef(cerca.p)?' ('+esc(napRef(cerca.p))+')':'')+', a '+esc(fmtDist(cerca.d))+'.';
           if(cerca.d>GUIA_LEJOS)t+=' Queda lejos: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
         }
         h.push('<div>'+t+'</div>'+fila((cerca?btn('caja-usar',cerca.p.id,'Usar la más cercana'):'')+btn('caja-lista','','Elegir de la lista')));
       }else{
-        h.push('<div>✔ Caja: <b>'+esc(p?p.nombre:'elegida')+'</b>'+(pu?' · puerto '+esc(pu):'. <b>Falta el puerto.</b>')+'</div>');
+        h.push('<div>✔ Caja: <b>'+esc(p?p.nombre:'elegida')+'</b>'+(p&&napRef(p)?' ('+esc(napRef(p))+')':'')+(pu?' · puerto '+esc(pu):'. <b>Falta el puerto.</b>')+'</div>');
         if(!pu){
           const pl=guiaPuertosLibres(nap,ctx.selfId);
           if(pl&&pl.libres.length)h.push('<div class="small" style="margin-top:4px">Puertos libres de la caja: <b>'+pl.libres.join(', ')+'</b>.</div>'+fila(pl.libres.map((n,i)=>btn('puerto',n,i?String(n):'Usar el puerto '+n+' (libre)',!i)).join('')));

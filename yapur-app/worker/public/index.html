@@ -3059,12 +3059,12 @@ function guiaRender(el,ctx){
         else if(!hayGeo)t+=' Ninguna caja tiene ubicación cargada todavía, así que no puedo decirte cuál le queda más cerca: elegí una y geolocalizala.';
         else if(!cerca)t+=' Ninguna de las cajas con ubicación tiene un puerto libre: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
         else{
-          t+=' La más cercana con lugar es <b>'+esc(cerca.p.nombre)+'</b>, a '+esc(fmtDist(cerca.d))+'.';
+          t+=' La más cercana con lugar es <b>'+esc(cerca.p.nombre)+'</b>'+(napRef(cerca.p)?' ('+esc(napRef(cerca.p))+')':'')+', a '+esc(fmtDist(cerca.d))+'.';
           if(cerca.d>GUIA_LEJOS)t+=' Queda lejos: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
         }
         h.push('<div>'+t+'</div>'+fila((cerca?btn('caja-usar',cerca.p.id,'Usar la más cercana'):'')+btn('caja-lista','','Elegir de la lista')));
       }else{
-        h.push('<div>✔ Caja: <b>'+esc(p?p.nombre:'elegida')+'</b>'+(pu?' · puerto '+esc(pu):'. <b>Falta el puerto.</b>')+'</div>');
+        h.push('<div>✔ Caja: <b>'+esc(p?p.nombre:'elegida')+'</b>'+(p&&napRef(p)?' ('+esc(napRef(p))+')':'')+(pu?' · puerto '+esc(pu):'. <b>Falta el puerto.</b>')+'</div>');
         if(!pu){
           const pl=guiaPuertosLibres(nap,ctx.selfId);
           if(pl&&pl.libres.length)h.push('<div class="small" style="margin-top:4px">Puertos libres de la caja: <b>'+pl.libres.join(', ')+'</b>.</div>'+fila(pl.libres.map((n,i)=>btn('puerto',n,i?String(n):'Usar el puerto '+n+' (libre)',!i)).join('')));
@@ -3296,12 +3296,15 @@ function napLine(c){
 }
 
 /* ----- campo «Caja NAP» + puerto del cliente (formulario y cierre de instalación) ----- */
+/* lo que el técnico escribió para encontrar la caja («Poste frente a la plaza…»), en una línea y recortado: ayuda a elegir la caja correcta en las listas */
+function napRef(p){const t=String(p&&p.ref||'').replace(/\s+/g,' ').trim();return t.length>70?t.slice(0,69).trimEnd()+'…':t;}
 function napOptionsHTML(sel,from,vacio){
   const l=redList().filter(p=>p.tipo==='nap').map(p=>({p,d:from&&hasGeo(p)?distM(from,p):null}));
   l.sort((a,b)=>(a.d!=null&&b.d!=null)?a.d-b.d:(a.d!=null?-1:(b.d!=null?1:redCmp(a.p,b.p))));
   return '<option value="">'+esc(vacio||'Sin caja asignada')+'</option>'+l.map(({p,d})=>{
     const u=napUsed(p.id);
-    return opt(p.id,p.nombre+' · '+(p.puertos?u+'/'+p.puertos+' puertos':u+(u===1?' cliente':' clientes'))+(d!=null?' · a '+fmtDist(d):''),p.id===sel);
+    const r=napRef(p);
+    return opt(p.id,p.nombre+(r?' ('+r+')':'')+' · '+(p.puertos?u+'/'+p.puertos+' puertos':u+(u===1?' cliente':' clientes'))+(d!=null?' · a '+fmtDist(d):''),p.id===sel);
   }).join('');
 }
 function napFieldHTML(c){
@@ -9316,7 +9319,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='47e84fed07';
+const BUILD='7439c28d35';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
