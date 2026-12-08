@@ -55,11 +55,16 @@ button,input,select,textarea{font:inherit;color:inherit}
 /* ---------- encabezado y pestañas ---------- */
 .top{position:sticky;top:var(--sat);z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;
   margin-inline:-16px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand{display:flex;align-items:center;gap:10px;flex:1 100 auto}   /* el nombre de la empresa no se achica nunca: se acomoda lo de la derecha */
 .brand-mark{width:34px;height:34px;border-radius:9px;background:var(--accent);display:grid;place-items:center;flex:none}
-.brand-name{font-family:var(--f-display);font-weight:700;font-size:18px;line-height:1.1;letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand-name{font-family:var(--f-display);font-weight:700;font-size:18px;line-height:1.1;letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60vw}
 .brand-sub{font-size:12px;color:var(--muted)}
-.who{display:flex;align-items:center;gap:8px;flex:none}
+/* el estado de la ubicación va debajo del nombre, no al lado, para no quitarle lugar */
+.brand-status{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.brand-status:empty{display:none}
+.brand-status .chip{white-space:normal;text-align:left}
+.who{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;flex:0 1 auto;min-width:0}
+#roleChip{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .tabs{display:flex;gap:4px;overflow-x:auto;margin-inline:-16px;padding:8px 16px 0;background:var(--surface);border-bottom:1px solid var(--line);scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tab{flex:none;border:0;background:none;padding:10px 14px;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;border-radius:8px 8px 0 0}
@@ -409,7 +414,7 @@ button.pelo:hover{border-color:var(--accent-line)}
 <header class="top">
   <div class="brand">
     <span class="brand-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20"><rect x="2" y="12" width="3.5" height="6" rx="1" fill="#fff"/><rect x="8.25" y="7" width="3.5" height="11" rx="1" fill="#fff"/><rect x="14.5" y="2" width="3.5" height="16" rx="1" fill="#fff"/></svg></span>
-    <div style="min-width:0"><div class="brand-name" id="brandName">YAPUR.NET</div><div class="brand-sub">Clientes, órdenes y cobranzas</div></div>
+    <div style="min-width:0"><div class="brand-name" id="brandName">YAPUR.NET</div><div class="brand-sub">Clientes, órdenes y cobranzas</div><div class="brand-status" id="brandStatus"></div></div>
   </div>
   <div class="who"><button type="button" class="chip accent" id="roleChip" title="Mi cuenta" hidden>…</button><button class="btn small ghost" id="viewAsBtn" type="button" hidden>Ver como…</button></div>
 </header>
@@ -874,7 +879,7 @@ function geoActions(o){
   if(!hasGeo(o)){
     /* sin coordenadas: se puede buscar la dirección escrita en el mapa (aproximado; la ubicación exacta se carga al visitar) */
     const dir=String(o.dir||'').trim(),q=dir?[dir,String(o.loc||'Añatuya').trim(),'Santiago del Estero','Argentina'].join(', '):'';
-    return '<span class="chip warn">Sin ubicación cargada</span>'+(q?` <a class="btn small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Buscar la dirección en el mapa</a>`:'');
+    return '<span class="chip warn">Sin ubicación cargada</span>'+(q?` <a class="btn small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Buscar en el mapa</a>`:'');
   }
   return `<a class="btn small primary" href="${mapsNav(o)}" target="_blank" rel="noopener">Cómo llegar</a>
   <a class="btn small" href="${wazeNav(o)}" target="_blank" rel="noopener">Waze</a>
@@ -2970,7 +2975,12 @@ function guiaOrdenHTML(c){
   if(!c||!(can('editarClientes')||can('ubicacion')))return '';
   const f=guiaFaltan(c,can('red'));
   if(!f.length)return '';
-  return `<div class="notice info" data-guia-orden><b>Antes de instalar:</b> falta ${f.map(esc).join(', ')}. <button class="btn small" type="button" data-oact="guia">Completar</button></div>`;
+  return `<div class="notice info" data-guia-orden><div><b>Antes de instalar:</b> falta ${f.map(esc).join(', ')}.</div><button class="btn block" type="button" data-oact="guia" style="margin-top:8px">Completar</button></div>`;
+}
+/* baja la ficha recién abierta hasta la guía (queda varias pantallas abajo y en el celular no se veía) */
+function guiaMostrar(){
+  const g=$('#cf-guia'),caja=g&&g.closest('.sheet-body');
+  if(caja)caja.scrollTop+=g.getBoundingClientRect().top-caja.getBoundingClientRect().top-8;
 }
 
 function guiaRender(el,ctx){
@@ -5921,12 +5931,13 @@ function orderCard(o){
     ${o.notas?`<div>${esc(o.notas)}</div>`:''}${o.resultado?`<div class="notice info"><b>Resultado:</b> ${esc(o.resultado)}</div>`:''}
     ${veServicios()&&o.extrasPedidos&&o.extrasPedidos.length?`<div class="small"><b>Servicios que pidió:</b> ${esc(o.extrasPedidos.map(svcNombre).join(', '))}${o.auto&&o.auto.sinAplicar&&o.auto.sinAplicar.length?'. <b>No se agregaron al cliente</b> (ya tenía otra instalación o pagos): revisá su ficha.':''}</div>`:''}${veServicios()&&o.auto&&o.auto.alta?`<div class="small muted">Al cerrar quedó el alta el ${esc(dmy(o.auto.alta))} y se empieza a cobrar desde ${esc(monthLabel(o.auto.desde))}.</div>`:''}
     ${o.tipo==='instalacion'&&o.estado==='hecha'&&instSaldo(S.clientes.get(o.clientId))>0?`<div class="notice"><b>Instalación cobrada en parte:</b> faltan ${fmtMoney(instSaldo(S.clientes.get(o.clientId)))}.</div>${can('cobrar')?'<div class="actions start"><button class="btn small primary" type="button" data-oact="cobrar">Cobrar el saldo</button></div>':''}`:o.tipo==='instalacion'&&o.sinCobro&&o.estado==='hecha'?(ordSinCobrar(o)?`<div class="notice"><b>Instalación sin cobrar:</b> ${esc(SIN_COBRO[o.sinCobro]||o.sinCobro)}${o.sinCobroNota?' · '+esc(o.sinCobroNota):''}.</div>${can('cobrar')?'<div class="actions start"><button class="btn small primary" type="button" data-oact="cobrar">Cobrar la instalación</button></div>':''}`:'<div class="small muted">La instalación se cobró después de cerrar la orden.</div>'):''}
-    <div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre):''}</div>
-    ${puedeComentarOrden(o)||(o.comentarios&&o.comentarios.length)?`<div class="actions start"><button class="btn small ghost" type="button" data-oact="comentarios">Comentarios${o.comentarios&&o.comentarios.length?' ('+o.comentarios.length+')':''}</button></div>`:''}
+    <div class="between"><div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre):''}</div>
+    ${puedeComentarOrden(o)||(o.comentarios&&o.comentarios.length)?`<button class="btn small ghost" type="button" data-oact="comentarios">Comentarios${o.comentarios&&o.comentarios.length?' ('+o.comentarios.length+')':''}</button>`:''}</div>
     ${o.estado==='cancelada'&&can('ordenesTodas')?'<div class="actions start"><button class="btn small" type="button" data-oact="reabrir">Reabrir la orden</button></div>':''}
     ${open&&o.tipo==='instalacion'?guiaOrdenHTML(c):''}
     ${open&&c?`<div class="actions start">${geoActions(c)}${hasGeo(c)||!can('ubicacion')?'':'<button class="btn small" type="button" data-oact="geo">Cargar ubicación</button>'}</div>
-      ${c.tel&&can('telefono')?`<div class="small">Cliente: <span class="mono">${esc(c.tel)}</span> · <a href="${waUrl(c.tel,'')}" target="_blank" rel="noopener">WhatsApp</a> · <button class="btn small ghost" type="button" data-copy="${esc(c.tel)}" data-copy-label="Teléfono">Copiar</button></div>`:''}`:''}
+      ${c.tel&&can('telefono')?`<div><div class="small muted">Teléfono del cliente: <span class="mono">${esc(c.tel)}</span></div>
+        <div class="actions start" style="margin-top:6px"><a class="btn small" href="tel:${esc(String(c.tel).replace(/[^\d+]/g,''))}">Llamar</a><a class="btn small" href="${waUrl(c.tel,'')}" target="_blank" rel="noopener">WhatsApp</a><button class="btn small ghost" type="button" data-copy="${esc(c.tel)}" data-copy-label="Teléfono">Copiar</button></div></div>`:''}`:''}
     ${open?`<div class="actions start">${next&&can('operarOrdenes')?`<button class="btn primary" type="button" data-oact="next">${next[1]}</button>`:''}${next&&o.estado!=='en_curso'&&can('operarOrdenes')?'<button class="btn small" type="button" data-oact="fin">Ya la terminé</button>':''}${c&&c.tel&&can('telefono')&&can('operarOrdenes')&&!!S.tecId&&(o.tecnico===S.tecId||!o.tecnico)?`<a class="btn primary" target="_blank" rel="noopener" data-oact="avisar" href="${waUrl(c.tel,salidaMsg(o))}">Avisar que salgo</a>`:''}
       ${!o.tecnico&&S.tecId&&!can('ordenesTodas')&&can('operarOrdenes')?'<button class="btn" type="button" data-oact="take">Tomar esta orden</button>':''}
       ${c&&(can('editarClientes')||can('ubicacion'))?`<button class="btn small" type="button" data-oact="cliente">${puedeCompletar(c)?'Cargar datos del abonado':'Datos del abonado'}</button>`:''}
@@ -6165,7 +6176,8 @@ async function orderAction(o,act){
        pasa a «en camino», igual que si hubiera tocado «Salgo para allá». Si ya era suya no hace falta tocar nada más. */
     else if(act==='avisar'){if(!o.tecnico&&S.tecId){const t=tecById(S.tecId);await saveOrder(o,{tecnico:S.tecId,tecNombre:t?t.nombre:null,estado:'en_camino'});toast('Orden asignada a vos y marcada en camino');}}
     else if(act==='edit')openOrderForm({id:o.id});
-    else if(act==='cliente'||act==='guia')openClientForm(o.clientId);
+    else if(act==='cliente')openClientForm(o.clientId);
+    else if(act==='guia'){openClientForm(o.clientId);guiaMostrar();}   /* «Completar»: abre la ficha ya parada en la guía */
     else if(act==='geo')openGeoQuick(o.clientId);
     else if(act==='comentarios')openOrderComments(o);
     else if(act==='cancel'){if(await askConfirm('¿Cancelar esta orden de trabajo? Queda anotado quién la canceló y cuándo, y se puede reabrir.','Cancelar orden',true)){await saveOrder(o,{estado:'cancelada',cierre:todayStr()+' '+nowTime(),cancelPor:(S.me&&S.me.nombre)||''});toast('Orden cancelada');}}
@@ -6285,9 +6297,10 @@ function instCalc(k,ref,hoy){
   const d1=ref,d2=inFin(k,ref),cnt={};
   for(const e of ev){const b=inInicio(k,e.f);cnt[b]=(cnt[b]||0)+1;}
   const sel=ev.filter(e=>e.f>=d1&&e.f<=d2).sort((a,b)=>b.f.localeCompare(a.f)||(b.h||'').localeCompare(a.h||''));
-  let sinHacer=0;   /* órdenes de instalación programadas en el período que siguen abiertas */
-  for(const o of S.ordenes.values()){if(o.tipo!=='instalacion'||!ORD_OPEN(o))continue;const f=o.fecha||o.creado||'';if(f>=d1&&f<=d2)sinHacer++;}
-  return {k,ref,d1,d2,cur,cnt,sel,n:sel.length,prev:cnt[inMover(k,ref,-1)]||0,sinHacer,sinCobrar:sel.filter(e=>e.sc).length};
+  const pend=[];   /* órdenes de instalación programadas en el período que siguen abiertas */
+  for(const o of S.ordenes.values()){if(o.tipo!=='instalacion'||!ORD_OPEN(o))continue;const f=o.fecha||o.creado||'';if(f>=d1&&f<=d2)pend.push(o);}
+  pend.sort((a,b)=>(b.prioridad==='urgente')-(a.prioridad==='urgente')||(a.fecha||a.creado||'').localeCompare(b.fecha||b.creado||''));
+  return {k,ref,d1,d2,cur,cnt,sel,n:sel.length,prev:cnt[inMover(k,ref,-1)]||0,pend,sinHacer:pend.length,sinCobrar:sel.filter(e=>e.sc).length};
 }
 function instPorTec(sel){
   const m=new Map();
@@ -6313,6 +6326,11 @@ function instItem(e){
   const c=S.clientes.get(e.cid),dir=c?(c.dir||'')+(c.loc?', '+c.loc:''):'';
   const quien=e.tec&&(tecById(e.tec)||{}).nombre||e.tecN;
   return `<button class="item" type="button"${c?` data-open-client="${esc(c.id)}"`:' disabled'}><div><div class="t">${esc(c?c.nombre:'Cliente no encontrado')}</div><div class="s muted">${esc(dir)}${dir&&quien?' · ':''}${quien?esc(quien):''}</div></div><div class="side">${e.sc?'<span class="chip warn">Sin cobrar</span>':''}${e.sinOrden?'<span class="chip quiet">Sin orden</span>':''}${e.h?`<span class="small muted tnum">${esc(e.h)}</span>`:''}</div></button>`;
+}
+/* una instalación que sigue abierta: quién es, dónde y quién la tiene */
+function instPend(o,k,hoy){
+  const c=S.clientes.get(o.clientId),dir=c?(c.dir||'')+(c.loc?', '+c.loc:''):'',quien=tecLabel(o)||'Sin técnico',f=o.fecha||o.creado||'';
+  return `<button class="item" type="button"${c?` data-open-client="${esc(c.id)}"`:' disabled'}><div><div class="t">${esc(c?c.nombre:'Cliente no encontrado')}</div><div class="s muted">${esc(dir)}${dir?' · ':''}${esc(quien)}${k!=='dia'&&f?' · '+esc(instTitulo('dia',f,hoy)):''}</div></div><div class="side">${o.prioridad==='urgente'?'<span class="chip bad">Urgente</span>':''}<span class="chip ${ESTADO_ORD_CLS[o.estado]||''}">${esc(EST_ORD[o.estado]||o.estado)}</span></div></button>`;
 }
 VIEWS.instalaciones={
   mount(el){
@@ -6358,6 +6376,7 @@ VIEWS.instalaciones={
         <div class="hint">${c.n||c.prev?(dif?`${Math.abs(dif)} ${dif>0?'más':'menos'} que ${INST_QUE[k]}.`:`Igual que ${INST_QUE[k]}.`):'Todavía no hay instalaciones para comparar.'} «Sin hacer» son las órdenes de instalación programadas ${k==='dia'?'ese día':k==='sem'?'esa semana':'ese mes'} que siguen abiertas.</div>
         ${c.sinCobrar?`<div class="notice" role="status"><b>${c.sinCobrar===1?'1 instalación todavía sin cobrar':c.sinCobrar+' instalaciones todavía sin cobrar'}.</b> Se cobran desde su orden cerrada o desde la ficha del cliente.</div>`:''}
       </div>
+      ${c.sinHacer?`<div class="list" id="in-pend"><h3>Sin hacer</h3>${c.pend.slice(0,50).map(o=>instPend(o,k,hoy)).join('')}${c.sinHacer>50?`<div class="hint">Se muestran las primeras 50 de ${c.sinHacer}.</div>`:''}</div>`:''}
       ${c.n?`<div class="card"><h3>Por técnico</h3><div class="tbl-wrap"><table><thead><tr><th>Técnico</th><th class="right">Instaladas</th></tr></thead><tbody>${tecs.map(t=>`<tr><td>${esc(t.nombre)}</td><td class="right tnum">${t.n}</td></tr>`).join('')}</tbody></table></div></div>`:''}
       <div class="list" id="in-list">${lista}</div>
       <div class="hint">Cuenta las órdenes de instalación cerradas, el día en que se cerraron. También suma las instalaciones cobradas que no tienen orden (marcadas «Sin orden»).</div>`;
@@ -6476,10 +6495,10 @@ function ubicChip(){
   let c=$('#ubChip'),g=$('#ubChipBg');
   /* en el APK nuevo, mientras falte el permiso «todo el tiempo»: un botón para darlo */
   if(UB.st&&UB.st.aplica&&UB.st.acepto&&S.realRole==='tecnico'&&!S.preview&&UB.nat&&UB.bg==='no'&&ubNativo()&&ubSiempreOk()){
-    if(!g){g=document.createElement('button');g.id='ubChipBg';g.type='button';g.className='chip warn';g.textContent='Activar ubicación «todo el tiempo»';g.addEventListener('click',ubicSiempreExplicar);const rc=$('#roleChip');if(rc&&rc.parentNode)rc.parentNode.insertBefore(g,rc);}
+    if(!g){g=document.createElement('button');g.id='ubChipBg';g.type='button';g.className='chip warn';g.textContent='Activar ubicación «todo el tiempo»';g.addEventListener('click',ubicSiempreExplicar);const bs=$('#brandStatus');if(bs)bs.appendChild(g);}
   }else if(g)g.remove();
   if(!UB.st||!UB.st.aplica||!UB.st.acepto||S.realRole!=='tecnico'||S.preview){if(c)c.remove();return;}
-  if(!c){c=document.createElement('span');c.id='ubChip';const rc=$('#roleChip');if(!rc||!rc.parentNode)return;rc.parentNode.insertBefore(c,rc);}
+  if(!c){c=document.createElement('span');c.id='ubChip';const bs=$('#brandStatus');if(!bs)return;bs.prepend(c);}
   const dentro=ubDentro();
   c.className='chip '+(UB.denied?'bad':dentro?'ok':'quiet');
   c.textContent=UB.denied?'Ubicación sin permiso':ubCortado()?'Ubicación cortada por la oficina':dentro?'Ubicación activa':'Ubicación fuera de horario';
@@ -9149,7 +9168,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='32275e66d9';
+const BUILD='2115b9f07f';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

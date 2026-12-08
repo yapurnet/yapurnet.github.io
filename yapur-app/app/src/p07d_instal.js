@@ -59,9 +59,10 @@ function instCalc(k,ref,hoy){
   const d1=ref,d2=inFin(k,ref),cnt={};
   for(const e of ev){const b=inInicio(k,e.f);cnt[b]=(cnt[b]||0)+1;}
   const sel=ev.filter(e=>e.f>=d1&&e.f<=d2).sort((a,b)=>b.f.localeCompare(a.f)||(b.h||'').localeCompare(a.h||''));
-  let sinHacer=0;   /* órdenes de instalación programadas en el período que siguen abiertas */
-  for(const o of S.ordenes.values()){if(o.tipo!=='instalacion'||!ORD_OPEN(o))continue;const f=o.fecha||o.creado||'';if(f>=d1&&f<=d2)sinHacer++;}
-  return {k,ref,d1,d2,cur,cnt,sel,n:sel.length,prev:cnt[inMover(k,ref,-1)]||0,sinHacer,sinCobrar:sel.filter(e=>e.sc).length};
+  const pend=[];   /* órdenes de instalación programadas en el período que siguen abiertas */
+  for(const o of S.ordenes.values()){if(o.tipo!=='instalacion'||!ORD_OPEN(o))continue;const f=o.fecha||o.creado||'';if(f>=d1&&f<=d2)pend.push(o);}
+  pend.sort((a,b)=>(b.prioridad==='urgente')-(a.prioridad==='urgente')||(a.fecha||a.creado||'').localeCompare(b.fecha||b.creado||''));
+  return {k,ref,d1,d2,cur,cnt,sel,n:sel.length,prev:cnt[inMover(k,ref,-1)]||0,pend,sinHacer:pend.length,sinCobrar:sel.filter(e=>e.sc).length};
 }
 function instPorTec(sel){
   const m=new Map();
@@ -87,6 +88,11 @@ function instItem(e){
   const c=S.clientes.get(e.cid),dir=c?(c.dir||'')+(c.loc?', '+c.loc:''):'';
   const quien=e.tec&&(tecById(e.tec)||{}).nombre||e.tecN;
   return `<button class="item" type="button"${c?` data-open-client="${esc(c.id)}"`:' disabled'}><div><div class="t">${esc(c?c.nombre:'Cliente no encontrado')}</div><div class="s muted">${esc(dir)}${dir&&quien?' · ':''}${quien?esc(quien):''}</div></div><div class="side">${e.sc?'<span class="chip warn">Sin cobrar</span>':''}${e.sinOrden?'<span class="chip quiet">Sin orden</span>':''}${e.h?`<span class="small muted tnum">${esc(e.h)}</span>`:''}</div></button>`;
+}
+/* una instalación que sigue abierta: quién es, dónde y quién la tiene */
+function instPend(o,k,hoy){
+  const c=S.clientes.get(o.clientId),dir=c?(c.dir||'')+(c.loc?', '+c.loc:''):'',quien=tecLabel(o)||'Sin técnico',f=o.fecha||o.creado||'';
+  return `<button class="item" type="button"${c?` data-open-client="${esc(c.id)}"`:' disabled'}><div><div class="t">${esc(c?c.nombre:'Cliente no encontrado')}</div><div class="s muted">${esc(dir)}${dir?' · ':''}${esc(quien)}${k!=='dia'&&f?' · '+esc(instTitulo('dia',f,hoy)):''}</div></div><div class="side">${o.prioridad==='urgente'?'<span class="chip bad">Urgente</span>':''}<span class="chip ${ESTADO_ORD_CLS[o.estado]||''}">${esc(EST_ORD[o.estado]||o.estado)}</span></div></button>`;
 }
 VIEWS.instalaciones={
   mount(el){
@@ -132,6 +138,7 @@ VIEWS.instalaciones={
         <div class="hint">${c.n||c.prev?(dif?`${Math.abs(dif)} ${dif>0?'más':'menos'} que ${INST_QUE[k]}.`:`Igual que ${INST_QUE[k]}.`):'Todavía no hay instalaciones para comparar.'} «Sin hacer» son las órdenes de instalación programadas ${k==='dia'?'ese día':k==='sem'?'esa semana':'ese mes'} que siguen abiertas.</div>
         ${c.sinCobrar?`<div class="notice" role="status"><b>${c.sinCobrar===1?'1 instalación todavía sin cobrar':c.sinCobrar+' instalaciones todavía sin cobrar'}.</b> Se cobran desde su orden cerrada o desde la ficha del cliente.</div>`:''}
       </div>
+      ${c.sinHacer?`<div class="list" id="in-pend"><h3>Sin hacer</h3>${c.pend.slice(0,50).map(o=>instPend(o,k,hoy)).join('')}${c.sinHacer>50?`<div class="hint">Se muestran las primeras 50 de ${c.sinHacer}.</div>`:''}</div>`:''}
       ${c.n?`<div class="card"><h3>Por técnico</h3><div class="tbl-wrap"><table><thead><tr><th>Técnico</th><th class="right">Instaladas</th></tr></thead><tbody>${tecs.map(t=>`<tr><td>${esc(t.nombre)}</td><td class="right tnum">${t.n}</td></tr>`).join('')}</tbody></table></div></div>`:''}
       <div class="list" id="in-list">${lista}</div>
       <div class="hint">Cuenta las órdenes de instalación cerradas, el día en que se cerraron. También suma las instalaciones cobradas que no tienen orden (marcadas «Sin orden»).</div>`;

@@ -1,11 +1,16 @@
 /* ---------- encabezado y pestañas ---------- */
 .top{position:sticky;top:var(--sat);z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;
   margin-inline:-16px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand{display:flex;align-items:center;gap:10px;flex:1 100 auto}   /* el nombre de la empresa no se achica nunca: se acomoda lo de la derecha */
 .brand-mark{width:34px;height:34px;border-radius:9px;background:var(--accent);display:grid;place-items:center;flex:none}
-.brand-name{font-family:var(--f-display);font-weight:700;font-size:18px;line-height:1.1;letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand-name{font-family:var(--f-display);font-weight:700;font-size:18px;line-height:1.1;letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60vw}
 .brand-sub{font-size:12px;color:var(--muted)}
-.who{display:flex;align-items:center;gap:8px;flex:none}
+/* el estado de la ubicación va debajo del nombre, no al lado, para no quitarle lugar */
+.brand-status{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.brand-status:empty{display:none}
+.brand-status .chip{white-space:normal;text-align:left}
+.who{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;flex:0 1 auto;min-width:0}
+#roleChip{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .tabs{display:flex;gap:4px;overflow-x:auto;margin-inline:-16px;padding:8px 16px 0;background:var(--surface);border-bottom:1px solid var(--line);scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tab{flex:none;border:0;background:none;padding:10px 14px;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;border-radius:8px 8px 0 0}

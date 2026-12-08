@@ -97,7 +97,12 @@ function guiaOrdenHTML(c){
   if(!c||!(can('editarClientes')||can('ubicacion')))return '';
   const f=guiaFaltan(c,can('red'));
   if(!f.length)return '';
-  return `<div class="notice info" data-guia-orden><b>Antes de instalar:</b> falta ${f.map(esc).join(', ')}. <button class="btn small" type="button" data-oact="guia">Completar</button></div>`;
+  return `<div class="notice info" data-guia-orden><div><b>Antes de instalar:</b> falta ${f.map(esc).join(', ')}.</div><button class="btn block" type="button" data-oact="guia" style="margin-top:8px">Completar</button></div>`;
+}
+/* baja la ficha recién abierta hasta la guía (queda varias pantallas abajo y en el celular no se veía) */
+function guiaMostrar(){
+  const g=$('#cf-guia'),caja=g&&g.closest('.sheet-body');
+  if(caja)caja.scrollTop+=g.getBoundingClientRect().top-caja.getBoundingClientRect().top-8;
 }
 
 function guiaRender(el,ctx){

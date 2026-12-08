@@ -448,7 +448,7 @@ function geoActions(o){
   if(!hasGeo(o)){
     /* sin coordenadas: se puede buscar la dirección escrita en el mapa (aproximado; la ubicación exacta se carga al visitar) */
     const dir=String(o.dir||'').trim(),q=dir?[dir,String(o.loc||'Añatuya').trim(),'Santiago del Estero','Argentina'].join(', '):'';
-    return '<span class="chip warn">Sin ubicación cargada</span>'+(q?` <a class="btn small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Buscar la dirección en el mapa</a>`:'');
+    return '<span class="chip warn">Sin ubicación cargada</span>'+(q?` <a class="btn small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Buscar en el mapa</a>`:'');
   }
   return `<a class="btn small primary" href="${mapsNav(o)}" target="_blank" rel="noopener">Cómo llegar</a>
   <a class="btn small" href="${wazeNav(o)}" target="_blank" rel="noopener">Waze</a>
