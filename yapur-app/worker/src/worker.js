@@ -1228,6 +1228,29 @@ export class YapurDB extends DurableObject {
     }
     return null;
   }
+
+  /* Las IP que están en uso: las de las fichas (menos las de los clientes dados de baja, que quedan libres) y todas las que ven los routers en su última lista
+     (colas, secretos PPP y leases). Sirve para sugerirle al técnico la primera IP libre de una red sin que se pise con un cliente que todavía no tiene IP en su ficha. */
+  ipsEnUso(selfId) {
+    const set = new Set(), ip1 = t => { const m = String(t || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/32)?$/); return m && m.slice(1).every(x => Number(x) <= 255) ? m.slice(1).map(Number).join('.') : ''; };
+    const add = t => { for (const x of String(t || '').split(/[\s,;]+/)) { const v = ip1(x); if (v) set.add(v); } };
+    for (const r of this.q('SELECT data FROM docs WHERE coll=?', 'clientes')) {
+      let its; try { its = JSON.parse(r.data).items || {}; } catch (e) { continue; }
+      for (const [id, c] of Object.entries(its)) if (isPlain(c) && c.estado !== 'baja' && id !== selfId) add(c.ip);
+    }
+    let routers = 0;
+    for (const r of this.q('SELECT id, run FROM routers')) {
+      if (!r.run) continue;
+      routers++;
+      for (const ch of this.q('SELECT data FROM rsnap WHERE router=? AND run=?', r.id, r.run))
+        for (const ln of ch.data.split('\n')) {
+          if (!ln || ln[0] === '#') continue;
+          const f = ln.split('\t');
+          if (f[0] === 'Q') add(f[2]); else if (f[0] === 'P') add(f[4]); else if (f[0] === 'D') add(f[1]);
+        }
+    }
+    return { set, routers };
+  }
   /* ===== Al terminar una instalación =====
      El alta y el «cobrar desde» de un abonado nuevo se cargaban el día en que se daba de alta al cliente, no el día en que se terminaba la instalación: si pasaban días
      (o cambiaba el mes) el cliente figuraba debiendo el mes de la instalación y había que corregirlo a mano. Los técnicos no pueden tocar datos de facturación, así que lo hace
@@ -4242,6 +4265,16 @@ export class YapurDB extends DurableObject {
     }
 
     /* antes de dar de alta a alguien: ¿ya hay fichas parecidas? Es solo una pista (una misma persona puede tener varias conexiones); no devuelve DNI ni teléfono */
+    if (p === '/api/ip-libre' && m === 'POST') {   // la primera IP libre de una red (10.20.43. …): solo devuelve esa IP, no la lista de las usadas
+      const a = await this.needAuth(request), pf = effPerms(a.user);
+      if (!(pf.editarClientes || pf.altaCampo || pf.ubicacion)) throw httpErr(403, 'Tu usuario no puede cargar la IP de un cliente.');
+      const b = readBody(raw, 500), red = String(b.red || '');
+      if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.$/.test(red) || red.split('.').slice(0, 3).some(x => Number(x) > 255)) throw httpErr(400, 'Falta la red (por ejemplo 10.20.43.).');
+      const uso = this.ipsEnUso(ID_RE.test(String(b.id || '')) ? String(b.id) : '');
+      let ip = '';
+      for (let n = 2; n <= 254; n++) if (!uso.set.has(red + n)) { ip = red + n; break; }
+      return send(200, { ip, routers: uso.routers });
+    }
     if (p === '/api/clientes/parecidos' && m === 'POST') {
       const a = await this.needAuth(request), pf = effPerms(a.user);
       if (!(pf.editarClientes || pf.altaCampo)) throw httpErr(403, 'Tu usuario no puede dar de alta clientes.');

@@ -2891,8 +2891,31 @@ function guiaZonaDe(tec,nodo,ip){
   const porNodo=nn?zs.find(x=>x.re.test(nn))||null:null,porIp=ips.length?zs.find(x=>ips.some(i=>i.startsWith(x.red)))||null:null;
   return {porNodo,porIp,z:porNodo||porIp};
 }
-/* la primera IP libre de la red (los clientes dados de baja dejan su IP libre). Solo se calcula con la lista completa de clientes: un técnico que ve apenas los de sus órdenes
-   no puede saber cuáles están usadas, así que a él no se le sugiere una (la oficina se la dice). La última palabra la tiene el router. */
+/* La IP libre la calcula el SERVIDOR (POST /api/ip-libre): mira todas las fichas y, además, las IP que ven los routers en su última lista, porque hay clientes
+   que ya andan con una IP y todavía no la tienen anotada en la ficha. Esta versión local es solo el plan B si el servidor no contesta: usa las fichas que ve la app
+   (y solo con la lista completa de clientes: un técnico que ve apenas los de sus órdenes no puede saber cuáles están usadas). */
+let GUIA_IP={};   /* red → {estado:'cargando'|'ok'|'error', ip, routers}; se vacía cada vez que se abre la ficha para que no sugiera una IP que ya se usó */
+function guiaIpSug(red,ctx,draw){
+  const e=GUIA_IP[red];
+  if(e)return e;
+  GUIA_IP[red]={estado:'cargando',ip:'',routers:0};
+  NET.api('POST','/api/ip-libre',{red,id:ctx.selfId||''},{noKick:true,timeout:8000})
+    .then(j=>{GUIA_IP[red]={estado:'ok',ip:String(j&&j.ip||''),routers:Number(j&&j.routers)||0};draw();})
+    .catch(()=>{GUIA_IP[red]={estado:'error',ip:'',routers:0};draw();});
+  return GUIA_IP[red];
+}
+/* el pedazo de la guía con la sugerencia de IP; btn/fila son los ayudantes de dibujo de guiaRender */
+function guiaIpHTML(z,ctx,draw,btn,fila,etiqueta){
+  const e=guiaIpSug(z.red,ctx,draw),et=etiqueta||'';
+  if(e.estado==='cargando')return '<div class="small" style="margin-top:6px">Buscando una IP libre en '+esc(z.red)+'X…</div>';
+  if(e.estado==='ok'){
+    if(!e.ip)return '<div style="margin-top:6px"><b>No quedan IP libres en '+esc(z.red)+'X.</b></div>';
+    return fila(btn('ip',e.ip,'Usar la IP libre '+e.ip+et))+'<div class="small">Miré las fichas'+(e.routers?(e.routers===1?' y la lista del router':' y las listas de los '+e.routers+' routers'):' (todavía no hay listas de routers)')+'.</div>';
+  }
+  const libre=guiaIpLibre(z.red,ctx.selfId);
+  return libre?fila(btn('ip',libre,'Usar la IP libre '+libre+et))+'<div class="small">No pude consultar al servidor: es según las fichas que ve la app, y algunas no tienen IP. Confirmala en el router.</div>'
+    :'<div class="small" style="margin-top:6px">No pude consultar las IP libres. Preguntale a la oficina cuál sigue libre.</div>';
+}
 function guiaIpLibre(red,selfId){
   if(!can('clientesTodos'))return '';
   const usados=new Set();
@@ -2952,6 +2975,7 @@ function guiaOrdenHTML(c){
 
 function guiaRender(el,ctx){
   const box=$('#cf-guia',el);if(!box)return;
+  const draw=()=>guiaRender(el,ctx);
   const g=i=>{const n=$('#'+i,el);return n?n.value.trim():'';};
   const tec=g('cf-tec'),nodo=g('cf-nodo'),ip=g('cf-ip'),napSel=$('#cf-nap',el),nap=napSel?napSel.value:'',pu=g('cf-nap-puerto');
   const btn=(act,v,txt,on)=>`<button class="btn small${on?' primary':''}" type="button" data-g="${act}" data-v="${esc(v)}">${esc(txt)}</button>`;
@@ -2998,9 +3022,9 @@ function guiaRender(el,ctx){
     if(z){
       const ips=ipsDe({ip}),ipOk=ips.some(i=>i.startsWith(z.red));
       h.push('<div class="small" style="margin-top:6px">'+(fib?'PON':'Nodo')+' <b>'+esc(z.corto)+'</b> · las IP son <b>'+esc(z.red)+'X</b>.</div>');
-      if(porNodo&&porIp&&porNodo!==porIp){const libre=guiaIpLibre(z.red,ctx.selfId);h.push('<div style="margin-top:6px"><b>Ojo:</b> el nodo dice <b>'+esc(porNodo.corto)+'</b> y la IP es de <b>'+esc(porIp.corto)+'</b>. Revisá cuál es.</div>'+(libre?fila(btn('ip',libre,'Usar la IP libre '+libre+' ('+porNodo.corto+')')):''));}
-      else if(!ips.length){const libre=guiaIpLibre(z.red,ctx.selfId);h.push(libre?fila(btn('ip',libre,'Usar la IP libre '+libre)):'<div class="small" style="margin-top:6px">Pedile a la oficina la IP que sigue libre en esa red.</div>');}
-      else if(!ipOk){const libre=guiaIpLibre(z.red,ctx.selfId);h.push('<div style="margin-top:6px"><b>Ojo:</b> la IP que hay no es de '+esc(z.corto)+'.</div>'+(libre?fila(btn('ip',libre,'Usar la IP libre '+libre)):''));}
+      if(porNodo&&porIp&&porNodo!==porIp)h.push('<div style="margin-top:6px"><b>Ojo:</b> el nodo dice <b>'+esc(porNodo.corto)+'</b> y la IP es de <b>'+esc(porIp.corto)+'</b>. Revisá cuál es.</div>'+guiaIpHTML(z,ctx,draw,btn,fila,' ('+porNodo.corto+')'));
+      else if(!ips.length)h.push(guiaIpHTML(z,ctx,draw,btn,fila));
+      else if(!ipOk)h.push('<div style="margin-top:6px"><b>Ojo:</b> la IP que hay no es de '+esc(z.corto)+'.</div>'+guiaIpHTML(z,ctx,draw,btn,fila));
     }else if(ip){
       const otra=guiaZonas(fib?'wireless':'fibra').find(x=>ipsDe({ip}).some(i=>i.startsWith(x.red)));
       if(otra)h.push('<div style="margin-top:6px"><b>Ojo:</b> esa IP es de '+(fib?'una antena':'fibra')+' ('+esc(otra.corto)+'), no de '+(fib?'fibra':'una antena')+'.</div>');
@@ -3037,6 +3061,7 @@ async function guiaGuardarGps(el,ctx,id,draw){
 }
 function bindGuia(el,selfId){
   const box=$('#cf-guia',el);if(!box)return;
+  GUIA_IP={};
   const ctx={selfId,cap:null,capId:'',buscando:false,msg:''};
   const draw=()=>guiaRender(el,ctx);
   box.addEventListener('click',e=>{
@@ -9124,7 +9149,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='1ad4f074bb';
+const BUILD='32275e66d9';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

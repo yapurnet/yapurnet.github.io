@@ -34,6 +34,9 @@ async def entrar(br, user, clave):
     if await b.count(): await b.click(); await pg.wait_for_timeout(300)
     return pg
 async def guia(pg): return await pg.inner_text('#cf-guia')
+async def guia_ip(pg):
+    await pg.wait_for_selector('#cf-guia [data-g=ip]', timeout=8000)
+    return await pg.inner_text('#cf-guia')
 
 async def main():
     hoy = time.strftime('%Y-%m-%d'); cur = time.strftime('%Y-%m')
@@ -58,6 +61,10 @@ async def main():
     cli('w5', 'Antena Central', tec='wireless', ip='192.168.100.2', nodo='Central')
     cli('g', 'Rosa Gómez', estado='pendiente', lat=-28.4602, lng=-62.8302)
     cli('h', 'Ana Herrera', estado='pendiente')
+    # un router que ve la IP 192.168.103.4 en una cola, aunque ninguna ficha la tenga (el cliente de baja ya no está, pero la cola sigue)
+    st, rj = api('POST', '/api/routers', {'nombre': 'LEO06', 'kinds': ['q']}, TA)
+    ing = urllib.request.Request(BASE + '/api/router/ingest?run=r1&part=1&fin=1', method='POST', data=b'#\tLEO06\t7.15\nQ\tConexion sin ficha\t192.168.103.4/32\t10M/10M\tfalse\tnone\t\n#\tfin\n', headers={'Content-Type': 'text/plain', 'Authorization': 'Bearer ' + rj['token']})
+    urllib.request.urlopen(ing, timeout=20).read()
     api('PATCH', '/api/doc/ordenes/' + cur, {'data': {'items': {
         'o1': {'tipo': 'instalacion', 'clientId': 'g', 'estado': 'pendiente', 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': pedro['id']},
         'o2': {'tipo': 'instalacion', 'clientId': 'h', 'estado': 'pendiente', 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': juan['id']}}}}, TA)
@@ -78,15 +85,15 @@ async def main():
         check('pregunta a qué nodo apunta, con los 4 nodos', 'nodo apunta la antena' in t and all(x in t for x in ['Central', 'Leo', 'FM', 'Bomberos']), t)
         await pg.click('#cf-guia [data-g=zona][data-v=leo]')
         check('al elegir Leo pone el nodo que ya usan los clientes de Leo', await pg.input_value('#cf-nodo') == 'NODO LEO', await pg.input_value('#cf-nodo'))
-        t = await guia(pg)
+        t = await guia_ip(pg)
         check('muestra la red de Leo (192.168.103.X)', '192.168.103.X' in t, t)
-        check('sugiere la primera IP libre: la del cliente de baja no cuenta', 'Usar la IP libre 192.168.103.4' in t, t)
+        check('sugiere la primera libre mirando también al router: la .4 la ve una cola del router sin ficha, así que ofrece la .5', 'Usar la IP libre 192.168.103.5' in t and 'lista del router' in t, t)
         await pg.click('#cf-guia [data-g=ip]')
-        check('al tocarla la carga en el campo IP', await pg.input_value('#cf-ip') == '192.168.103.4', await pg.input_value('#cf-ip'))
+        check('al tocarla la carga en el campo IP', await pg.input_value('#cf-ip') == '192.168.103.5', await pg.input_value('#cf-ip'))
         t = await guia(pg)
         check('con nodo e IP de antena queda «datos técnicos completos»', 'Datos técnicos completos' in t, t)
         await pg.click('#cf-guia [data-g=zona][data-v=fm]')
-        t = await guia(pg)
+        t = await guia_ip(pg)
         check('si cambia de nodo avisa que la IP es de otro y ofrece la libre del nodo elegido (FM: la .2, hay un hueco)', 'el nodo dice FM y la IP es de Leo' in t and 'Usar la IP libre 192.168.101.2' in t, t)
         await pg.select_option('#cf-nodo-sel', 'NODO LEO'); await pg.fill('#cf-ip', '192.168.100.9')
         t = await guia(pg)
@@ -127,7 +134,7 @@ async def main():
         check('muestra la caja elegida, dice que falta el puerto y de qué PON es', 'Caja: N3' in t and 'Falta el puerto' in t and 'PON 3' in t, t)
         await pg.click('#cf-guia [data-g=zona][data-v=pon3]')
         check('«Usar PON 3» pone el nodo de ese PON', await pg.input_value('#cf-nodo') == 'PON_3_OLT_1', await pg.input_value('#cf-nodo'))
-        t = await guia(pg)
+        t = await guia_ip(pg)
         check('sugiere la IP libre de 10.20.43.X (la .2 y la .3 están usadas)', '10.20.43.X' in t and 'Usar la IP libre 10.20.43.4' in t, t)
         await pg.click('#cf-guia [data-g=ip]')
         await pg.fill('#cf-nap-puerto', '5')
@@ -147,8 +154,8 @@ async def main():
         await pj.click('#tabs [data-tab=ordenes]'); await pj.wait_for_selector('[data-oid="o2"]')
         await pj.click('[data-oid="o2"] [data-guia-orden] [data-oact=guia]'); await pj.wait_for_selector('#cf-guia', timeout=5000)
         await pj.click('#cf-guia [data-g=tec][data-v=wireless]'); await pj.click('#cf-guia [data-g=zona][data-v=central]')
-        t = await guia(pj)
-        check('sin ver todos los clientes muestra la red pero no sugiere una IP: la pide a la oficina', '192.168.100.X' in t and 'Usar la IP libre' not in t and 'Pedile a la oficina la IP' in t, t)
+        t = await guia_ip(pj)
+        check('aunque no vea todos los clientes, el servidor le sugiere la IP libre (la .2 está usada)', '192.168.100.X' in t and 'Usar la IP libre 192.168.100.3' in t, t)
 
         await pj.click('#cf-guia [data-g=tec][data-v=fibra]') if False else await pj.select_option('#cf-tec', 'fibra')
         t = await guia(pj)
