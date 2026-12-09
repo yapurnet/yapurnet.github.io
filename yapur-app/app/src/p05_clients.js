@@ -728,6 +728,31 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
     if(docIn&&docH){const dm0=docH.textContent,chk=()=>{const d=docDigits(docIn.value);docH.className='';docH.textContent=dm0;
       if(d.length===11){docH.className=cuitOk(docIn.value)?'ok':'bad';docH.textContent=cuitOk(docIn.value)?'CUIT o CUIL válido. Se guarda como '+fmtDoc(docIn.value)+'.':'El dígito verificador no coincide: revisá que no falte o sobre algún número.';}
       else if(d.length>8||(d.length&&d.length<7))docH.className='bad';};docIn.addEventListener('input',chk);chk();}
+    /* con el DNI (o CUIT/CUIL) escrito, busca el nombre completo en el padrón de ARCA: si el nombre está vacío lo completa solo, y si ya hay uno distinto ofrece usarlo */
+    const nomIn=$('#cf-nombre',el),nomH=docH&&can('editarClientes')?docH.insertAdjacentElement('afterend',Object.assign(document.createElement('div'),{id:'cf-dni-nom',className:'hint',role:'status'})):null;
+    if(docIn&&nomIn&&nomH){
+      let tm=0,visto='',auto='',tk=0;
+      const poner=n=>{nomIn.value=n;auto=n;nomIn.dispatchEvent(new Event('input',{bubbles:true}));};
+      const mostrar=(ps,d)=>{
+        nomH.className='hint';nomH.textContent='';
+        if(!ps.length){nomH.textContent='ARCA no tiene a nadie con ese '+(d.length===11?'CUIT/CUIL':'DNI')+'. Cargá el nombre a mano.';return;}
+        const vacio=!nomIn.value.trim()||nomIn.value===auto;
+        if(ps.length===1&&vacio){poner(ps[0].nombre);nomH.className='hint ok';nomH.textContent='✔ Nombre completado desde ARCA: '+ps[0].nombre+'. Revisalo con el cliente.';return;}
+        if(ps.length===1&&norm(nomIn.value)===norm(ps[0].nombre)){nomH.className='hint ok';nomH.textContent='✔ El nombre coincide con ARCA.';return;}
+        nomH.innerHTML=(ps.length===1?'ARCA dice:':'Hay '+ps.length+' personas con ese número, elegí una:')+ps.map((p,i)=>' <button type="button" class="btn small" data-pn="'+i+'">'+esc(p.nombre)+(ps.length>1?' ('+esc(p.doc)+')':'')+'</button>').join('');
+        nomH.onclick=e=>{const b=e.target.closest('[data-pn]');if(!b)return;poner(ps[Number(b.dataset.pn)].nombre);nomH.className='hint ok';nomH.textContent='✔ Nombre completado desde ARCA: '+nomIn.value+'.';};
+      };
+      const buscar=async d=>{
+        if(d===visto)return;visto=d;const mi=++tk;nomH.className='hint';nomH.textContent='Buscando el nombre en ARCA…';
+        try{const r=await NET.api('GET','/api/padron?doc='+d,undefined,{noKick:true,timeout:30000});if(mi!==tk)return;mostrar(r.personas||[],d);}
+        catch(e){if(mi!==tk)return;visto='';nomH.className='hint bad';nomH.textContent=(e&&e.message)||'No se pudo buscar el nombre en ARCA.';}
+      };
+      docIn.addEventListener('input',()=>{
+        clearTimeout(tm);const d=docDigits(docIn.value);
+        if(!(d.length===8||d.length===7||(d.length===11&&cuitOk(docIn.value)))){tk++;visto='';nomH.className='hint';nomH.textContent='';return;}
+        tm=setTimeout(()=>buscar(d),d.length===7?1200:300);
+      });
+    }
     const upd=()=>{const t=$('#cf-total',el);if(!t)return;const pv=v('cf-precio');t.textContent='Total por mes: '+fmtMoney(priceOf({planId:v('cf-plan')||null,precio:pv?num(pv):null,extras:$$('[data-extra]',el).filter(i=>i.checked).map(i=>i.dataset.extra)}));};
     const billChanged=()=>{
       if(!old||!full)return false;
