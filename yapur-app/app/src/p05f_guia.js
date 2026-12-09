@@ -80,6 +80,13 @@ function guiaCajaCerca(from,pon){
 /* La IP se pide recién en la casa del cliente, con la ONU (o la antena) conectada: la orden de instalación está «en curso» (tocó «Llegué, empiezo») o se está terminando */
 const GUIA_TIPOS=['instalacion','falla','visita'];   /* órdenes donde el técnico está en el domicilio: la guía le va pidiendo lo que falta */
 let GUIA_FORZAR='';   /* ficha abierta desde «Completar» de una orden: muestra la guía aunque el cliente ya esté activo */
+/* la instalación de fibra en marcha de este cliente: ella lleva el paso a paso (casa, caja, tendido, potencia, ONU, IP), la ficha no se salta etapas */
+function guiaOrdenPasos(cid){
+  const c=cid?S.clientes.get(cid):null;
+  if(!c)return null;
+  const o=[...S.ordenes.values()].find(x=>x.clientId===cid&&x.tipo==='instalacion'&&x.estado==='en_curso');
+  return o&&typeof pasosAplican==='function'&&pasosAplican(c,o)?o:null;
+}
 const guiaEnCasa=cid=>!!cid&&[...S.ordenes.values()].some(o=>o.clientId===cid&&GUIA_TIPOS.includes(o.tipo)&&o.estado==='en_curso');
 const guiaFibra=c=>c.tec==='fibra'||(!c.tec&&!guiaVacio(c.equipo));
 const guiaPotHoy=c=>(Array.isArray(c.hist)?c.hist:[]).some(h=>h&&h.t==='potencia'&&h.f===todayStr());
@@ -157,7 +164,11 @@ function guiaRender(el,ctx){
   if(!tec){
     h.push('<div><b>¿La instalación es por fibra o por antena?</b></div>'+fila(btn('tec','fibra','Fibra óptica')+btn('tec','wireless','Antena wireless')));
   }else{
-    const zs=guiaZonas(tec),{porNodo,porIp,z}=guiaZonaDe(tec,nodo,ip),fib=tec==='fibra';
+    const zs=guiaZonas(tec),{porNodo,porIp,z}=guiaZonaDe(tec,nodo,ip),fib=tec==='fibra',ord=fib?guiaOrdenPasos(ctx.selfId):null;
+    if(ord){
+      const cl=S.clientes.get(ctx.selfId),st=pasosEstado(cl,ord),cur=st.findIndex(x=>!x.ok);
+      h.push('<div><b>Esta instalación va paso a paso.</b> '+(cur<0?'Ya está todo listo: terminá la orden.':'Va por el paso '+(cur+1)+' de '+st.length+': <b>'+esc(PASOS_TIT[st[cur].k])+'</b>.')+'</div><div class="small" style="margin-top:4px">'+pasosTira(st)+'</div>'+fila(btn('pasos',ord.id,'Seguir los pasos',true)));
+    }else{
     if(fib&&napSel){
       const p=nap?redGet(nap):null;
       if(!nap){
@@ -198,7 +209,9 @@ function guiaRender(el,ctx){
     }
     h.push('<div style="margin-top:'+(h.length?'10':'0')+'px"><b>'+(fib?'¿De qué PON sale?':'¿A qué nodo apunta la antena?')+'</b></div>'+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join('')));
     const ips=ipsDe({ip});
-    if(z&&!ips.length&&!enCasa){
+    if(fib&&z&&!ips.length){
+      h.push('<div class="small" style="margin-top:8px">La IP de la fibra no se elige: la toma la ONU sola y se ve al final de la instalación, cuando la oficina levanta la ONU (después de medir la potencia).</div>');
+    }else if(z&&!ips.length&&!enCasa){
       h.push('<div class="small" style="margin-top:8px">La IP se carga en la casa del cliente, con '+(fib?'la ONU':'la antena')+' conectada.</div>'+fila(btn('ver-ip','','Ya está conectada: ver IP libre')));
     }else if(z){
       const ipOk=ips.some(i=>i.startsWith(z.red));
@@ -212,6 +225,7 @@ function guiaRender(el,ctx){
     }
     const f=guiaFaltan({tec,nodo,nap,napPuerto:pu,ip},!!napSel,enCasa);
     h.push('<div class="small" style="margin-top:10px">'+(f.length?'Falta: '+f.map(esc).join(', ')+'.':enCasa||ips.length?'✔ Datos técnicos completos.':'✔ Por ahora no falta nada: la IP va después.')+'</div>');
+    }
   }
   /* los datos del cliente: lo que la ficha todavía no tiene, con un botón para ir al campo (la ubicación se toma con el GPS) */
   const gp0=$('#cf-geo',el),cc=gp0?parseCoords(gp0.value):null,
@@ -248,7 +262,7 @@ async function guiaGuardarGps(el,ctx,id,draw){
   }catch(e){dbError(e);}
   draw();
 }
-/* Al terminar la instalación el equipo ya está conectado: si la ficha todavía no tiene IP, se pide ahí, con la libre del PON o nodo elegido (no es obligatoria) */
+/* Al terminar la instalación el equipo ya está conectado: si la ficha todavía no tiene IP, se pide ahí (no es obligatoria): en una antena, con la libre del nodo elegido; en la fibra no se sugiere ninguna, la toma la ONU y la oficina la ve al levantarla */
 const guiaPideIpAlTerminar=(c,o)=>!!c&&o.tipo==='instalacion'&&(can('editarClientes')||can('ubicacion'))&&!ipsDe(c).length;
 const guiaIpFinHTML=()=>F('IP del cliente','ff-ip','<input id="ff-ip" class="mono" inputmode="decimal" autocomplete="off">')+'<div class="notice info" id="ff-ip-sug"></div>';
 function guiaIpFin(el,c){
@@ -257,6 +271,7 @@ function guiaIpFin(el,c){
   const btn=(act,v,txt)=>`<button class="btn small" type="button" data-g="${act}" data-v="${esc(v)}">${esc(txt)}</button>`;
   const fila=h=>`<div class="actions start" style="margin-top:6px">${h}</div>`;
   const draw=()=>{
+    if(c.tec==='fibra'){box.hidden=!!ipUnica(inp.value);box.innerHTML='<div class="small">La IP de la fibra la toma la ONU sola y se ve cuando la oficina levanta la ONU. Si ya la tenés, escribila acá; si no, dejalo vacío.</div>';return;}
     const nd=$('#ff-nodo',el),nodo=nd?nd.value.trim():String(c.nodo||'');
     const z=guiaZonaDe(c.tec||'fibra',nodo,'').porNodo||(c.tec?null:guiaZonaDe('wireless',nodo,'').porNodo);
     box.hidden=!!ipUnica(inp.value);
@@ -287,6 +302,7 @@ function bindGuia(el,selfId){
     else if(a==='zona'){const z=guiaZonas(tecSel?tecSel.value:'').find(x=>x.k===v);if(z)guiaPonerNodo(el,guiaNombreNodo(z));}
     else if(a==='cli-gps'){const gb=$('#cf-gps',el);if(gb){gb.scrollIntoView({block:'center'});gb.click();}return;}   /* el mismo botón del GPS de la ficha: llena la ubicación y la guía se redibuja sola */
     else if(a==='ir'){const n=$('#'+v,el);if(n){n.scrollIntoView({block:'center'});n.focus();}return;}
+    else if(a==='pasos'){closeModal();abrirPasos(v);return;}
     else if(a==='ver-ip')ctx.verIp=true;
     else if(a==='ip'){const i=$('#cf-ip',el);if(i){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));}}
     draw();
