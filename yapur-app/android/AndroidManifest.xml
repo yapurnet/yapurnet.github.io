@@ -19,6 +19,11 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <!-- Avisos de la oficina («ONU conectada, falta levantarla») para el administrador y la oficina: un servicio en primer plano, con una
+         notificación mínima, le pregunta al servidor si hay avisos nuevos y los muestra como notificación aunque la app esté cerrada
+         (el navegador interno de la app no recibe push y no hay Firebase). WAKE_LOCK: que el celular no se duerma en medio de una consulta. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!-- Para que el servicio de ubicación vuelva solo al prender el celular (y al actualizar la app), sin abrirla -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- Android 13+: para poder mostrar la notificación «ubicación activa» -->
@@ -50,6 +55,10 @@
             android:name="ar.net.yapur.gestion.UbicacionService"
             android:exported="false"
             android:foregroundServiceType="location"/>
+        <service
+            android:name="ar.net.yapur.gestion.AvisosService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"/>
         <!-- La foto del comprobante con la cámara: la cámara del celular guarda la foto en un archivo temporal de la app.
              No hace falta el permiso CAMERA (y NO hay que agregarlo: con el permiso declarado, Android exige concederlo antes de abrir la cámara). -->
         <provider
@@ -59,6 +68,14 @@
             android:grantUriPermissions="true"/>
         <receiver
             android:name="ar.net.yapur.gestion.UbicacionReceptor"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="ar.net.yapur.gestion.AvisosReceptor"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
