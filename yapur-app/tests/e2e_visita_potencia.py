@@ -106,7 +106,7 @@ async def main():
         check('antes de llegar no pide la potencia', 'potencia' not in av, av)
         await pg.click('[data-oid="o1"] [data-guia-orden] [data-oact=guia]'); await pg.wait_for_selector('#cf-guia', timeout=5000)
         t = await pg.inner_text('#cf-guia')
-        check('«Completar» abre la ficha con la guía aunque el cliente ya esté activo', 'Datos del cliente' in t and 'geolocalizar al cliente' in t and 'todavía no tiene caja NAP' in t, t)
+        check('«Completar» abre la ficha con la guía aunque el cliente ya esté activo', 'Datos del cliente' in t and 'geolocalizar al cliente' in t and 'Cajas del PON 3' in t and 'designar la caja NAP' in t, t)
 
         # ---- puerto libre ----
         await pg.select_option('#cf-nap', 'n1')
