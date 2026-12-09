@@ -65,7 +65,7 @@ function orderCard(o,plegable){
     ${o.notas?`<div>${esc(o.notas)}</div>`:''}${o.resultado?`<div class="notice info"><b>Resultado:</b> ${esc(o.resultado)}</div>`:''}
     ${veServicios()&&o.extrasPedidos&&o.extrasPedidos.length?`<div class="small"><b>Servicios que pidió:</b> ${esc(o.extrasPedidos.map(svcNombre).join(', '))}${o.auto&&o.auto.sinAplicar&&o.auto.sinAplicar.length?'. <b>No se agregaron al cliente</b> (ya tenía otra instalación o pagos): revisá su ficha.':''}</div>`:''}${veServicios()&&o.auto&&o.auto.alta?`<div class="small muted">${o.auto.activado?'El cliente pasó a <b>Activo</b>. ':''}Al cerrar quedó el alta el ${esc(dmy(o.auto.alta))} y se empieza a cobrar desde ${esc(monthLabel(o.auto.desde))}.</div>`:''}
     ${o.tipo==='instalacion'&&o.estado==='hecha'&&instSaldo(S.clientes.get(o.clientId))>0?`<div class="notice"><b>Instalación cobrada en parte:</b> faltan ${fmtMoney(instSaldo(S.clientes.get(o.clientId)))}.</div>${can('cobrar')?'<div class="actions start"><button class="btn small primary" type="button" data-oact="cobrar">Cobrar el saldo</button></div>':''}`:o.tipo==='instalacion'&&o.sinCobro&&o.estado==='hecha'?(ordSinCobrar(o)?`<div class="notice"><b>Instalación sin cobrar:</b> ${esc(SIN_COBRO[o.sinCobro]||o.sinCobro)}${o.sinCobroNota?' · '+esc(o.sinCobroNota):''}.</div>${can('cobrar')?'<div class="actions start"><button class="btn small primary" type="button" data-oact="cobrar">Cobrar la instalación</button></div>':''}`:'<div class="small muted">La instalación se cobró después de cerrar la orden.</div>'):''}
-    <div class="between"><div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre):''}</div>
+    <div class="between"><div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre)+(o.cerroPor?' por '+esc(o.cerroPor):''):''}</div>
     ${puedeComentarOrden(o)||(o.comentarios&&o.comentarios.length)?`<button class="btn small ghost" type="button" data-oact="comentarios">Comentarios${o.comentarios&&o.comentarios.length?' ('+o.comentarios.length+')':''}</button>`:''}</div>
     ${o.estado==='cancelada'&&can('ordenesTodas')?'<div class="actions start"><button class="btn small" type="button" data-oact="reabrir">Reabrir la orden</button></div>':''}
     ${open&&o.tipo==='instalacion'&&c?pasosCardHTML(c,o):''}
@@ -399,6 +399,21 @@ async function orderAction(o,act){
     else if(act==='volver'){if(o.estado==='pendiente')return;if(!can('ordenesTodas')&&!(can('operarOrdenes')&&o.tecnico===S.tecId))return;await saveOrder(o,{estado:'pendiente'});toast('Orden vuelta a pendiente');}
   }catch(err){dbError(err);}
 }
+/* «Ya fue»: lo que otra persona (Mauro, Brenda…) cerró en los últimos 3 días sin técnico asignado o siendo de este técnico. Se lo muestra arriba de las órdenes hasta que toca «Entendido»;
+   el servidor además lo cuenta entre sus novedades (el celular le avisa aunque no abra la app). El técnico no se tiene que fijar: la noticia lo espera. */
+const ordParteVistas=()=>{try{const v=JSON.parse(lsGet('ordParte')||'[]');return Array.isArray(v)?v:[];}catch(e){return [];}};
+function ordParteLista(){
+  const vistas=new Set(ordParteVistas()),lim=Date.now()-3*864e5;
+  return [...S.ordenes.values()].filter(o=>o.estado==='hecha'&&o.cerroPorId&&o.cerroPorId!==S.tecId&&(!o.tecnico||o.tecnico===S.tecId)&&!vistas.has(o.id)&&Date.parse(String(o.cierre||'').slice(0,16).replace(' ','T')+':00-03:00')>=lim)
+    .sort((a,b)=>String(b.cierre).localeCompare(String(a.cierre)));
+}
+function ordParteHTML(){
+  const l=ordParteLista();if(!l.length)return '';
+  const quienes=[...new Set(l.map(o=>o.cerroPor).filter(Boolean))],nom=quienes.length>1?quienes.slice(0,-1).join(', ')+' y '+quienes[quienes.length-1]:quienes[0]||'Desde la oficina',cuando=o=>{const c=String(o.cierre||''),d=c.slice(0,10),h=c.slice(11,16);return (d===todayStr()?'hoy':dmy(d))+(h?' '+h:'');};
+  return `<div class="notice info" role="status" data-parte style="margin-bottom:12px"><div><b>${esc(nom)} ya ${quienes.length>1?'fueron':'fue'}${l.length===1?'':' a '+l.length+' lugares'}:</b></div>
+    <ul style="margin:6px 0 0 18px;padding:0">${l.slice(0,5).map(o=>{const c=S.clientes.get(o.clientId);return `<li style="margin-bottom:6px"><b>${esc(c?c.nombre:'Cliente')}</b> · ${esc(TIPOS_ORD[o.tipo]||o.tipo||'Orden')}${quienes.length>1&&o.cerroPor?' · '+esc(o.cerroPor):''} · ${esc(cuando(o))}${o.resultado?`<div class="small">«${esc(String(o.resultado).slice(0,160))}»</div>`:''}</li>`;}).join('')}</ul>${l.length>5?`<div class="small muted">y ${l.length-5} más</div>`:''}
+    <button class="btn small" type="button" data-parte-ok style="margin-top:8px">Entendido</button></div>`;
+}
 VIEWS.ordenes={
   mount(el){
     /* al entrar a esta pestaña, el técnico marca como vistas sus novedades (orden nueva, reasignada o con un comentario):
@@ -406,7 +421,7 @@ VIEWS.ordenes={
     if(S.realRole==='tecnico'&&!S.preview)NET.api('POST','/api/ordenes/visto',{}).catch(()=>{});
     const tech=!can('ordenesTodas');
     el.innerHTML=`<div class="head-row"><h2>Órdenes de trabajo</h2>${can('crearOrdenes')?'<button class="btn primary" type="button" id="or-new">Nueva orden</button>':''}</div>
-      <div id="or-who"></div><div id="or-pend"></div><div class="toolbar"><div class="seg" id="or-seg"></div><div class="seg" id="or-vista"></div><div class="seg" id="or-tarj"></div>
+      <div id="or-who"></div><div id="or-parte"></div><div id="or-pend"></div><div class="toolbar"><div class="seg" id="or-seg"></div><div class="seg" id="or-vista"></div><div class="seg" id="or-tarj"></div>
       ${tech?'':`<div class="line"><select id="or-tec" class="search" aria-label="Filtrar por técnico"></select></div>`}</div>
       <div class="list" id="or-list"></div>`;
     const nb=$('#or-new',el);if(nb)nb.addEventListener('click',()=>openOrderForm({}));
@@ -417,6 +432,7 @@ VIEWS.ordenes={
       if(b.dataset.v){OR.vista=b.dataset.v;lsSet('ordVista',OR.vista);}
       if(b.dataset.d){OR.det=b.dataset.d==='1';lsSet('ordDet',OR.det?'1':'0');}
       this.update();});
+    $('#or-parte',el).addEventListener('click',e=>{if(!e.target.closest('[data-parte-ok]'))return;lsSet('ordParte',JSON.stringify([...ordParteVistas(),...ordParteLista().map(o=>o.id)].slice(-80)));this.update();});
     $('#or-who',el).addEventListener('click',e=>{const b=e.target.closest('[data-iam]');if(!b)return;S.tecId=b.dataset.iam;lsSet('tecId',S.tecId);this.update();});
     $('#or-list',el).addEventListener('click',e=>{
       const g=e.target.closest('[data-grp]');if(g){const k=g.dataset.grp,ab=g.getAttribute('aria-expanded')==='true';OR.manual[k]=!ab;this.update();return;}
@@ -434,6 +450,7 @@ VIEWS.ordenes={
     const iam=tech&&!!S.tecId&&!!S.perfil;
     const who=$('#or-who');
     who.innerHTML=iam?`<div class="hint">Trabajás como <b>${esc(S.perfil.nombre)}</b>.</div>`:'';
+    const parte=$('#or-parte');if(parte)parte.innerHTML=iam?ordParteHTML():'';
     /* a quien cobra en la oficina: las instalaciones que se cerraron sin cobrar y siguen sin cobrarse */
     const pend=$('#or-pend'),sinC=can('cobrar')?[...S.ordenes.values()].filter(ordSinCobrar):[];
     if(pend)pend.innerHTML=sinC.length?`<div class="notice" role="status" style="margin-bottom:12px"><b>${sinC.length===1?'1 instalación sin cobrar':sinC.length+' instalaciones sin cobrar'}:</b> ${sinC.map(o=>{const c=S.clientes.get(o.clientId);const sd=instSaldo(c);return esc(c?c.nombre:'Cliente')+' ('+(sd>0?'faltan '+esc(fmtMoney(sd)):esc((SIN_COBRO[o.sinCobro]||o.sinCobro||'').replace(/^El cliente va a /,'va a ')))+')';}).join(', ')}. Se cobran desde su orden cerrada o desde la ficha del cliente.</div>`:'';

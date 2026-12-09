@@ -1530,6 +1530,21 @@ export class YapurDB extends DurableObject {
     for (const e of h) if (isPlain(e) && e.d <= per) v = e.p;
     return Number(v !== null ? v : h[0].p) || 0;
   }
+  /* quién cerró la orden (hecha o cancelada): lo anota el servidor con el usuario que la cerró, no se puede cargar desde afuera. Sirve para avisarle al equipo
+     «la oficina ya fue» y para que la orden diga por quién fue cerrada. Al reabrirla se borra. Se llama dentro de la transacción, antes de guardar. */
+  cierreAutor(u, existing, data) {
+    if (!isPlain(data.items)) return;
+    const prevItems = existing && isPlain(existing.items) ? existing.items : {};
+    for (const id of Object.keys(data.items)) {
+      const nw = data.items[id];
+      if (!isPlain(nw)) continue;
+      const prev = isPlain(prevItems[id]) ? prevItems[id] : {};
+      delete nw.cerroPor; delete nw.cerroPorId;
+      const ord = Object.assign({}, prev, nw), cerrada = ord.estado === 'hecha' || ord.estado === 'cancelada';
+      if (cerrada && prev.estado !== ord.estado) { nw.cerroPor = String(u.nombre || u.usuario || '').slice(0, 60); nw.cerroPorId = u.id; }
+      else if (!cerrada && (prev.cerroPorId || prev.cerroPor)) { nw.cerroPor = null; nw.cerroPorId = null; }
+    }
+  }
   /* se llama dentro de la transacción, antes de guardar la orden: devuelve los cambios de clientes para avisarle a las pantallas abiertas */
   cierreInstalacion(existing, data) {
     const prevItems = existing && isPlain(existing.items) ? existing.items : {}, extra = [];
@@ -1594,6 +1609,7 @@ export class YapurDB extends DurableObject {
       const why = guard(u, p, coll, existing, data, this);
       if (why) throw httpErr(403, why, 'permission_denied');
       if (coll === 'red') { const inUse = this.redInUse(existing, data.items); if (inUse) throw httpErr(409, inUse, 'failed_precondition'); }
+      if (coll === 'ordenes') this.cierreAutor(u, existing, data);
       if (coll === 'ordenes') extra = this.cierreInstalacion(existing, data);   /* instalación terminada: alta, «cobrar desde» y servicios que anotó el técnico */
       if (coll === 'ordenes') avisos = this.avisosOrden(u, existing, data);
       /* cobro de quien cobra en la calle: el recibo le llega al cliente por WhatsApp (queda «pendiente» hasta que se envíe) */
@@ -3358,7 +3374,12 @@ export class YapurDB extends DurableObject {
     let n = 0;
     for (const mk of [prevMesKey(cur), cur]) {
       const d = this.readDoc('ordenes', mk), items = d && isPlain(d.items) ? d.items : {};
-      for (const k in items) { const o = items[k]; if (isPlain(o) && o.tecnico === u.id && Number(o.mod) > visto) n++; }
+      for (const k in items) {
+        const o = items[k];
+        if (!isPlain(o) || !(Number(o.mod) > visto)) continue;
+        if (o.tecnico === u.id) n++;
+        else if (!o.tecnico && o.estado === 'hecha' && o.cerroPorId && o.cerroPorId !== u.id) n++;   /* la oficina cerró una orden sin técnico: el equipo tiene que enterarse de que ya fue */
+      }
     }
     return n;
   }

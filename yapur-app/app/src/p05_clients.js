@@ -246,7 +246,7 @@ function clienteLinea(c){
     if(o.clientId!==c.id)continue;
     const t=TIPOS_ORD[o.tipo]||o.tipo||'Orden';
     add(o.creado,'Orden de '+t.toLowerCase()+(o.tecNombre?' · '+o.tecNombre:''),'ord',o.estado==='cancelada'?'cancelada':'');
-    if(o.estado==='hecha'&&o.cierre)add(o.cierre,t+' realizada'+(o.tecNombre?' por '+o.tecNombre:''),'ord');
+    if(o.estado==='hecha'&&o.cierre)add(o.cierre,t+' realizada'+((o.tecNombre||o.cerroPor)?' por '+(o.tecNombre||o.cerroPor):'')+(o.resultado?': '+String(o.resultado).slice(0,120):''),'ord');
   }
   ev.sort((a,b)=>b.o.localeCompare(a.o));
   return ev;
