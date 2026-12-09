@@ -482,9 +482,9 @@ function askConfirm(msg,okLabel,danger){
       onClose:()=>fin(false)});
   });
 }
-function toast(msg,kind){
+function toast(msg,kind,ms){
   const el=document.createElement('div');el.className='toast '+(kind||'');el.textContent=msg;$('#toastRoot').appendChild(el);
-  setTimeout(()=>el.classList.add('out'),3200);setTimeout(()=>el.remove(),3700);
+  const d=ms>0?ms:3200;setTimeout(()=>el.classList.add('out'),d);setTimeout(()=>el.remove(),d+500);
 }
 async function copyText(t,label){
   try{await navigator.clipboard.writeText(t);toast((label||'Texto')+' copiado');return;}catch(e){}

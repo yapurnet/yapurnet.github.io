@@ -1,7 +1,7 @@
 /* Hace que la app abra aunque no haya señal: guarda la pantalla principal en el equipo.
    Con señal siempre se baja la versión nueva (si la red tarda más de 3,5 segundos, se usa la guardada).
    Los datos (/api/*) nunca pasan por acá: los maneja la propia app. */
-const V = 'yapur-d170d38666';
+const V = 'yapur-ab171ff5d8';
 const SHELL = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -34,4 +34,22 @@ self.addEventListener('fetch', e => {
     if (res.ok) { const cp = res.clone(); caches.open(V).then(c => c.put(r, cp)); }
     return res;
   })));
+});
+
+/* Avisos push: el servidor manda {t: título, b: texto, u: pantalla a abrir, g: etiqueta}. Si la app está abierta y a la vista, el aviso ya le llegó por la conexión en vivo y no se repite acá. */
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { d = { t: 'YAPUR.NET', b: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    if (cs.some(c => c.visibilityState === 'visible')) return;
+    return self.registration.showNotification(d.t || 'YAPUR.NET', { body: d.b || '', icon: 'icon-192.png', badge: 'icon-192.png', tag: d.g || undefined, renotify: !!d.g, data: { u: d.u || './' } });
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.u) || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    for (const c of cs) if (c.url.startsWith(self.registration.scope) && 'focus' in c) return c.focus();
+    return self.clients.openWindow(url);
+  }));
 });
