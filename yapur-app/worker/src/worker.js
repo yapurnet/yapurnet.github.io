@@ -667,6 +667,7 @@ const B64U = {
   enc(buf) { let s = ''; for (const x of new Uint8Array(buf)) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
   dec(str) { let t = String(str || '').replace(/-/g, '+').replace(/_/g, '/'); while (t.length % 4) t += '='; const b = atob(t), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
 };
+const AVISOS_MAX = 40, AVISOS_TTL = 864e5;   // la lista de avisos para el APK: cuántos y cuánto duran (24 h)
 const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
 /* solo se le manda a los servicios de avisos conocidos de los navegadores (así nadie puede usar al servidor para consultar cualquier dirección); en las pruebas, también a la propia máquina */
 function pushHostOk(ep, prueba) {
@@ -1235,14 +1236,49 @@ export class YapurDB extends DurableObject {
   pushOficina(actor) { return usr => usr.id !== (actor && actor.id) && (usr.role === 'admin' || !!effPerms(usr).editarClientes); }
   /* un aviso a la oficina: llega por el WebSocket a quien tiene la app abierta y por push al celular de todos los que activaron los avisos (sin esperar: el aviso nunca demora ni rompe el guardado) */
   avisarOficina(actor, msg) {
+    try { this.avisosAnotar(actor && actor.id, msg, null); } catch (e) { console.error('Aviso para el APK falló:', e && e.message); }
     try { for (const s of this.conexiones()) { const usr = this.USERS.get(s.uid); if (usr && usr.activo && this.pushOficina(actor)(usr)) this.sse(s, 'aviso', msg); } } catch (e) { /* una pantalla cerrada no importa */ }
     (async () => { try { await this.pushEnviar(this.pushOficina(actor), msg); } catch (e) { console.error('Aviso push falló:', e && e.message); } })();
+  }
+  /* ----- avisos para el APK -----
+     El navegador interno del APK no puede recibir avisos push (no trae PushManager) y no hay Firebase: por eso cada aviso a la oficina
+     queda también anotado acá, en una lista corta (40 avisos, 24 horas), y el servicio de la app los pide cada tanto con el número del último que vio.
+     «a» es quien hizo el cambio (no se avisa a sí mismo) y «p», si lo hay, el único destinatario (el aviso de prueba). */
+  avisosLeer() { const r = this.q1("SELECT v FROM meta WHERE k='avisos'"); try { const m = r ? JSON.parse(r.v) : {}; return isPlain(m) ? m : {}; } catch (e) { return {}; } }
+  avisosGuardar(m) { this.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('avisos',?)", JSON.stringify(m)); }
+  avisosAnotar(actorId, msg, para) {
+    if (!isPlain(msg) || !msg.t) return;
+    const ahora = Date.now(), m = this.avisosLeer(), n = (Number.isInteger(m.n) ? m.n : 0) + 1;
+    const l = (Array.isArray(m.l) ? m.l : []).filter(x => x && ahora - x.t < AVISOS_TTL);
+    l.push({ i: n, t: ahora, m: { t: String(msg.t).slice(0, 120), b: String(msg.b || '').slice(0, 400) }, a: actorId || null, p: para || null });
+    while (l.length > AVISOS_MAX) l.shift();
+    m.n = n; m.l = l; m.act = Math.max(Number(m.act) || 0, ahora);
+    this.avisosGuardar(m);
+    this.avAct = m.act;
+  }
+  /* alguien está trabajando en una instalación por etapas: durante un rato la app del celular pregunta más seguido */
+  avisosMovimiento() {
+    const ahora = Date.now();
+    if (ahora - (this.avAct || 0) < 6e5) return;
+    const m = this.avisosLeer(); m.act = ahora; this.avisosGuardar(m); this.avAct = ahora;
+  }
+  /* lo que pide el servicio del APK: los avisos nuevos para este usuario desde el último que vio («desde»; sin número es la primera vez: solo se entera de cuál es el último, para no
+     llenar el celular con avisos viejos) y cuántos segundos esperar hasta la próxima consulta (30 con movimiento en las últimas 3 horas, 3 minutos si no) */
+  avisosPendientes(u, desde) {
+    if (!(u.role === 'admin' || !!effPerms(u).editarClientes)) return { ok: true, aplica: false, avisos: [], ultimo: 0, prox: 900 };
+    const m = this.avisosLeer(), ult = Number.isInteger(m.n) ? m.n : 0, ahora = Date.now();
+    const caliente = ahora - Math.max(Number(m.act) || 0, this.avAct || 0) < 108e5;
+    const base = { ok: true, aplica: true, ultimo: ult, prox: caliente ? 30 : 180 };
+    if (!Number.isInteger(desde) || desde < 0 || desde > ult) return Object.assign(base, { avisos: [] });
+    const l = (Array.isArray(m.l) ? m.l : []).filter(x => x && x.i > desde && ahora - x.t < AVISOS_TTL && x.a !== u.id && (!x.p || x.p === u.id)).slice(-10);
+    return Object.assign(base, { avisos: l.map(x => (x.p ? { id: x.i, t: x.m.t, b: x.m.b, f: 1 } : { id: x.i, t: x.m.t, b: x.m.b })) });   // «f»: el de prueba se muestra aunque la app esté a la vista
   }
   /* de una orden que se guarda, qué avisos corresponden: hoy, que el técnico dijo «la ONU está conectada» (falta levantarla) */
   avisosOrden(u, existing, data) {
     const out = [], its = isPlain(data && data.items) ? data.items : {}, old = existing && isPlain(existing.items) ? existing.items : {};
     for (const [id, nw] of Object.entries(its)) {
       const prev = old[id];
+      if (isPlain(nw) && Object.keys(nw).some(k => /^etp/.test(k))) { try { this.avisosMovimiento(); } catch (e) { /* solo ajusta cada cuánto pregunta el celular */ } }
       if (!isPlain(nw) || !nw.etpOnu || (prev && prev.etpOnu)) continue;
       const cid = nw.clientId || (prev && prev.clientId), c = cid ? this.clienteDe(cid) : null;
       const nap = c && c.nap ? this.redPunto(c.nap) : null;
@@ -4370,6 +4406,8 @@ export class YapurDB extends DurableObject {
     if (p === '/api/push/sub' && m === 'POST') return send(200, await this.pushAlta((await this.needAuth(request)).user, readBody(raw, 3e3)));
     if (p === '/api/push/baja' && m === 'POST') return send(200, this.pushBaja((await this.needAuth(request)).user, readBody(raw, 2e3)));
     if (p === '/api/push/prueba' && m === 'POST') { const a = await this.needAuth(request); return send(200, await this.pushEnviar(usr => usr.id === a.user.id, { t: 'Avisos activados', b: 'Así te va a llegar un aviso de YAPUR.NET.', u: './', g: 'prueba' })); }
+    if (p === '/api/avisos/pendientes' && m === 'GET') { const d = url.searchParams.get('desde'); return send(200, this.avisosPendientes((await this.needAuth(request)).user, /^\d{1,9}$/.test(d || '') ? parseInt(d, 10) : -1)); }
+    if (p === '/api/avisos/prueba' && m === 'POST') { const a = await this.needAuth(request); this.avisosAnotar(null, { t: 'Avisos activados', b: 'Así te va a llegar un aviso de YAPUR.NET.' }, a.user.id); return send(200, { ok: true }); }
     if (p === '/api/olt/leer-ahora' && m === 'POST') return send(200, this.oltLeerAhora((await this.needAuth(request)).user, readBody(raw, 500)));
     if (p === '/api/olt/pedidos' && m === 'GET') return send(200, await this.oltPedidos(request));
     if (p === '/api/olt/medida' && m === 'POST') return send(200, this.oltMedida((await this.needAuth(request)).user, readBody(raw, 500)));

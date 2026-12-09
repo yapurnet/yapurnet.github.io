@@ -2,12 +2,14 @@ package ar.net.yapur.gestion;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.location.LocationManager;
@@ -110,6 +112,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        AvisosService.appVisible = true;   // con la pantalla a la vista los avisos salen en la página y no como notificación
         if (web != null) { web.onResume(); web.resumeTimers(); }
         if (pendArch != null) {   /* se volvió del chat que se abrió primero: ahora sí va el recibo */
             final File f = pendArch;
@@ -130,6 +133,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        AvisosService.appVisible = false;
         if (web != null) { web.onPause(); CookieManager.getInstance().flush(); }
         super.onPause();
     }
@@ -816,6 +820,108 @@ public class MainActivity extends Activity {
             } catch (Throwable t) {
                 return "error";
             }
+        }
+
+        /* ---- avisos de la oficina (administrador y oficina): notificaciones con la app cerrada ---- */
+
+        /* La página lo llama al entrar y cada vez que vuelve a verse, con la sesión. Arranca el servicio de avisos (si ya está andando, solo le pasa la sesión)
+           y pide, una vez, el permiso de notificaciones y que la app quede sin restricción de batería. Devuelve «ok», «token» o «error». */
+        @JavascriptInterface
+        public String startAvisos(String token) {
+            try {
+                if (token == null || token.length() < 8 || token.length() > 1000) return "token";
+                getSharedPreferences(AvisosService.PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean(AvisosService.P_ACTIVO, true).putString(AvisosService.P_TOKEN, token).apply();
+                AvisosService.token = token;
+                if (!AvisosService.running) {
+                    Intent it = new Intent(MainActivity.this, AvisosService.class);
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        Context.class.getMethod("startForegroundService", Intent.class).invoke(MainActivity.this, it);
+                    } else {
+                        startService(it);
+                    }
+                }
+                pedirNotificaciones();
+                pedirSinRestriccionBateria();
+                return "ok";
+            } catch (Throwable t) {
+                return "error";
+            }
+        }
+
+        /* El usuario cerró sesión, o apagó los avisos en este celular */
+        @JavascriptInterface
+        public void stopAvisos() {
+            AvisosService.desactivar(MainActivity.this);
+            try { stopService(new Intent(MainActivity.this, AvisosService.class)); } catch (Throwable t) { /* ya estaba parado */ }
+        }
+
+        /* «Mandarme un aviso de prueba»: el servicio pregunta ya mismo, sin esperar al próximo turno */
+        @JavascriptInterface
+        public void avisosAhora() {
+            try {
+                AvisosService s = AvisosService.yo;
+                if (AvisosService.running && s != null) s.pulso();
+            } catch (Throwable t) { /* nada */ }
+        }
+
+        /* Cómo está el servicio, para la tarjeta de «Mi cuenta»: {"corre":…,"activo":…,"notif":…,"bateria":…,"ult":ms de la última consulta bien,"cod":cómo terminó la última} */
+        @JavascriptInterface
+        public String avisosEstado() {
+            try {
+                SharedPreferences sp = getSharedPreferences(AvisosService.PREFS, Context.MODE_PRIVATE);
+                boolean notif = true;
+                if (Build.VERSION.SDK_INT >= 24) {
+                    NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    notif = Boolean.TRUE.equals(NotificationManager.class.getMethod("areNotificationsEnabled").invoke(nm));
+                }
+                boolean bat = true;
+                android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (Build.VERSION.SDK_INT >= 23 && pm != null) bat = pm.isIgnoringBatteryOptimizations(getPackageName());
+                return "{\"v\":1,\"corre\":" + AvisosService.running + ",\"activo\":" + sp.getBoolean(AvisosService.P_ACTIVO, false)
+                    + ",\"notif\":" + notif + ",\"bateria\":" + bat + ",\"ult\":" + sp.getLong(AvisosService.P_ULT_OK, 0L)
+                    + ",\"cod\":" + sp.getInt(AvisosService.P_ULT_COD, 0) + "}";
+            } catch (Throwable t) {
+                return "{\"v\":1,\"corre\":false,\"activo\":false,\"notif\":true,\"bateria\":true,\"ult\":0,\"cod\":0}";
+            }
+        }
+
+        /* Abre el cuadro de Android para dejar la app «sin restricción» de batería (sin el límite de tiempo entre pedidos de la ubicación) */
+        @JavascriptInterface
+        public String avisosBateria() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+                        } catch (ActivityNotFoundException e) {
+                            startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                        }
+                    } catch (Throwable t) { /* el celular no tiene esa pantalla */ }
+                }
+            });
+            return "ok";
+        }
+
+        /* Abre las notificaciones de la app en los ajustes de Android (para cuando están bloqueadas) */
+        @JavascriptInterface
+        public String avisosAjustes() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent("android.settings.APP_NOTIFICATION_SETTINGS");
+                        i.putExtra("android.provider.extra.APP_PACKAGE", getPackageName());
+                        startActivity(i);
+                    } catch (Throwable t) {
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                        } catch (Throwable t2) { /* nada */ }
+                    }
+                }
+            });
+            return "ok";
         }
 
         /* Cierre de sesión (o el servidor dijo que ya no vale): el servicio se detiene y se borra la sesión guardada */

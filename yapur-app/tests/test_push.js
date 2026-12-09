@@ -120,6 +120,39 @@ function firmaOk(auth, pubB64) {
     t('si lo marca el administrador, a él no le llega (ya lo sabe) pero a la oficina sí', cels.mauro.recibidos.length === 2 && await espera(() => cels.brenda.recibidos.length === 2), [cels.mauro.recibidos.length, cels.brenda.recibidos.length]);
     t('solo la oficina marca la ONU como levantada', (await call('PATCH', '/api/doc/ordenes/' + mes, { data: { items: { o1: { etpLev: 1 } } } }, J)).s === 403 && (await call('PATCH', '/api/doc/ordenes/' + mes, { data: { items: { o1: { etpLev: 1 } } } }, B)).s === 200);
 
+    // ---- avisos para el APK: el servicio de la app los pide con el número del último que vio ----
+    r = await call('GET', '/api/avisos/pendientes?desde=0');
+    t('sin sesión no se pueden pedir los avisos', r.s === 401, r);
+    r = await call('GET', '/api/avisos/pendientes', undefined, B);
+    const ult0 = r.j && r.j.ultimo;
+    t('la primera vez (sin número) solo averigua cuál es el último: no devuelve avisos viejos', r.s === 200 && r.j.aplica === true && Array.isArray(r.j.avisos) && r.j.avisos.length === 0 && ult0 === 2, r);
+    t('dice cuánto esperar hasta la próxima consulta (hay movimiento de etapas reciente: 30 s)', r.j.prox === 30, r);
+    r = await call('GET', '/api/avisos/pendientes?desde=0', undefined, B);
+    t('la oficina recibe los dos avisos de «ONU conectada» (el técnico y el administrador)', r.s === 200 && r.j.avisos.length === 2 && r.j.avisos[0].id === 1 && r.j.avisos[1].id === 2 && r.j.ultimo === 2, r);
+    t('el aviso trae el mismo texto que el push', r.j.avisos[0].t === 'ONU conectada: falta levantarla' && /Perez Hector · serie TPLGC70AD1B2/.test(r.j.avisos[0].b) && !r.j.avisos[0].f, r.j.avisos[0]);
+    r = await call('GET', '/api/avisos/pendientes?desde=0', undefined, A);
+    t('el administrador no recibe el que hizo él (el 2): solo el del técnico', r.s === 200 && r.j.avisos.length === 1 && r.j.avisos[0].id === 1 && r.j.ultimo === 2, r);
+    r = await call('GET', '/api/avisos/pendientes?desde=1', undefined, B);
+    t('con el número del último que vio, solo recibe lo nuevo', r.j.avisos.length === 1 && r.j.avisos[0].id === 2, r);
+    r = await call('GET', '/api/avisos/pendientes?desde=2', undefined, B);
+    t('y si ya vio todo, no recibe nada', r.j.avisos.length === 0 && r.j.ultimo === 2, r);
+    r = await call('GET', '/api/avisos/pendientes?desde=999', undefined, B);
+    t('un número mayor al último (la base se restauró) vuelve a empezar sin avisos viejos', r.j.avisos.length === 0 && r.j.ultimo === 2, r);
+    r = await call('GET', '/api/avisos/pendientes?desde=abc', undefined, B);
+    t('un número que no es número se toma como la primera vez', r.s === 200 && r.j.avisos.length === 0 && r.j.ultimo === 2, r);
+    r = await call('GET', '/api/avisos/pendientes?desde=0', undefined, J);
+    t('el técnico no recibe avisos de la oficina: el servicio se apaga solo (aplica = false)', r.s === 200 && r.j.aplica === false && r.j.avisos.length === 0 && r.j.prox >= 600, r);
+    r = await call('POST', '/api/avisos/prueba', {}, B);
+    t('el aviso de prueba se anota', r.s === 200 && r.j.ok === true, r);
+    r = await call('GET', '/api/avisos/pendientes?desde=2', undefined, B);
+    t('le llega solo a quien lo pidió y marcado para mostrarse aunque la app esté a la vista', r.j.avisos.length === 1 && r.j.avisos[0].id === 3 && r.j.avisos[0].f === 1 && r.j.avisos[0].t === 'Avisos activados', r);
+    r = await call('GET', '/api/avisos/pendientes?desde=2', undefined, A);
+    t('a otro (el administrador) no le llega', r.j.avisos.length === 0 && r.j.ultimo === 3, r);
+    t('sin sesión no se puede pedir una prueba', (await call('POST', '/api/avisos/prueba', {})).s === 401);
+    for (let i = 0; i < 44; i++) await call('POST', '/api/avisos/prueba', {}, B);
+    r = await call('GET', '/api/avisos/pendientes?desde=3', undefined, B);
+    t('si se acumulan muchos, en cada consulta vienen como mucho los últimos 10 y se da por visto todo', r.j.avisos.length === 10 && r.j.avisos[9].id === 47 && r.j.ultimo === 47, [r.j.avisos.length, r.j.ultimo]);
+
     // ---- celulares que ya no existen, y el límite por persona ----
     cels.muerto.estado = 410;
     t('suma un celular que después deja de existir', (await call('POST', '/api/push/sub', sub(cels.muerto), B)).s === 200);
