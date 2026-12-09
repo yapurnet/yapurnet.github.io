@@ -316,7 +316,7 @@ function openCobro(clientId,con1,pre){
   const bm=(gm?grp:[c]).map(m=>({m,b:m===c?b:billing(m,true)})).map(x=>Object.assign(x,{open:x.b.periods.filter(p=>p.rest>0)}));
   const open=[].concat(...bm.map(x=>x.open)),priceTot=bm.reduce((s,x)=>s+(x.b.aplica?x.b.price:0),0);
   const mens=(gm?bm.some(x=>x.b.aplica):b.aplica)&&!campo,daRest=campo?0:deudaAntRest(c),da=c.deudaAnt&&c.deudaAnt.det?String(c.deudaAnt.det):'';
-  const con0=con1==='deuda_anterior'&&daRest>0?'deuda_anterior':mens?'mensualidad':(campo&&!porInstalar(c)?'reclamo':'instalacion'),permitidos=conceptosCobro(c,campo);
+  const permitidos=conceptosCobro(c,campo),con0=con1==='deuda_anterior'&&daRest>0?'deuda_anterior':con1==='instalacion'&&permitidos.includes('instalacion')?'instalacion':mens?'mensualidad':(campo&&!porInstalar(c)?'reclamo':'instalacion');   /* «Cobrar el saldo» de una instalación abre «Instalación» aunque el cliente ya esté activo */
   const html=`<div><div style="font-weight:700;font-size:17px;overflow-wrap:anywhere">${esc(head.nombre)}${head.codigo?` <span class="muted mono small">#${esc(head.codigo)}</span>`:''}${gm?' <span class="chip info">Cuenta unificada</span>':''}</div>
     <div class="small muted">${gm?`${grp.length} servicios${mens?` · ${fmtMoney(priceTot)} por mes · Ciclo ${cicloOf(c)}`:''}`:esc(servicioTxt(c))+(mens?` · ${fmtMoney(b.price)} por mes · Ciclo ${cicloOf(c)} ${billChip(c)}`:(estLabel(c)?` · ${esc(estLabel(c))}`:''))}</div></div>
     ${cl?`<div class="notice ${cl.cls}">${esc(cl.txt)}</div>`:''}

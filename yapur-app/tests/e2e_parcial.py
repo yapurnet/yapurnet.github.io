@@ -47,7 +47,7 @@ async def main():
     st, ul = api('GET', '/api/users', token=TA)
     pedro = next(u for u in ul['users'] if u['usuario'] == 'pedro')
     api('PUT', '/api/doc/planes/p1', {'data': {'nombre': 'Hogar 50', 'precio': 20000}}, TA)
-    api('PATCH', '/api/doc/clientes/' + shard('g'), {'data': {'items': {'g': {'nombre': 'Isabel Landriel', 'estado': 'pendiente', 'planId': 'p1', 'dir': 'Calle g', 'tel': '3844000001'}}}}, TA)
+    api('PATCH', '/api/doc/clientes/' + shard('g'), {'data': {'items': {'g': {'nombre': 'Isabel Landriel', 'estado': 'pendiente', 'planId': 'p1', 'dir': 'Calle g', 'tel': '3844000001', 'tec': 'wireless', 'nodo': 'NODO LEO', 'ip': '192.168.103.9', 'lat': -28.46, 'lng': -62.83, 'dni': '30111222'}}}}, TA)
     api('PATCH', '/api/doc/ordenes/' + cur, {'data': {'items': {'o1': {'tipo': 'instalacion', 'clientId': 'g', 'estado': 'en_curso', 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': pedro['id']}}}}, TA)
     async with async_playwright() as p:
         br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])

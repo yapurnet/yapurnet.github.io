@@ -52,8 +52,8 @@ async def main():
     for pid, d in (('p1', {'nombre': 'Hogar 50', 'bajada': 50, 'subida': 20, 'precio': 20000}), ('p2', {'nombre': 'Hogar 100', 'bajada': 100, 'subida': 50, 'precio': 30000}), ('p3', {'nombre': 'Plan Viejo', 'bajada': 10, 'subida': 5, 'precio': 9000, 'activo': False})):
         api('PUT', '/api/doc/planes/' + pid, {'data': dict(d, tecnologia='fibra', **({} if 'activo' in d else {'activo': True}))}, TA)
     cl = {
-        'n': {'nombre': 'Nuevo Abonado', 'estado': 'pendiente', 'dir': 'Calle 1', 'loc': 'Añatuya', 'tel': '3844000001'},
-        'm': {'nombre': 'Otro Nuevo', 'estado': 'pendiente', 'dir': 'Calle 2', 'loc': 'Añatuya', 'tel': '3844000002'},
+        'n': {'nombre': 'Nuevo Abonado', 'estado': 'pendiente', 'dir': 'Calle 1', 'loc': 'Añatuya', 'tel': '3844000001', 'tec': 'wireless', 'ip': '192.168.101.10', 'lat': -28.46, 'lng': -62.83, 'dni': '30111222'},
+        'm': {'nombre': 'Otro Nuevo', 'estado': 'pendiente', 'dir': 'Calle 2', 'loc': 'Añatuya', 'tel': '3844000002', 'tec': 'wireless', 'ip': '192.168.101.11', 'lat': -28.46, 'lng': -62.83, 'dni': '30111222'},
         'i': {'nombre': 'Ya Instalado', 'estado': 'activo', 'planId': 'p2', 'dir': 'Calle 3', 'tel': '3844000003', 'nodo': 'Torre Leo'},
         'x1': {'nombre': 'Cliente Admin Uno', 'estado': 'activo', 'planId': 'p1', 'dir': 'Calle 4', 'tel': '3844000004', 'nodo': 'ADMIN02'},
         'x2': {'nombre': 'Cliente Admin Dos', 'estado': 'activo', 'planId': 'p1', 'dir': 'Calle 5', 'tel': '3844000005', 'nodo': 'admin02'},
@@ -111,9 +111,9 @@ async def main():
         check('«Terminar orden» pide el plan que eligió el cliente y el nodo', await pt.query_selector('#ff-plan') is not None and await pt.query_selector('#ff-nodo-sel') is not None and await pt.input_value('#ff-plan') == 'p2', await pt.inner_text('#fform'))
         await pt.select_option('#ff-plan', 'p1'); await pt.select_option('#ff-nodo-sel', 'FM04'); await pt.fill('#ff-res', 'Se instaló la ONU')
         await pt.click('#fform button[type=submit]')
-        await pt.wait_for_function("(S.ordenes.get('o1')||{}).estado === 'hecha' && S.clientes.get('n').planId === 'p1'", timeout=8000)
+        await pt.wait_for_function("(S.ordenes.get('o1')||{}).estado === 'hecha'", timeout=8000)   # el plan se mira en el servidor: al activarse el cliente, el técnico ya no ve su plan
         n = cliente(TA, 'n')
-        check('la orden queda hecha y el abonado con el plan y el nodo elegidos (sigue «por instalar» hasta que la oficina lo active)', n.get('planId') == 'p1' and n.get('nodo') == 'FM04' and n.get('estado') == 'pendiente', n)
+        check('la orden queda hecha y el abonado con el plan y el nodo elegidos (y al cerrar la instalación pasa solo a «activo»)', n.get('planId') == 'p1' and n.get('nodo') == 'FM04' and n.get('estado') == 'activo', n)
         await pt.close()
 
         # 3) un técnico sin el permiso: el nodo sí, el plan no
@@ -123,6 +123,7 @@ async def main():
         await ps.click('#tabs [data-tab=ordenes]'); await ps.wait_for_selector('[data-oid="o2"] [data-oact=cliente]')
         await ps.click('[data-oid="o2"] [data-oact=cliente]'); await ps.wait_for_selector('#cform')
         check('el formulario no trae el plan, pero sí la lista de nodos', await ps.query_selector('#cf-plan') is None and await ps.query_selector('#cf-nodo-sel') is not None)
+        await ps.evaluate("(()=>{const d=document.getElementById('cf-tecnicos');if(d)d.open=true;})()")   # los datos técnicos vienen plegados
         await ps.select_option('#cf-nodo-sel', 'FM04'); await ps.click('#cform button[type=submit]')
         await ps.wait_for_function("S.clientes.get('m').nodo === 'FM04'", timeout=8000)
         check('guarda el nodo y no toca el plan', cliente(TA, 'm').get('nodo') == 'FM04' and not cliente(TA, 'm').get('planId'))

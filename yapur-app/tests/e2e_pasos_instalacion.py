@@ -84,7 +84,7 @@ async def main():
     cli('a1', 'Vecino Tres', tec='fibra', ip='10.20.43.2', nodo='PON_3_OLT_1', nap='n3', napPuerto=1, lat=-28.46, lng=-62.83)
     cli('a2', 'Vecino Dos', tec='fibra', ip='10.20.43.3', nodo='PON_3_OLT_1', nap='n3', napPuerto=2, lat=-28.46, lng=-62.83)
     cli('b1', 'Vecino Cuatro', tec='fibra', ip='10.20.44.2', nodo='PON_4_OLT_1', nap='n4', napPuerto=1, lat=-28.46, lng=-62.83)
-    cli('k1', 'Instalar Uno', estado='pendiente', tec='fibra')
+    cli('k1', 'Instalar Uno', estado='pendiente', tec='fibra', dni='30111222')
     cli('w1', 'Antena Uno', estado='pendiente', tec='wireless')
     def orden(oid, cid, tipo, estado): api('PATCH', '/api/doc/ordenes/' + cur, {'data': {'items': {oid: {'tipo': tipo, 'clientId': cid, 'estado': estado, 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': juan['id']}}}}, TA)
     orden('o1', 'k1', 'instalacion', 'en_curso'); orden('o2', 'w1', 'instalacion', 'en_curso')

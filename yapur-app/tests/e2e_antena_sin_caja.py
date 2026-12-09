@@ -43,7 +43,7 @@ async def main():
     def cli(cid, nombre, **kw):
         d = {'nombre': nombre, 'estado': 'activo', 'dir': 'Calle ' + cid, 'loc': 'Añatuya', 'tel': '3844000000', 'creado': 1, 'mod': 1}; d.update(kw)
         api('PATCH', '/api/doc/clientes/' + shard(cid), {'data': {'items': {cid: d}}}, TA)
-    cli('an', 'Nueva Antena', estado='pendiente', tec='wireless')
+    cli('an', 'Nueva Antena', estado='pendiente', tec='wireless', nodo='NODO LEO', ip='192.168.103.9', lat=-28.46, lng=-62.83, dni='30111222')   # completa: un técnico no cierra una instalación a medias
     cli('fb', 'Fibra Con Puerto', tec='fibra', nap='n1', napPuerto=3)
     cli('av', 'Antena Vieja', tec='wireless')
     cli('rara', 'Antena En Caja', tec='wireless', nap='n1', napPuerto=5)

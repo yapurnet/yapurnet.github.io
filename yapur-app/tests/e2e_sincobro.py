@@ -49,7 +49,7 @@ async def main():
     pedro = next(u for u in ul['users'] if u['usuario'] == 'pedro')
     api('PUT', '/api/doc/planes/p1', {'data': {'nombre': 'Hogar 50', 'precio': 20000}}, TA)
     for cid, nombre in (('g', 'Guillerma Luna'), ('h', 'Hugo Pendiente'), ('i', 'Ines Instalada')):
-        api('PATCH', '/api/doc/clientes/' + shard(cid), {'data': {'items': {cid: {'nombre': nombre, 'estado': 'pendiente', 'planId': 'p1', 'dir': 'Calle ' + cid, 'tel': '38440000' + str(ord(cid))}}}}, TA)
+        api('PATCH', '/api/doc/clientes/' + shard(cid), {'data': {'items': {cid: {'nombre': nombre, 'estado': 'pendiente', 'planId': 'p1', 'dir': 'Calle ' + cid, 'tel': '38440000' + str(ord(cid)), 'tec': 'wireless', 'nodo': 'NODO LEO', 'ip': '192.168.103.' + str(ord(cid)), 'lat': -28.46, 'lng': -62.83, 'dni': '30111222'}}}}, TA)
     for oid, cid, tec, est in (('o1', 'g', pedro['id'], 'pendiente'), ('o2', 'h', pedro['id'], 'en_curso'), ('o3', 'i', None, 'pendiente')):
         o = {'tipo': 'instalacion', 'clientId': cid, 'estado': est, 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy}
         if tec: o['tecnico'] = tec

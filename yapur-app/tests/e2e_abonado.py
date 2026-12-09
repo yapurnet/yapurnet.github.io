@@ -121,6 +121,10 @@ async def main():
         check('y en el del abonado nuevo dice «Cargar datos del abonado»', 'Cargar datos del abonado' in await pg.inner_text('.sheet [data-act=editar]'))
         await pg.click('.sheet [data-close]')
 
+        # un técnico no puede dar por hecha una instalación a medias (caja, puerto, serie de la ONU, ubicación, teléfono, calle y DNI): la oficina completa lo que falta
+        api('PATCH', '/api/doc/clientes/' + shard('p1'), {'data': {'items': {'p1': {'tec': 'fibra', 'nodo': 'PON_1_OLT_1', 'lat': -28.46, 'lng': -62.83}}}}, TA)
+        api('PATCH', '/api/doc/clientes/' + shard('p2'), {'data': {'items': {'p2': {'tec': 'fibra', 'nodo': 'PON_1_OLT_1', 'nap': 'n1', 'napPuerto': 5, 'equipo': 'ZTEG9999', 'dni': '30111999', 'tel': '3844000002', 'lat': -28.46, 'lng': -62.83}}}}, TA)
+        await pg.wait_for_function("S.clientes.get('p1').tec === 'fibra' && S.clientes.get('p2').dniOk === true", timeout=8000)
         # 2) terminar la orden: sin permiso de cobrar avisa que lo cobrado se le informa a la oficina; el cierre y la caja funcionan
         await pg.click('[data-oid="o1"] [data-oact=next]'); await pg.wait_for_selector('#fform')
         sh = await sheet(pg)
