@@ -15,6 +15,7 @@ const { mockGeo } = require('./geo_mock');
   /* el mapa (Nominatim) de mentira, siempre: las pruebas nunca le preguntan al OpenStreetMap de verdad */
   const gm = mockGeo(); vars = Object.assign({}, vars, { GEO_MOCK: await gm.start() });
   if (/ping/.test(file)) vars = Object.assign({}, vars, { PING_VENCE_MS: '3000' });   // para no esperar 45 s a que venza una prueba que nadie atendió
+  if (/avisos/.test(file)) vars = Object.assign({}, vars, { PUSH_PRUEBA: '1' });   // los avisos push de prueba pueden ir a un «servicio de avisos» de mentira en esta misma máquina
   if (/dispositivos/.test(file)) vars = Object.assign({}, vars, { DISP_APROBAR: '1' });   // esta prueba necesita que se pida aprobación de los equipos nuevos
   /* el respaldo necesita dos servidores que se hablan: A (trabaja) y B (espera); la prueba recibe la dirección de B en YAPUR_BASE_B */
   let srvB = null;

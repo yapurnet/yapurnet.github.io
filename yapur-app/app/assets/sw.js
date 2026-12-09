@@ -35,3 +35,21 @@ self.addEventListener('fetch', e => {
     return res;
   })));
 });
+
+/* Avisos push: el servidor manda {t: título, b: texto, u: pantalla a abrir, g: etiqueta}. Si la app está abierta y a la vista, el aviso ya le llegó por la conexión en vivo y no se repite acá. */
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { d = { t: 'YAPUR.NET', b: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    if (cs.some(c => c.visibilityState === 'visible')) return;
+    return self.registration.showNotification(d.t || 'YAPUR.NET', { body: d.b || '', icon: 'icon-192.png', badge: 'icon-192.png', tag: d.g || undefined, renotify: !!d.g, data: { u: d.u || './' } });
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.u) || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    for (const c of cs) if (c.url.startsWith(self.registration.scope) && 'focus' in c) return c.focus();
+    return self.clients.openWindow(url);
+  }));
+});

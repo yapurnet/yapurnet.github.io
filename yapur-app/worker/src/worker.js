@@ -656,6 +656,55 @@ function repUrl(env) {
 }
 
 /* ================= entrada: reparte el trabajo ================= */
+/* ===== Avisos push al celular (Web Push: RFC 8030, mensaje cifrado RFC 8291, firma VAPID RFC 8292) =====
+   Cada celular que activa los avisos le entrega al servidor una dirección del servicio de avisos de su navegador (Google, Mozilla, Apple) y dos claves.
+   El servidor firma con su propia clave (VAPID, se crea sola la primera vez) y cifra cada mensaje para ese celular: nadie en el medio lo puede leer. */
+const B64U = {
+  enc(buf) { let s = ''; for (const x of new Uint8Array(buf)) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+  dec(str) { let t = String(str || '').replace(/-/g, '+').replace(/_/g, '/'); while (t.length % 4) t += '='; const b = atob(t), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+};
+const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
+/* solo se le manda a los servicios de avisos conocidos de los navegadores (así nadie puede usar al servidor para consultar cualquier dirección); en las pruebas, también a la propia máquina */
+function pushHostOk(ep, prueba) {
+  let u; try { u = new URL(String(ep)); } catch (e) { return false; }
+  if (prueba && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return true;
+  return u.protocol === 'https:' && !u.username && !u.password && PUSH_HOSTS.some(h => u.hostname === h || u.hostname.endsWith('.' + h));
+}
+const concatU8 = (...p) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length; } return o; };
+async function hkdf(ikm, salt, info, len) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8));
+}
+/* el cuerpo de un aviso cifrado (aes128gcm) para un celular: keys = { p256dh, auth } tal como los entrega el navegador */
+async function pushCifrar(keys, datos) {
+  const uaPub = B64U.dec(keys.p256dh), auth = B64U.dec(keys.auth), te = new TextEncoder();
+  const par = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', par.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, par.privateKey, 256));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const ikm = await hkdf(ecdh, auth, concatU8(te.encode('WebPush: info\0'), uaPub, asPub), 32);
+  const cek = await hkdf(ikm, salt, te.encode('Content-Encoding: aes128gcm\0'), 16), nonce = await hkdf(ikm, salt, te.encode('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const cif = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, concatU8(datos, new Uint8Array([2]))));
+  return concatU8(salt, new Uint8Array([0, 0, 0x10, 0]), new Uint8Array([asPub.length]), asPub, cif);   // salt, tamaño de bloque 4096, largo de la clave, clave, mensaje
+}
+/* la firma que prueba que el aviso viene de este servidor (vale 12 horas, para el servicio de avisos al que va dirigido) */
+async function pushFirma(vapid, aud) {
+  const te = new TextEncoder(), j = o => B64U.enc(te.encode(JSON.stringify(o)));
+  const cuerpo = j({ typ: 'JWT', alg: 'ES256' }) + '.' + j({ aud, exp: Math.floor(Date.now() / 1000) + 43200, sub: 'mailto:soporte@yapur.net' });
+  const k = await crypto.subtle.importKey('jwk', vapid.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  return cuerpo + '.' + B64U.enc(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k, te.encode(cuerpo)));
+}
+async function pushPost(vapid, sub, texto) {
+  const u = new URL(sub.ep);
+  return fetch(sub.ep, {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
+    headers: { Authorization: 'vapid t=' + await pushFirma(vapid, u.origin) + ', k=' + vapid.pub, 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '3600', Urgency: 'high' },
+    body: await pushCifrar(sub.k, new TextEncoder().encode(texto))
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1062,6 +1111,81 @@ export class YapurDB extends DurableObject {
     }).sort((x, y) => (orden[x.estado] - orden[y.estado]) || ((y.estado === 'pend' ? y.creado : y.visto) - (x.estado === 'pend' ? x.creado : x.visto)));
     return { requiere: this.reqAprob(), pend: lista.filter(x => x.estado === 'pend').length, lista };
   }
+  /* ----- avisos push ----- */
+  pushLeer() { const r = this.q1("SELECT v FROM meta WHERE k='push'"); try { const m = r ? JSON.parse(r.v) : {}; return isPlain(m) ? m : {}; } catch (e) { return {}; } }
+  pushGuardar(m) { this.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('push',?)", JSON.stringify(m)); }
+  /* la clave del servidor: se crea sola la primera vez que alguien activa los avisos y no se vuelve a cambiar (si cambiara, los celulares tendrían que activarlos de nuevo) */
+  async pushClave() {
+    let m = this.pushLeer();
+    if (m.vapid && m.vapid.pub && m.vapid.jwk) return m;
+    const par = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const vapid = { pub: B64U.enc(await crypto.subtle.exportKey('raw', par.publicKey)), jwk: await crypto.subtle.exportKey('jwk', par.privateKey) };
+    m = this.pushLeer();
+    if (m.vapid && m.vapid.pub) return m;   // otra consulta la creó mientras tanto
+    m.vapid = vapid; if (!isPlain(m.subs)) m.subs = {};
+    this.pushGuardar(m);
+    return m;
+  }
+  async pushAlta(u, b) {
+    if (!isPlain(b) || !isPlain(b.keys)) throw httpErr(400, 'La suscripción a los avisos no es válida.');
+    const ep = String(b.endpoint || ''), p256 = String(b.keys.p256dh || ''), au = String(b.keys.auth || '');
+    if (ep.length > 1000 || !pushHostOk(ep, String(this.env.PUSH_PRUEBA || '') === '1')) throw httpErr(400, 'Ese servicio de avisos no es válido.');
+    let kp, ka; try { kp = B64U.dec(p256); ka = B64U.dec(au); } catch (e) { throw httpErr(400, 'La suscripción a los avisos no es válida.'); }
+    if (kp.length !== 65 || kp[0] !== 4 || ka.length < 16 || ka.length > 32) throw httpErr(400, 'La suscripción a los avisos no es válida.');
+    const m = await this.pushClave();
+    const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ep)))].slice(0, 8).map(x => x.toString(16).padStart(2, '0')).join('');
+    const f = this.pushLeer(); if (!isPlain(f.subs)) f.subs = {}; f.vapid = f.vapid || m.vapid;
+    const mios = Object.entries(f.subs).filter(([k, x]) => x.u === u.id && k !== id).sort((x, y) => (x[1].ts || 0) - (y[1].ts || 0));
+    while (mios.length >= 6) delete f.subs[mios.shift()[0]];   // como mucho 6 celulares por persona: se descarta el más viejo
+    f.subs[id] = { u: u.id, ep, k: { p256dh: p256, auth: au }, ua: String(b.ua || '').slice(0, 120), ts: Date.now() };
+    this.pushGuardar(f);
+    return { ok: true, mios: Object.values(f.subs).filter(x => x.u === u.id).length };
+  }
+  pushBaja(u, b) {
+    const ep = String(isPlain(b) ? b.endpoint || '' : ''), f = this.pushLeer();
+    for (const [k, x] of Object.entries(isPlain(f.subs) ? f.subs : {})) if (x.u === u.id && x.ep === ep) delete f.subs[k];
+    this.pushGuardar(f);
+    return { ok: true };
+  }
+  /* manda un aviso a los celulares de quienes cumplen quien(usuario); un celular que ya no existe (404/410) se borra solo. Devuelve cuántos salieron y cuántos no */
+  async pushEnviar(quien, msg) {
+    const m = this.pushLeer();
+    if (!m.vapid || !isPlain(m.subs)) return { ok: 0, mal: 0 };
+    const texto = JSON.stringify({ t: String(msg.t || '').slice(0, 80), b: String(msg.b || '').slice(0, 200), u: String(msg.u || './'), g: String(msg.g || '').slice(0, 40) });
+    let ok = 0, mal = 0; const muertos = [];
+    for (const [id, x] of Object.entries(m.subs)) {
+      const usr = this.USERS.get(x.u);
+      if (!usr || !usr.activo || !quien(usr)) continue;
+      try {
+        const r = await pushPost(m.vapid, x, texto);
+        if (r.status === 404 || r.status === 410) { muertos.push(id); mal++; }
+        else if (r.status >= 200 && r.status < 300) ok++;
+        else { mal++; console.error('Aviso push rechazado:', r.status); }
+      } catch (e) { mal++; console.error('Aviso push falló:', e && e.message); }
+    }
+    if (muertos.length) { const f = this.pushLeer(); for (const id of muertos) if (f.subs) delete f.subs[id]; this.pushGuardar(f); }
+    return { ok, mal };
+  }
+  redPunto(id) { const d = this.readDoc('red', 'puntos'), it = d && isPlain(d.items) ? d.items[id] : null; return isPlain(it) ? it : null; }
+  /* quién recibe los avisos de la oficina: el administrador y quien edita clientes (menos el que hizo el cambio, que ya lo sabe) */
+  pushOficina(actor) { return usr => usr.id !== (actor && actor.id) && (usr.role === 'admin' || !!effPerms(usr).editarClientes); }
+  /* un aviso a la oficina: llega por el WebSocket a quien tiene la app abierta y por push al celular de todos los que activaron los avisos (sin esperar: el aviso nunca demora ni rompe el guardado) */
+  avisarOficina(actor, msg) {
+    try { for (const s of this.conexiones()) { const usr = this.USERS.get(s.uid); if (usr && usr.activo && this.pushOficina(actor)(usr)) this.sse(s, 'aviso', msg); } } catch (e) { /* una pantalla cerrada no importa */ }
+    (async () => { try { await this.pushEnviar(this.pushOficina(actor), msg); } catch (e) { console.error('Aviso push falló:', e && e.message); } })();
+  }
+  /* de una orden que se guarda, qué avisos corresponden: hoy, que el técnico dijo «la ONU está conectada» (falta levantarla) */
+  avisosOrden(u, existing, data) {
+    const out = [], its = isPlain(data && data.items) ? data.items : {}, old = existing && isPlain(existing.items) ? existing.items : {};
+    for (const [id, nw] of Object.entries(its)) {
+      const prev = old[id];
+      if (!isPlain(nw) || !nw.etpOnu || (prev && prev.etpOnu)) continue;
+      const cid = nw.clientId || (prev && prev.clientId), c = cid ? this.clienteDe(cid) : null;
+      const nap = c && c.nap ? this.redPunto(c.nap) : null;
+      out.push({ t: 'ONU conectada: falta levantarla', b: [c ? c.nombre : 'Cliente', c && c.equipo ? 'serie ' + c.equipo : '', c && c.nodo ? c.nodo : '', nap ? nap.nombre + (c.napPuerto ? ' puerto ' + c.napPuerto : '') : '', 'avisó ' + (u.nombre || 'el técnico')].filter(Boolean).join(' · '), u: './', g: 'onu-' + id });
+    }
+    return out;
+  }
   adminsActivos() { return [...this.USERS.values()].filter(u => u.role === 'admin' && u.activo); }
 
   /* ----- freno a los intentos de entrada -----
@@ -1340,7 +1464,7 @@ export class YapurDB extends DurableObject {
     const bad = canWrite(u, p, coll, op);
     if (bad) throw httpErr(403, bad, 'permission_denied');
     if (coll === 'ajustes' && id !== 'general') throw httpErr(400, 'Ruta inválida.');
-    let out, waKeys = [], extra = [];
+    let out, waKeys = [], extra = [], avisos = [];
     this.tx(() => {
       const existing = this.readDoc(coll, id);
       if (coll === 'ajustes') {
@@ -1352,6 +1476,7 @@ export class YapurDB extends DurableObject {
       if (why) throw httpErr(403, why, 'permission_denied');
       if (coll === 'red') { const inUse = this.redInUse(existing, data.items); if (inUse) throw httpErr(409, inUse, 'failed_precondition'); }
       if (coll === 'ordenes') extra = this.cierreInstalacion(existing, data);   /* instalación terminada: alta, «cobrar desde» y servicios que anotó el técnico */
+      if (coll === 'ordenes') avisos = this.avisosOrden(u, existing, data);
       /* cobro de quien cobra en la calle: el recibo le llega al cliente por WhatsApp (queda «pendiente» hasta que se envíe) */
       if (coll === 'pagos' && u.role !== 'admin' && !p.cobrar && p.cobrarCampo && this.waActivo()) {
         waKeys = Object.keys(data.items).filter(k => isPlain(data.items[k]) && !(existing && isPlain(existing.items) && k in existing.items));
@@ -1377,6 +1502,7 @@ export class YapurDB extends DurableObject {
     for (const e of extra) this.broadcastDoc('clientes', e.docId, 'merge', e.patch, e.seq);
     this.broadcastDoc(coll, id, sendOp, payload, out.seq);
     if (waKeys.length) this.waAvisar(id, waKeys);
+    for (const av of avisos) this.avisarOficina(u, av);
     this.snapshotSoon();
     return { ok: true, seq: out.seq, op: sendOp, data: this.viewData(u, p, coll, id, payload) };
   }
@@ -4171,6 +4297,10 @@ export class YapurDB extends DurableObject {
     if (p === '/api/olt/mapa' && m === 'PUT') { await this.needAdmin(request); return send(200, this.oltMapaGuardar(readBody(raw, 4e5))); }
     if (p === '/api/olt/auto' && m === 'POST') { await this.needAdmin(request); return send(200, this.oltAuto(readBody(raw, 500))); }
     if (p === '/api/olt/vincular' && m === 'POST') return send(200, this.oltVincular((await this.needAuth(request)).user, readBody(raw, 500)));
+    if (p === '/api/push/key' && m === 'GET') { const a = await this.needAuth(request), k = await this.pushClave(); return send(200, { key: k.vapid.pub, mios: Object.values(isPlain(k.subs) ? k.subs : {}).filter(x => x.u === a.user.id).length }); }
+    if (p === '/api/push/sub' && m === 'POST') return send(200, await this.pushAlta((await this.needAuth(request)).user, readBody(raw, 3e3)));
+    if (p === '/api/push/baja' && m === 'POST') return send(200, this.pushBaja((await this.needAuth(request)).user, readBody(raw, 2e3)));
+    if (p === '/api/push/prueba' && m === 'POST') { const a = await this.needAuth(request); return send(200, await this.pushEnviar(usr => usr.id === a.user.id, { t: 'Avisos activados', b: 'Así te va a llegar un aviso de YAPUR.NET.', u: './', g: 'prueba' })); }
     if (p === '/api/olt/leer-ahora' && m === 'POST') return send(200, this.oltLeerAhora((await this.needAuth(request)).user, readBody(raw, 500)));
     if (p === '/api/olt/pedidos' && m === 'GET') return send(200, await this.oltPedidos(request));
     if (p === '/api/olt/medida' && m === 'POST') return send(200, this.oltMedida((await this.needAuth(request)).user, readBody(raw, 500)));

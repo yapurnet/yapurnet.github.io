@@ -29,7 +29,7 @@ const NET=(function(){
   let baseSeq=0,synced=false,fresh=false,syncing=null,buffer=[],started=false;
   let es=null,esTimer=null,lastMsg=0,online=false,retry=0,retryT=null,persistT=null,dirty=new Set(),flushT=null;
   const watchers=new Set();
-  const handlers={status:[],me:[],kick:[],disp:[],contrato:[],ubic:[],sync:[],respaldo:[]};
+  const handlers={status:[],me:[],kick:[],disp:[],contrato:[],ubic:[],aviso:[],sync:[],respaldo:[]};
   /* servidor de respaldo: {rol:'activo'|'espera', url: la dirección del otro servidor, caido: este servidor no responde, limite: por el tope del día}. Se recuerda para poder avisar aunque el servidor no conteste. */
   let resp=null;try{resp=JSON.parse(lsGet('resp')||'null');}catch(e){}
   function setResp(p){
@@ -164,7 +164,7 @@ const NET=(function(){
     if(name==='hello'){retry=0;setOnline(true);if(started)fullSync().catch(()=>{});}
     else if(name==='doc'){if(!m)return;if(syncing)buffer.push(m);else applyDoc(m.coll,m.id,m.op,m.data,m.seq);}
     else if(name==='me'){try{me=m;lsSet('me',JSON.stringify(m));emit('me',m);}catch(e){}}
-    else if(name==='disp'||name==='contrato'||name==='ubic'){try{emit(name,m);}catch(e){}}
+    else if(name==='disp'||name==='contrato'||name==='ubic'||name==='aviso'){try{emit(name,m);}catch(e){}}
     else if(name==='kick'){lost('Tu acceso fue desactivado o cambiado. Entrá de nuevo.');}
     else if(name==='respaldo'){if(m&&m.rol)setResp({rol:m.rol});}
   }
@@ -201,7 +201,7 @@ const NET=(function(){
     const seen=()=>{lastMsg=Date.now();};
     s.addEventListener('hello',()=>onLive('hello'));
     s.addEventListener('ping',seen);
-    for(const nm of ['doc','me','disp','contrato','ubic','respaldo'])s.addEventListener(nm,ev=>{let m;try{m=JSON.parse(ev.data);}catch(e){return;}onLive(nm,m);});
+    for(const nm of ['doc','me','disp','contrato','ubic','aviso','respaldo'])s.addEventListener(nm,ev=>{let m;try{m=JSON.parse(ev.data);}catch(e){return;}onLive(nm,m);});
     s.addEventListener('kick',()=>onLive('kick'));
     s.onerror=()=>{if(es!==s)return;closeStream();setOnline(false);scheduleReconnect();};
     esTimer=setInterval(()=>{

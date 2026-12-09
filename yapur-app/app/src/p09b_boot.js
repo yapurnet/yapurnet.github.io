@@ -90,6 +90,7 @@ function startData(){
   if(!started.clientes){started.clientes=1;watchSharded('clientes',S.clientes,'clientes');}
   if(!started.red){started.red=1;watchSharded('red',S.red,'red');}
   if(!started.ct&&can('comodato')){started.ct=1;ctStart();}
+  if(!started.av){started.av=1;avisosSincronizar();}
   if(!started.ordenes){started.ordenes=1;watchSharded('ordenes',S.ordenes,'ordenes');}
   if(!started.egresos&&(S.realRole==='admin'||can('caja')||can('resumen'))){started.egresos=1;watchSharded('egresos',S.egresos,'egresos');}
   if(!started.pagos){
@@ -150,12 +151,14 @@ function openAccount(){
   const me=S.me;if(!me)return;
   openModal({title:'Mi cuenta',html:`<dl class="kv"><dt>Nombre</dt><dd>${esc(me.nombre)}</dd><dt>Usuario</dt><dd class="mono">${esc(me.usuario)}</dd><dt>Tipo</dt><dd>${esc(ROLE_NAME[me.role]||me.role)}</dd></dl>
     <p class="hint" style="margin-top:10px;font-style:italic">"${esc(fraseDelDia())}"</p>
+    ${avisosAplican()?'<div class="card flat" id="ac-avisos" style="margin:10px 0"></div>':''}
     <form class="form" id="ac-form" novalidate><h3>Cambiar mi clave</h3>
       ${F('Clave actual','ac-act','<input id="ac-act" type="password" autocomplete="current-password">')}
       ${F('Clave nueva','ac-new','<input id="ac-new" type="password" autocomplete="new-password">','Mínimo '+(me.role==='admin'?8:6)+' caracteres.')}
       <div class="actions start"><button class="btn primary" type="submit">Cambiar clave</button></div></form>
     <div class="actions"><button class="btn" type="button" id="ac-reload">Actualizar la app</button><button class="btn danger" type="button" id="ac-out">Cerrar sesión</button></div>`,
     onMount(el){
+      avisosTarjeta($('#ac-avisos',el));
       $('#ac-form',el).addEventListener('submit',async e=>{
         e.preventDefault();
         try{await NET.api('POST','/api/me/clave',{actual:$('#ac-act',el).value,nueva:$('#ac-new',el).value});toast('Clave cambiada');closeModal();}
@@ -261,6 +264,7 @@ setInterval(()=>{const t=todayStr();if(t!==_dia){_dia=t;if(S.ready)dataChanged('
   NET.on('me',onMeChanged);
   NET.on('status',updateNetBar);
   NET.on('disp',dispAviso);
+  NET.on('aviso',avisosEnPantalla);
   NET.on('respaldo',respBar);
   const devBar=$('#devBar');if(devBar)devBar.addEventListener('click',dispAbrir);
   let st;

@@ -913,9 +913,9 @@ function askConfirm(msg,okLabel,danger){
       onClose:()=>fin(false)});
   });
 }
-function toast(msg,kind){
+function toast(msg,kind,ms){
   const el=document.createElement('div');el.className='toast '+(kind||'');el.textContent=msg;$('#toastRoot').appendChild(el);
-  setTimeout(()=>el.classList.add('out'),3200);setTimeout(()=>el.remove(),3700);
+  const d=ms>0?ms:3200;setTimeout(()=>el.classList.add('out'),d);setTimeout(()=>el.remove(),d+500);
 }
 async function copyText(t,label){
   try{await navigator.clipboard.writeText(t);toast((label||'Texto')+' copiado');return;}catch(e){}
@@ -960,7 +960,7 @@ const NET=(function(){
   let baseSeq=0,synced=false,fresh=false,syncing=null,buffer=[],started=false;
   let es=null,esTimer=null,lastMsg=0,online=false,retry=0,retryT=null,persistT=null,dirty=new Set(),flushT=null;
   const watchers=new Set();
-  const handlers={status:[],me:[],kick:[],disp:[],contrato:[],ubic:[],sync:[],respaldo:[]};
+  const handlers={status:[],me:[],kick:[],disp:[],contrato:[],ubic:[],aviso:[],sync:[],respaldo:[]};
   /* servidor de respaldo: {rol:'activo'|'espera', url: la dirección del otro servidor, caido: este servidor no responde, limite: por el tope del día}. Se recuerda para poder avisar aunque el servidor no conteste. */
   let resp=null;try{resp=JSON.parse(lsGet('resp')||'null');}catch(e){}
   function setResp(p){
@@ -1095,7 +1095,7 @@ const NET=(function(){
     if(name==='hello'){retry=0;setOnline(true);if(started)fullSync().catch(()=>{});}
     else if(name==='doc'){if(!m)return;if(syncing)buffer.push(m);else applyDoc(m.coll,m.id,m.op,m.data,m.seq);}
     else if(name==='me'){try{me=m;lsSet('me',JSON.stringify(m));emit('me',m);}catch(e){}}
-    else if(name==='disp'||name==='contrato'||name==='ubic'){try{emit(name,m);}catch(e){}}
+    else if(name==='disp'||name==='contrato'||name==='ubic'||name==='aviso'){try{emit(name,m);}catch(e){}}
     else if(name==='kick'){lost('Tu acceso fue desactivado o cambiado. Entrá de nuevo.');}
     else if(name==='respaldo'){if(m&&m.rol)setResp({rol:m.rol});}
   }
@@ -1132,7 +1132,7 @@ const NET=(function(){
     const seen=()=>{lastMsg=Date.now();};
     s.addEventListener('hello',()=>onLive('hello'));
     s.addEventListener('ping',seen);
-    for(const nm of ['doc','me','disp','contrato','ubic','respaldo'])s.addEventListener(nm,ev=>{let m;try{m=JSON.parse(ev.data);}catch(e){return;}onLive(nm,m);});
+    for(const nm of ['doc','me','disp','contrato','ubic','aviso','respaldo'])s.addEventListener(nm,ev=>{let m;try{m=JSON.parse(ev.data);}catch(e){return;}onLive(nm,m);});
     s.addEventListener('kick',()=>onLive('kick'));
     s.onerror=()=>{if(es!==s)return;closeStream();setOnline(false);scheduleReconnect();};
     esTimer=setInterval(()=>{
@@ -9597,7 +9597,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='d170d38666';
+const BUILD='ab171ff5d8';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
@@ -9649,6 +9649,80 @@ function startUpdateWatch(){
   setInterval(()=>checkUpdates(false),10*60000);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkUpdates(false);});
   window.addEventListener('online',()=>checkUpdates(false));
+}
+
+/* ===== avisos al celular (push) ===== */
+/* La oficina y el administrador reciben un aviso en el celular cuando un técnico avisa «la ONU está conectada» (falta levantarla), aunque la app esté cerrada.
+   Funciona en Chrome del celular y en la app instalada desde Chrome («Agregar a la pantalla de inicio»). El APK no puede recibir avisos push (su navegador interno no los trae). */
+const avisosSoporte=()=>!!(('serviceWorker' in navigator)&&!!window.PushManager&&!!window.Notification&&(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1'));
+/* quién recibe avisos de la oficina: lo mismo que decide el servidor */
+const avisosAplican=()=>!!S.me&&(S.me.role==='admin'||can('editarClientes'));
+const avisosU8=t=>{const s=atob(String(t).replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(String(t).length/4)*4,'='));const a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a;};
+async function avisosSub(){
+  if(!avisosSoporte())return null;
+  try{const reg=await navigator.serviceWorker.ready;return await reg.pushManager.getSubscription();}catch(e){return null;}
+}
+/* le entrega al servidor la dirección de este celular (si ya la tiene, no cambia nada) */
+async function avisosEnviar(sub){
+  const j=sub.toJSON();
+  return NET.api('POST','/api/push/sub',{endpoint:j.endpoint,keys:j.keys,ua:(navigator.userAgent||'').slice(0,120)});
+}
+async function avisosActivar(){
+  if(!avisosSoporte())throw new Error('Este navegador no permite avisos.');
+  const perm=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+  if(perm!=='granted')throw new Error(perm==='denied'?'Los avisos están bloqueados para esta página. Se desbloquean desde los permisos del navegador.':'No aceptaste los avisos.');
+  const reg=await navigator.serviceWorker.ready,k=await NET.api('GET','/api/push/key'),clave=avisosU8(k.key);
+  let sub=await reg.pushManager.getSubscription();
+  if(sub){   // una suscripción hecha con otra clave del servidor no sirve: se rehace
+    const ak=sub.options&&sub.options.applicationServerKey?new Uint8Array(sub.options.applicationServerKey):null;
+    if(ak&&(ak.length!==clave.length||ak.some((x,i)=>x!==clave[i]))){await sub.unsubscribe();sub=null;}
+  }
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:clave});
+  await avisosEnviar(sub);
+  return sub;
+}
+async function avisosDesactivar(){
+  const sub=await avisosSub();
+  if(!sub)return;
+  const ep=sub.endpoint;
+  try{await NET.api('POST','/api/push/baja',{endpoint:ep});}catch(e){}
+  try{await sub.unsubscribe();}catch(e){}
+}
+/* al entrar: si ya tenía los avisos activados, se le recuerda la dirección al servidor (por si el navegador la cambió) */
+async function avisosSincronizar(){
+  if(!avisosAplican()||!avisosSoporte()||Notification.permission!=='granted')return;
+  try{const sub=await avisosSub();if(sub)await avisosEnviar(sub);}catch(e){}
+}
+/* el aviso llega por el WebSocket cuando la app está abierta: dura más que un toast común, porque es algo que hay que ir a mirar */
+function avisosEnPantalla(m){
+  if(!m||!m.t||!avisosAplican())return;
+  toast(m.t+(m.b?'. '+m.b:''),'',12000);
+}
+/* la tarjeta de «Mi cuenta» */
+async function avisosTarjeta(box){
+  if(!box)return;
+  if(!avisosSoporte()){
+    box.innerHTML='<h3>Avisos en este celular</h3><div class="hint">'+(window.YapurApp?'Esta es la app instalada (APK) y no puede recibir avisos. Para recibirlos, abrí YAPUR.NET desde Chrome en el celular y activalos desde «Mi cuenta».':'Este navegador no permite avisos. Probá desde Chrome en el celular.')+'</div>';
+    return;
+  }
+  const sub=await avisosSub(),perm=Notification.permission;
+  box.innerHTML='<h3>Avisos en este celular</h3><p class="muted small">Te avisamos cuando un técnico conecta una ONU y hay que levantarla, aunque tengas la app cerrada.</p>'+
+    (sub&&perm==='granted'
+      ?'<div class="notice ok">Los avisos están <b>activados</b> en este celular.</div><div class="actions start"><button class="btn small" type="button" data-av="prueba">Mandarme un aviso de prueba</button><button class="btn small ghost" type="button" data-av="off">Desactivar</button></div>'
+      :perm==='denied'
+        ?'<div class="notice warn">Los avisos están bloqueados para esta página. Se desbloquean desde los permisos del navegador (el candado de la barra de direcciones).</div>'
+        :'<div class="actions start"><button class="btn primary" type="button" data-av="on">Activar avisos</button></div>')+'<div class="hint" data-av-msg></div>';
+  const msg=t=>{const n=$('[data-av-msg]',box);if(n)n.textContent=t||'';};
+  box.onclick=async e=>{
+    const b=e.target.closest('[data-av]');if(!b)return;
+    b.disabled=true;
+    try{
+      if(b.dataset.av==='on'){await avisosActivar();toast('Avisos activados');await avisosTarjeta(box);return;}
+      if(b.dataset.av==='off'){await avisosDesactivar();toast('Avisos desactivados');await avisosTarjeta(box);return;}
+      if(b.dataset.av==='prueba'){msg('Mandando…');const r=await NET.api('POST','/api/push/prueba',{});msg(r&&r.ok?'Salió. Tendría que aparecer en unos segundos.':'No salió: desactivá los avisos y volvé a activarlos.');}
+    }catch(err){msg(err.message||'No se pudo.');}
+    b.disabled=false;
+  };
 }
 
 /* ===== sesión y permisos ===== */
@@ -9743,6 +9817,7 @@ function startData(){
   if(!started.clientes){started.clientes=1;watchSharded('clientes',S.clientes,'clientes');}
   if(!started.red){started.red=1;watchSharded('red',S.red,'red');}
   if(!started.ct&&can('comodato')){started.ct=1;ctStart();}
+  if(!started.av){started.av=1;avisosSincronizar();}
   if(!started.ordenes){started.ordenes=1;watchSharded('ordenes',S.ordenes,'ordenes');}
   if(!started.egresos&&(S.realRole==='admin'||can('caja')||can('resumen'))){started.egresos=1;watchSharded('egresos',S.egresos,'egresos');}
   if(!started.pagos){
@@ -9803,12 +9878,14 @@ function openAccount(){
   const me=S.me;if(!me)return;
   openModal({title:'Mi cuenta',html:`<dl class="kv"><dt>Nombre</dt><dd>${esc(me.nombre)}</dd><dt>Usuario</dt><dd class="mono">${esc(me.usuario)}</dd><dt>Tipo</dt><dd>${esc(ROLE_NAME[me.role]||me.role)}</dd></dl>
     <p class="hint" style="margin-top:10px;font-style:italic">"${esc(fraseDelDia())}"</p>
+    ${avisosAplican()?'<div class="card flat" id="ac-avisos" style="margin:10px 0"></div>':''}
     <form class="form" id="ac-form" novalidate><h3>Cambiar mi clave</h3>
       ${F('Clave actual','ac-act','<input id="ac-act" type="password" autocomplete="current-password">')}
       ${F('Clave nueva','ac-new','<input id="ac-new" type="password" autocomplete="new-password">','Mínimo '+(me.role==='admin'?8:6)+' caracteres.')}
       <div class="actions start"><button class="btn primary" type="submit">Cambiar clave</button></div></form>
     <div class="actions"><button class="btn" type="button" id="ac-reload">Actualizar la app</button><button class="btn danger" type="button" id="ac-out">Cerrar sesión</button></div>`,
     onMount(el){
+      avisosTarjeta($('#ac-avisos',el));
       $('#ac-form',el).addEventListener('submit',async e=>{
         e.preventDefault();
         try{await NET.api('POST','/api/me/clave',{actual:$('#ac-act',el).value,nueva:$('#ac-new',el).value});toast('Clave cambiada');closeModal();}
@@ -9914,6 +9991,7 @@ setInterval(()=>{const t=todayStr();if(t!==_dia){_dia=t;if(S.ready)dataChanged('
   NET.on('me',onMeChanged);
   NET.on('status',updateNetBar);
   NET.on('disp',dispAviso);
+  NET.on('aviso',avisosEnPantalla);
   NET.on('respaldo',respBar);
   const devBar=$('#devBar');if(devBar)devBar.addEventListener('click',dispAbrir);
   let st;
