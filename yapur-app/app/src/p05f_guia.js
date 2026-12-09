@@ -54,8 +54,15 @@ function guiaIpLibre(red,selfId){
   return '';
 }
 /* de qué PON es una caja: lo dice el empalme del que cuelga (si el perfil lo ve) o, si no, la red de los clientes que ya tiene */
+/* el PON que dice el nombre de una caja: «pon 41» es el PON 1 (la VLAN 41), «PON 3» es el 3; 0 si el nombre no dice */
+function guiaPonDeNombre(t){
+  const s=norm(String(t||'')),m=/(^|[^a-z0-9])pon[\s_-]*4([1-8])(?![0-9])/.exec(s)||/(^|[^a-z0-9])pon[\s_-]*([1-8])(?![0-9])/.exec(s);
+  return m?Number(m[2]):0;
+}
 function guiaPonDeCaja(id){
   let p=redGet(id),vueltas=0;
+  const dn=p?guiaPonDeNombre(p.nombre):0;
+  if(dn)return dn;   /* el nombre que le puso quien la cargó («Caja 3/4 pon 41 Primaria») manda sobre lo que se dedujo */
   if(p&&Number.isInteger(p.pon)&&p.pon>=1)return p.pon;   /* el servidor (o la oficina) lo dejó anotado en la caja: lo ve cualquiera que vea la caja */
   while(p&&vueltas++<12){
     if(Array.isArray(p.pons)&&p.pons.length===1)return Number(p.pons[0])||0;
@@ -66,17 +73,33 @@ function guiaPonDeCaja(id){
   const mejor=Object.entries(cuenta).sort((a,b)=>b[1]-a[1])[0];
   return mejor?Number(mejor[0]):0;
 }
-/* la caja con lugar más cercana a un punto {lat,lng} */
-function guiaCajaCerca(from,pon){
-  if(!from||!hasGeo(from))return null;
-  const ok=new Set(napCajas('',pon,false).l.map(x=>x.p.id));
-  let best=null;
-  for(const p of redList()){
-    if(p.tipo!=='nap'||!hasGeo(p)||(p.puertos&&napUsed(p.id)>=p.puertos)||!ok.has(p.id))continue;
-    const d=distM(from,p);
-    if(!best||d<best.d)best={p,d};
-  }
-  return best;
+/* TODAS las cajas de un PON (con lugar primero, de la más cerca a la más lejos si se sabe dónde está la casa; las llenas al final) */
+function guiaCajasPon(pn,from){
+  const l=napCajas('',pn).l.map(({p,sinPon})=>{
+    const u=napUsed(p.id),llena=!!(p.puertos&&u>=p.puertos);
+    return {p,sinPon,u,llena,lib:p.puertos?Math.max(0,p.puertos-u):null,d:from&&hasGeo(from)&&hasGeo(p)?distM(from,p):null};
+  });
+  l.sort((a,b)=>(a.llena-b.llena)||((a.d!=null&&b.d!=null)?a.d-b.d:(a.d!=null?-1:(b.d!=null?1:redCmp(a.p,b.p)))));
+  const rec=l.find(x=>!x.llena&&x.d!=null);
+  if(rec)rec.rec=true;
+  return l;
+}
+/* la lista de cajas para tocar: un renglón por caja con su nombre, la referencia, los puertos libres y la distancia */
+function guiaCajasHTML(l,attr,act){
+  return '<div class="gcajas">'+l.map(x=>{
+    const r=napRef(x.p),pu=x.llena?'llena ('+x.u+'/'+x.p.puertos+')':x.lib!=null?x.lib+(x.lib===1?' puerto libre':' puertos libres')+' de '+x.p.puertos:x.u+(x.u===1?' cliente':' clientes');
+    return '<button type="button" class="gcaja'+(x.rec?' rec':'')+(x.llena?' llena':'')+'" data-'+attr+'="'+act+'" data-v="'+esc(x.p.id)+'"'+(x.llena?' disabled':'')+'><span class="gc-n">'+esc(x.p.nombre)+'</span>'+(r?'<span class="gc-r">'+esc(r)+'</span>':'')+
+      '<span class="gc-i">'+(x.rec?'<b>La más cercana</b> · ':'')+esc(pu)+(x.d!=null?' · a '+esc(fmtDist(x.d)):'')+(x.sinPon?' · sin PON asignado':'')+'</span></button>';
+  }).join('')+'</div>';
+}
+/* los puertos de la caja para tocar (los usados, apagados); null si la caja no dice cuántos puertos tiene */
+function guiaPuertosHTML(nap,selfId,attr,act){
+  const max=Number(nap&&nap.puertos)||0;
+  if(!(max>=1&&max<=32))return null;
+  const usados=new Set(napClients(nap.id).filter(c=>c.id!==selfId).map(c=>parseInt(c.napPuerto,10)).filter(n=>n>=1));
+  let h='<div class="gpuertos">';
+  for(let i=1;i<=max;i++)h+=usados.has(i)?'<button type="button" class="gpuerto usado" disabled><b>'+i+'</b><small>ocupado</small></button>':'<button type="button" class="gpuerto" data-'+attr+'="'+act+'" data-v="'+i+'"><b>'+i+'</b><small>libre</small></button>';
+  return h+'</div>';
 }
 /* La IP se pide recién en la casa del cliente, con la ONU (o la antena) conectada: la orden de instalación está «en curso» (tocó «Llegué, empiezo») o se está terminando */
 const GUIA_TIPOS=['instalacion','falla','visita'];   /* órdenes donde el técnico está en el domicilio: la guía le va pidiendo lo que falta */
@@ -154,93 +177,130 @@ function guiaMostrar(){
   if(caja)caja.scrollTop+=g.getBoundingClientRect().top-caja.getBoundingClientRect().top-8;
 }
 
+/* el PON de la caja más cercana a la casa que tenga ubicación y PON conocido: {p,n,d} */
+function guiaPonCerca(from){
+  if(!from||!hasGeo(from))return null;
+  let best=null;
+  for(const p of redList()){
+    if(p.tipo!=='nap'||!hasGeo(p))continue;
+    const n=guiaPonDeCaja(p.id);if(!n)continue;
+    const d=distM(from,p);
+    if(!best||d<best.d)best={p,n,d};
+  }
+  return best;
+}
+/* Los datos del cliente que todavía faltan, con un botón para ir al campo (la ubicación se toma con el GPS) */
+function guiaDatosHTML(fc,btn,fila){
+  return fc.length
+    ?'<div><b>Datos del cliente</b></div><div class="small" style="margin-top:4px">Falta: '+fc.map(x=>esc(x[1])).join(', ')+'.</div>'+fila(fc.map(x=>x[0]==='geo'?btn('cli-gps','','Estoy en la casa: tomar la ubicación',true):btn('ir',x[3],x[4])).join(''))
+    :'<div class="small">✔ Datos del cliente completos.</div>';
+}
+/* La guía de la ficha lleva de a UN paso por vez: arriba una tira con los pasos (lo ya hecho, resumido; tocarlo permite cambiarlo) y abajo solo lo que toca.
+   Cada paso se da por hecho mirando lo que ya hay en la ficha, así que al abrirla siempre muestra el próximo que falta, y al elegir algo aparece el siguiente solo. */
 function guiaRender(el,ctx){
   const box=$('#cf-guia',el);if(!box)return;
   const draw=()=>guiaRender(el,ctx);
   const g=i=>{const n=$('#'+i,el);return n?n.value.trim():'';};
-  const tec=g('cf-tec'),nodo=g('cf-nodo'),ip=g('cf-ip'),napSel=$('#cf-nap',el),nap=napSel?napSel.value:'',pu=g('cf-nap-puerto');
+  const tec=g('cf-tec'),nodo=g('cf-nodo'),ip=g('cf-ip'),napSel=$('#cf-nap',el),nap=napSel?napSel.value:'',pu=g('cf-nap-puerto'),equipo=g('cf-equipo');
   const btn=(act,v,txt,on)=>`<button class="btn small${on?' primary':''}" type="button" data-g="${act}" data-v="${esc(v)}">${esc(txt)}</button>`;
-  const fila=h=>`<div class="actions start" style="margin-top:6px">${h}</div>`;
-  const h=[],enCasa=!!(ctx.verIp||guiaEnCasa(ctx.selfId));
+  const fila=h=>`<div class="actions start" style="margin-top:8px">${h}</div>`;
+  const enCasa=!!(ctx.verIp||guiaEnCasa(ctx.selfId)),full=can('editarClientes'),fib=tec==='fibra';
+  const gp0=$('#cf-geo',el),cc=gp0?parseCoords(gp0.value):null,from=cc&&hasGeo(cc)?cc:null;
+  const d={tec,nodo,ip,tel:g('cf-tel'),dir:g('cf-dir'),dni:g('cf-dni'),planId:g('cf-plan'),equipo,lat:cc?cc.lat:null,lng:cc?cc.lng:null};
+  let fc=guiaFaltanCliente(d,guiaCampos(el,null),enCasa);
+  const pasos=[];let fin=null;
   if(!tec){
-    h.push('<div><b>¿La instalación es por fibra o por antena?</b></div>'+fila(btn('tec','fibra','Fibra óptica')+btn('tec','wireless','Antena wireless')));
+    pasos.push({k:'tec',t:'Tecnología',ok:false,res:'',body:()=>'<div><b>¿La instalación es por fibra o por antena?</b></div>'+fila(btn('tec','fibra','Fibra óptica',true)+btn('tec','wireless','Antena wireless',true))});
   }else{
-    const zs=guiaZonas(tec),{porNodo,porIp,z}=guiaZonaDe(tec,nodo,ip),fib=tec==='fibra',ord=fib?guiaOrdenPasos(ctx.selfId):null;
+    const zs=guiaZonas(tec),{porNodo,porIp,z}=guiaZonaDe(tec,nodo,ip),ips=ipsDe({ip}),ord=fib?guiaOrdenPasos(ctx.selfId):null;
     if(ord){
+      /* la instalación de fibra en marcha lleva su propio paso a paso (casa, caja, tendido, potencia, ONU, IP): la ficha no se lo salta */
       const cl=S.clientes.get(ctx.selfId),st=pasosEstado(cl,ord),cur=st.findIndex(x=>!x.ok);
-      h.push('<div><b>Esta instalación va paso a paso.</b> '+(cur<0?'Ya está todo listo: terminá la orden.':'Va por el paso '+(cur+1)+' de '+st.length+': <b>'+esc(PASOS_TIT[st[cur].k])+'</b>.')+'</div><div class="small" style="margin-top:4px">'+pasosTira(st)+'</div>'+fila(btn('pasos',ord.id,'Seguir los pasos',true)));
-    }else{
-    h.push('<div><b>'+(fib?'¿De qué PON sale?':'¿A qué nodo apunta la antena?')+'</b></div>'+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join('')));
-    if(fib&&napSel){
-      const p=nap?redGet(nap):null;
-      if(!nap){
-        /* primero el PON; con el PON elegido se muestran ahí mismo las cajas de ese PON (con lugar), de la más cerca a la más lejos */
-        const pn=z?z.n:0;
-        if(!pn)h.push('<div style="margin-top:8px">Elegí de qué PON sale y te muestro las cajas de ese PON.</div>');
-        else{
-          const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),conGeo=!!(from&&hasGeo(from));
-          const l=napCajas('',pn,false).l.filter(x=>!(x.p.puertos&&napUsed(x.p.id)>=x.p.puertos)).map(({p,sinPon})=>({p,sinPon,d:conGeo&&hasGeo(p)?distM(from,p):null}));
-          l.sort((a,b)=>(a.d!=null&&b.d!=null)?a.d-b.d:(a.d!=null?-1:(b.d!=null?1:redCmp(a.p,b.p))));
-          let t;
-          if(!l.length)t='<b>No hay cajas del PON '+pn+' con lugar.</b> Puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
-          else{
-            t='<b>Cajas del PON '+pn+'</b> con lugar'+(conGeo?', de la más cerca a la más lejos':'')+'. Tocá la del cliente.';
-            if(!conGeo)t+=' Cargá la ubicación del cliente y las ordeno por cercanía.';
-            else if(l[0].d!=null&&l[0].d>GUIA_LEJOS)t+=' La más cercana queda lejos: puede que falte cargar la caja de esta zona.';
-          }
-          h.push('<div style="margin-top:8px">'+t+'</div>'+(l.length?fila(l.slice(0,6).map((x,i)=>btn('caja-usar',x.p.id,x.p.nombre+(napRef(x.p)?' ('+napRef(x.p)+')':'')+' · '+napUsed(x.p.id)+(x.p.puertos?'/'+x.p.puertos:'')+(x.d!=null?' · a '+fmtDist(x.d):'')+(x.sinPon?' · sin PON asignado':''),i===0&&x.d!=null)).join('')):''));
-        }
-      }else{
-        h.push('<div>✔ Caja: <b>'+esc(p?p.nombre:'elegida')+'</b>'+(p&&napRef(p)?' ('+esc(napRef(p))+')':'')+(pu?' · puerto '+esc(pu):'. <b>Falta el puerto.</b>')+'</div>');
-        if(!pu){
-          const pl=guiaPuertosLibres(nap,ctx.selfId);
-          if(pl&&pl.libres.length)h.push('<div class="small" style="margin-top:4px">Puertos libres de la caja: <b>'+pl.libres.join(', ')+'</b>.</div>'+fila(pl.libres.map((n,i)=>btn('puerto',n,i?String(n):'Usar el puerto '+n+' (libre)',!i)).join('')));
-          else if(pl&&pl.llena)h.push('<div style="margin-top:6px"><b>Esa caja está llena.</b> Elegí otra.</div>'+fila(btn('caja-quitar','','Elegir otra caja')));
-        }
-        if(p&&!hasGeo(p)){
-          const puede=can('red');
-          let t='<b>Esa caja no está geolocalizada.</b> '+(puede?'Si estás frente a ella, guardá su ubicación y queda para los próximos que se instalen.':'Hay que geolocalizarla (se hace en la pestaña Red, estando frente a la caja).');
+      ctx.paso='orden';
+      box.innerHTML='<div><b>Esta instalación va paso a paso.</b> '+(cur<0?'Ya está todo listo: terminá la orden.':'Va por el paso '+(cur+1)+' de '+st.length+': <b>'+esc(PASOS_TIT[st[cur].k])+'</b>.')+'</div><div class="small" style="margin-top:4px">'+pasosTira(st)+'</div>'+fila(btn('pasos',ord.id,'Seguir los pasos',true))+
+        '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line,#ddd)">'+guiaDatosHTML(fc,btn,fila)+'</div>';
+      return;
+    }
+    pasos.push({k:'tec',t:'Tecnología',ok:true,res:fib?'Fibra':'Antena',body:()=>'<div><b>¿La instalación es por fibra o por antena?</b></div>'+fila(btn('tec','fibra','Fibra óptica',fib)+btn('tec','wireless','Antena wireless',!fib))});
+    if(!full)pasos.push({k:'casa',t:'Casa',ok:!!from||!!ctx.skipCasa,res:from?'Casa ubicada':'Casa sin ubicar',body:()=>'<div><b>¿Ya estás en la casa del cliente?</b></div><div class="small" style="margin-top:4px">Tomá su ubicación desde ahí: te ordeno las cajas de la más cerca a la más lejos y queda guardada para los próximos reclamos.</div>'+fila(btn('cli-gps','','Estoy en la casa: tomar la ubicación',true)+btn('saltar-casa','','Más tarde'))});
+    const otraZona=!z&&ip?guiaZonas(fib?'wireless':'fibra').find(x=>ips.some(i=>i.startsWith(x.red))):null;
+    /* el paso de la IP: en una antena se carga en la casa; en la fibra solo aparece si la ficha ya trae una IP que no es del PON (p. ej. la de una antena anterior) */
+    const ipPaso=()=>{
+      const ipOk=ips.some(i=>i.startsWith(z.red)),cruz=!!(porNodo&&porIp&&porNodo!==porIp);
+      return {k:'ip',t:'IP',ok:ips.length>0&&ipOk&&!cruz,res:'IP '+(ips[0]||''),body:()=>{
+        let t='<div class="small">'+(fib?'':'Nodo ')+'<b>'+esc(z.corto)+'</b> · las IP son <b>'+esc(z.red)+'X</b>.</div>';
+        if(cruz)t+='<div style="margin-top:6px"><b>Ojo:</b> el nodo dice <b>'+esc(porNodo.corto)+'</b> y la IP es de <b>'+esc(porIp.corto)+'</b>. Revisá cuál es.</div>'+guiaIpHTML(z,ctx,draw,btn,fila,' ('+porNodo.corto+')');
+        else if(!ips.length)t+='<div style="margin-top:6px"><b>¿Qué IP le diste?</b></div>'+guiaIpHTML(z,ctx,draw,btn,fila);
+        else if(!ipOk)t+='<div style="margin-top:6px"><b>Ojo:</b> la IP que hay no es de '+esc(z.corto)+'.</div>'+guiaIpHTML(z,ctx,draw,btn,fila);
+        return t;
+      }};
+    };
+    if(fib){
+      pasos.push({k:'pon',t:'PON',ok:!!z,res:z?z.corto:'',body:()=>{
+        const sug=from?guiaPonCerca(from):null,cerca=sug&&sug.d<=GUIA_LEJOS;
+        return '<div><b>¿De qué PON sale?</b></div>'+(cerca?'<div class="small" style="margin-top:4px">La caja más cercana a la casa ('+esc(sug.p.nombre)+', a '+esc(fmtDist(sug.d))+') es del <b>PON '+sug.n+'</b>.</div>':'')+
+          (otraZona?'<div style="margin-top:6px"><b>Ojo:</b> la IP de la ficha es de una antena ('+esc(otraZona.corto)+'), no de fibra.</div>':'')+
+          fila(zs.map(x=>btn('zona',x.k,x.corto,(z&&z.k===x.k)||(!z&&cerca&&sug.n===x.n))).join(''));
+      }});
+      if(napSel){
+        const p=nap?redGet(nap):null,ponCaja=nap?guiaPonDeCaja(nap):0,malPon=!!(z&&ponCaja&&ponCaja!==z.n);
+        pasos.push({k:'caja',t:'Caja',ok:!!(z&&nap&&!malPon),res:p?p.nombre:'Caja',body:()=>{
+          if(!z)return '<div><b>Primero elegí el PON</b> y te muestro sus cajas.</div>';
+          const l=guiaCajasPon(z.n,from);
+          let t='';
+          if(malPon)t+='<div class="notice warn" style="margin-bottom:8px">La caja que figura (<b>'+esc(p.nombre)+'</b>) es del <b>PON '+ponCaja+'</b>, no del PON '+z.n+'.'+fila(btn('zona','pon'+ponCaja,'Usar PON '+ponCaja)+btn('caja-quitar','','Elegir otra caja'))+'</div>';
+          if(!l.length)return t+'<div><b>No hay cajas cargadas del PON '+z.n+'.</b> Se cargan en la pestaña Red, con su ubicación.</div>';
+          t+='<div><b>¿De cuál caja sale?</b> <span class="small">PON '+z.n+' · '+l.length+(l.length===1?' caja':' cajas')+'</span></div>';
+          const rec=l.find(x=>x.rec);
+          if(!from)t+='<div class="small" style="margin-top:4px">Con la ubicación de la casa cargada, las ordeno de la más cerca a la más lejos.</div>';
+          else if(rec&&rec.d>GUIA_LEJOS)t+='<div class="small" style="margin-top:4px">La más cercana queda lejos: puede que falte cargar la caja de esta zona.</div>';
+          return t+guiaCajasHTML(l,'g','caja-usar');
+        }});
+        pasos.push({k:'puerto',t:'Puerto',ok:!!(nap&&pu),res:'Puerto '+pu,body:()=>{
+          if(!p)return '<div><b>Primero elegí la caja.</b></div>';
+          const pl=guiaPuertosLibres(nap,ctx.selfId),grid=guiaPuertosHTML(p,ctx.selfId,'g','puerto');
+          if(pl&&pl.llena)return '<div><b>Esa caja está llena.</b> Elegí otra.</div>'+fila(btn('caja-quitar','','Elegir otra caja',true));
+          return '<div>Caja: <b>'+esc(p.nombre)+'</b>'+(napRef(p)?' <span class="small">('+esc(napRef(p))+')</span>':'')+'</div><div style="margin-top:6px"><b>¿Qué puerto usaste?</b> <span class="small">Tocá el número.</span></div>'+
+            (grid||('<div class="field" style="margin-top:8px"><label for="gs-pu">Puerto</label><input id="gs-pu" type="number" min="1" max="'+esc(p.puertos||288)+'" inputmode="numeric" value="'+esc(ctx.pu||'')+'"></div>'+fila(btn('puerto-in','','Guardar el puerto',true))))+
+            (ctx.msg&&ctx.msgDe==='puerto'?'<div class="small" style="margin-top:6px"><b>'+esc(ctx.msg)+'</b></div>':'')+
+            '<div style="margin-top:8px">'+btn('caja-quitar','','Cambiar de caja')+'</div>';
+        }});
+        if(p&&!hasGeo(p)&&can('red'))pasos.push({k:'cajageo',t:'Ubicar la caja',ok:ctx.sinGeoCaja===nap,res:'Caja sin ubicar',body:()=>{
+          let t='<div><b>Esa caja no está geolocalizada.</b> Si estás frente a ella, guardá su ubicación y queda para los próximos que se instalen.</div>';
           if(ctx.cap&&ctx.capId===nap){
-            const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),d=from&&hasGeo(from)?distM(from,ctx.cap):null;
-            t='Tomé tu ubicación (precisión '+esc(Math.round(ctx.cap.acc))+' m)'+(d!=null?'; queda a <b>'+esc(fmtDist(d))+'</b> de la casa del cliente'+(d>GUIA_LEJOS?'. <b>Es lejos: ¿seguro que estás frente a la caja?</b>':''):'')+'.';
-            h.push('<div style="margin-top:6px">'+t+'</div>'+fila(btn('caja-geo-ok',nap,'Guardar como ubicación de la caja')+btn('caja-geo-no','','Descartar')));
-          }else if(ctx.buscando){
-            h.push('<div style="margin-top:6px">'+esc(ctx.msg||'Buscando tu ubicación…')+'</div>');
-          }else{
-            h.push('<div style="margin-top:6px">'+t+'</div>'+(ctx.msg?'<div class="small" style="margin-top:6px"><b>'+esc(ctx.msg)+'</b></div>':'')+(puede?fila(btn('caja-geo',nap,'Estoy frente a la caja: tomar su ubicación')):''));
+            const dd=from?distM(from,ctx.cap):null;
+            return '<div>Tomé tu ubicación (precisión '+esc(Math.round(ctx.cap.acc))+' m)'+(dd!=null?'; queda a <b>'+esc(fmtDist(dd))+'</b> de la casa del cliente'+(dd>GUIA_LEJOS?'. <b>Es lejos: ¿seguro que estás frente a la caja?</b>':''):'')+'.</div>'+fila(btn('caja-geo-ok',nap,'Guardar como ubicación de la caja',true)+btn('caja-geo-no','','Descartar'));
           }
-        }
-        const ponCaja=guiaPonDeCaja(nap);
-        if(ponCaja&&!(z&&z.n===ponCaja))h.push('<div style="margin-top:6px">Esa caja es del <b>PON '+ponCaja+'</b>.</div>'+fila(btn('zona','pon'+ponCaja,'Usar PON '+ponCaja)));
+          if(ctx.buscando)return '<div>'+esc(ctx.msg||'Buscando tu ubicación…')+'</div>';
+          return t+(ctx.msg?'<div class="small" style="margin-top:6px"><b>'+esc(ctx.msg)+'</b></div>':'')+fila(btn('caja-geo',nap,'Estoy frente a la caja: tomar su ubicación',true)+btn('sin-geo-caja',nap,'Seguir sin ubicarla'));
+        }});
       }
+      if(z&&ips.length)pasos.push(ipPaso());
+      if(enCasa)pasos.push({k:'serie',t:'ONU',ok:!guiaVacio(equipo),res:'ONU '+equipo,body:()=>'<div><b>Serie de la ONU.</b> Está en la etiqueta del equipo (empieza con TPLG).</div><div class="field" style="margin-top:8px"><input id="gs-sn" class="mono" autocapitalize="characters" autocomplete="off" placeholder="TPLG…" value="'+esc(ctx.sn!=null?ctx.sn:equipo)+'"></div>'+(ctx.msg&&ctx.msgDe==='serie'?'<div class="small" style="margin-top:6px"><b>'+esc(ctx.msg)+'</b></div>':'')+fila(btn('serie','','Guardar la serie',true))});
+      fc=fc.filter(x=>x[0]!=='equipo');
+    }else{
+      pasos.push({k:'pon',t:'Nodo',ok:!!z,res:z?z.corto:'',body:()=>'<div><b>¿A qué nodo apunta la antena?</b></div>'+(otraZona?'<div style="margin-top:6px"><b>Ojo:</b> la IP de la ficha es de fibra ('+esc(otraZona.corto)+'), no de una antena.</div>':'')+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join(''))});
+      if(z&&(enCasa||ips.length))pasos.push(ipPaso());
+      else if(z)pasos.push({k:'ipespera',t:'IP',ok:!!ctx.skipIp,res:'IP: más tarde',body:()=>'<div><b>¿La antena ya está conectada?</b></div><div class="small" style="margin-top:4px">La IP se carga en la casa del cliente, con la antena conectada: ahí te sugiero la primera libre del nodo.</div>'+fila(btn('ver-ip','','Ya está conectada: ver IP libre',true)+btn('saltar-ip','','Más tarde'))});
     }
-    const ips=ipsDe({ip});
-    if(fib&&z&&!ips.length){
-      h.push('<div class="small" style="margin-top:8px">La IP de la fibra no se elige: la toma la ONU sola y se ve al final de la instalación, cuando la oficina levanta la ONU (después de medir la potencia).</div>');
-    }else if(z&&!ips.length&&!enCasa){
-      h.push('<div class="small" style="margin-top:8px">La IP se carga en la casa del cliente, con '+(fib?'la ONU':'la antena')+' conectada.</div>'+fila(btn('ver-ip','','Ya está conectada: ver IP libre')));
-    }else if(z){
-      const ipOk=ips.some(i=>i.startsWith(z.red));
-      h.push('<div class="small" style="margin-top:6px">'+(fib?'':'Nodo ')+'<b>'+esc(z.corto)+'</b> · las IP son <b>'+esc(z.red)+'X</b>.</div>');
-      if(porNodo&&porIp&&porNodo!==porIp)h.push('<div style="margin-top:6px"><b>Ojo:</b> el nodo dice <b>'+esc(porNodo.corto)+'</b> y la IP es de <b>'+esc(porIp.corto)+'</b>. Revisá cuál es.</div>'+guiaIpHTML(z,ctx,draw,btn,fila,' ('+porNodo.corto+')'));
-      else if(!ips.length)h.push(guiaIpHTML(z,ctx,draw,btn,fila));
-      else if(!ipOk)h.push('<div style="margin-top:6px"><b>Ojo:</b> la IP que hay no es de '+esc(z.corto)+'.</div>'+guiaIpHTML(z,ctx,draw,btn,fila));
-    }else if(ip){
-      const otra=guiaZonas(fib?'wireless':'fibra').find(x=>ipsDe({ip}).some(i=>i.startsWith(x.red)));
-      if(otra)h.push('<div style="margin-top:6px"><b>Ojo:</b> esa IP es de '+(fib?'una antena':'fibra')+' ('+esc(otra.corto)+'), no de '+(fib?'fibra':'una antena')+'.</div>');
-    }
-    const f=guiaFaltan({tec,nodo,nap,napPuerto:pu,ip},!!napSel,enCasa);
-    h.push('<div class="small" style="margin-top:10px">'+(f.length?'Falta: '+f.map(esc).join(', ')+'.':enCasa||ips.length?'✔ Datos técnicos completos.':'✔ Por ahora no falta nada: la IP va después.')+'</div>');
-    }
+    pasos.push({k:'datos',t:'Datos',ok:!fc.length,res:'Datos completos',body:()=>guiaDatosHTML(fc,btn,fila)});
+    fin=()=>{
+      let t='<div><b>✔ Listo: no falta nada.</b> Tocá «Guardar».</div>';
+      if(fib&&z&&!ips.length)t+='<div class="small" style="margin-top:8px">La IP de la fibra no se elige: la toma la ONU sola y se ve al final de la instalación, cuando la oficina levanta la ONU.</div>';
+      else if(!fib&&z&&!ips.length&&!enCasa)t+='<div class="small" style="margin-top:8px">La IP se carga en la casa del cliente, con la antena conectada.</div>'+fila(btn('ver-ip','','Ya está conectada: ver IP libre'));
+      else if(porNodo&&porIp&&porNodo!==porIp)t+='<div style="margin-top:8px"><b>Ojo:</b> el nodo dice <b>'+esc(porNodo.corto)+'</b> y la IP es de <b>'+esc(porIp.corto)+'</b>. Revisá cuál es.</div>';
+      return t;
+    };
   }
-  /* los datos del cliente: lo que la ficha todavía no tiene, con un botón para ir al campo (la ubicación se toma con el GPS) */
-  const gp0=$('#cf-geo',el),cc=gp0?parseCoords(gp0.value):null,
-    d={tec,nodo,ip,tel:g('cf-tel'),dir:g('cf-dir'),dni:g('cf-dni'),planId:g('cf-plan'),equipo:g('cf-equipo'),lat:cc?cc.lat:null,lng:cc?cc.lng:null},
-    fc=guiaFaltanCliente(d,guiaCampos(el,null),enCasa);
-  h.push('<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line,#ddd)"><b>Datos del cliente</b></div>'+(fc.length
-    ?'<div class="small" style="margin-top:4px">Falta: '+fc.map(x=>esc(x[1])).join(', ')+'.</div>'+fila(fc.map(x=>x[0]==='geo'?btn('cli-gps','','Estoy en la casa: tomar la ubicación',true):btn('ir',x[3],x[4])).join(''))
-    :'<div class="small" style="margin-top:4px">✔ Datos del cliente completos.</div>'));
-  box.innerHTML=h.join('');
+  /* el paso que toca: el primero sin hacer (o el que el técnico tocó para cambiar) */
+  const prim=pasos.findIndex(x=>!x.ok);
+  let cur=ctx.edit?pasos.findIndex(x=>x.k===ctx.edit):-1;
+  if(cur<0){cur=prim;ctx.edit=null;}
+  ctx.paso=cur<0?'fin':pasos[cur].k;
+  const cortar='display:inline-block;max-width:170px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;cursor:pointer';
+  const tira=pasos.length>1?'<div class="gtira">'+pasos.map((x,i)=>i===cur?'<span class="chip accent">'+(i+1)+' '+esc(x.t)+'</span>':x.ok?'<button type="button" class="chip ok" style="'+cortar+'" data-g="paso" data-v="'+x.k+'" title="Cambiar">✔ '+esc(x.res||x.t)+'</button>':'<span class="chip">'+(i+1)+' '+esc(x.t)+'</span>').join('')+'</div>':'';
+  const cab=cur>=0&&pasos.length>1?'<div class="small muted" style="margin:8px 0 6px">Paso '+(cur+1)+' de '+pasos.length+'</div>':'<div style="height:6px"></div>';
+  box.innerHTML=tira+cab+(cur<0?(fin?fin():''):pasos[cur].body());
 }
 function guiaPonerNodo(el,nombre){
   const s=$('#cf-nodo-sel',el),t=$('#cf-nodo',el);if(!s||!t)return;
@@ -293,25 +353,59 @@ function guiaIpFin(el,c){
 function bindGuia(el,selfId){
   const box=$('#cf-guia',el);if(!box)return;
   GUIA_IP={};
-  const ctx={selfId,cap:null,capId:'',buscando:false,msg:''};
+  const ctx={selfId,cap:null,capId:'',buscando:false,msg:'',msgDe:'',edit:null,paso:'',skipCasa:false,skipIp:false,sinGeoCaja:'',sn:null,pu:''};
   const draw=()=>guiaRender(el,ctx);
+  const poner=(id,v)=>{const n=$('#'+id,el);if(n){n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));}};
   box.addEventListener('click',e=>{
-    const b=e.target.closest('[data-g]');if(!b)return;
-    const a=b.dataset.g,v=b.dataset.v,tecSel=$('#cf-tec',el),napSel=$('#cf-nap',el);
-    if(a==='tec'&&tecSel){tecSel.value=v;tecSel.dispatchEvent(new Event('change',{bubbles:true}));}
-    else if(a==='caja-quitar'&&napSel){napSel.value='';napSel.dispatchEvent(new Event('change',{bubbles:true}));}
-    else if(a==='caja-usar'&&napSel){napSel.value=v;napSel.dispatchEvent(new Event('change',{bubbles:true}));}
-    else if(a==='puerto'){const i=$('#cf-nap-puerto',el);if(i){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));}}
+    const b=e.target.closest('[data-g]');if(!b||b.disabled)return;
+    const a=b.dataset.g,v=b.dataset.v,tecSel=$('#cf-tec',el),napSel=$('#cf-nap',el),antes=ctx.paso;
+    if(a!=='caja-geo'){ctx.msg='';ctx.msgDe='';}
+    if(a==='paso'){ctx.edit=v;}
+    else if(a==='tec'&&tecSel){ctx.edit=null;tecSel.value=v;tecSel.dispatchEvent(new Event('change',{bubbles:true}));}
+    else if(a==='caja-quitar'&&napSel){ctx.edit='caja';napSel.value='';napSel.dispatchEvent(new Event('change',{bubbles:true}));poner('cf-nap-puerto','');}
+    else if(a==='caja-usar'&&napSel){ctx.edit=null;napSel.value=v;napSel.dispatchEvent(new Event('change',{bubbles:true}));poner('cf-nap-puerto','');}   /* otra caja: el puerto de la anterior ya no vale */
+    else if(a==='puerto'){ctx.edit=null;poner('cf-nap-puerto',v);}
+    else if(a==='puerto-in'){
+      const n=parseInt(($('#gs-pu',el)||{}).value,10),p=napSel&&napSel.value?redGet(napSel.value):null;ctx.pu=($('#gs-pu',el)||{}).value||'';
+      if(!(n>=1)){ctx.msg='El puerto tiene que ser un número.';ctx.msgDe='puerto';}
+      else if(p&&p.puertos&&n>p.puertos){ctx.msg=p.nombre+' tiene '+p.puertos+' puertos: el '+n+' no existe.';ctx.msgDe='puerto';}
+      else{
+        const otro=p?napClients(p.id).find(x=>x.id!==selfId&&parseInt(x.napPuerto,10)===n):null;
+        if(otro){ctx.msg='El puerto '+n+' ya figura usado'+(clientVisible(otro)?' por '+otro.nombre:' por otro cliente')+'. Revisalo.';ctx.msgDe='puerto';}
+        else{ctx.edit=null;ctx.pu='';poner('cf-nap-puerto',String(n));}
+      }
+    }
+    else if(a==='serie'){
+      const inp=$('#gs-sn',el),sn=pasosSerie(inp?inp.value:'');ctx.sn=inp?inp.value:'';
+      if(sn.length<6){ctx.msg='Escribí la serie completa de la etiqueta (por ejemplo TPLGC70AD1B2).';ctx.msgDe='serie';}
+      else{
+        const otro=[...S.clientes.values()].find(x=>x.id!==selfId&&x.estado!=='baja'&&!guiaVacio(x.equipo)&&pasosSerie(x.equipo)===sn);
+        if(otro&&clientVisible(otro)){ctx.msg='Esa serie ya figura en '+otro.nombre+'. Revisala.';ctx.msgDe='serie';}
+        else{ctx.edit=null;ctx.sn=null;poner('cf-equipo',sn);}
+      }
+    }
     else if(a==='caja-geo'){guiaTomarGps(el,ctx,v,draw);return;}
     else if(a==='caja-geo-ok'){guiaGuardarGps(el,ctx,v,draw);return;}
     else if(a==='caja-geo-no'){ctx.cap=null;ctx.msg='';}
-    else if(a==='zona'){const z=guiaZonas(tecSel?tecSel.value:'').find(x=>x.k===v);if(z)guiaPonerNodo(el,guiaNombreNodo(z));}
+    else if(a==='sin-geo-caja'){ctx.sinGeoCaja=v;ctx.cap=null;}
+    else if(a==='saltar-casa'){ctx.skipCasa=true;}
+    else if(a==='saltar-ip'){ctx.skipIp=true;}
+    else if(a==='zona'){
+      const z=guiaZonas(tecSel?tecSel.value:'').find(x=>x.k===v);
+      if(z){
+        ctx.edit=null;guiaPonerNodo(el,guiaNombreNodo(z));
+        /* otro PON: si la caja elegida es de otro PON, se saca (y su puerto) para volver a elegirla entre las de este */
+        const cn=napSel?napSel.value:'',pc=cn?guiaPonDeCaja(cn):0;
+        if(napSel&&cn&&pc&&pc!==z.n){napSel.value='';napSel.dispatchEvent(new Event('change',{bubbles:true}));poner('cf-nap-puerto','');}
+      }
+    }
     else if(a==='cli-gps'){const gb=$('#cf-gps',el);if(gb){gb.scrollIntoView({block:'center'});gb.click();}return;}   /* el mismo botón del GPS de la ficha: llena la ubicación y la guía se redibuja sola */
-    else if(a==='ir'){const n=$('#'+v,el);if(n){n.scrollIntoView({block:'center'});n.focus();}return;}
+    else if(a==='ir'){const n=$('#'+v,el);if(n){const dt=n.closest('details');if(dt)dt.open=true;n.scrollIntoView({block:'center'});n.focus();}return;}
     else if(a==='pasos'){closeModal();abrirPasos(v);return;}
     else if(a==='ver-ip')ctx.verIp=true;
-    else if(a==='ip'){const i=$('#cf-ip',el);if(i){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));}}
+    else if(a==='ip'){ctx.edit=null;poner('cf-ip',v);}
     draw();
+    if(ctx.paso!==antes)guiaMostrar();   /* el paso nuevo queda a la vista, arriba */
   });
   const cambio=()=>{ctx.cap=null;ctx.msg='';draw();};   /* otra caja: lo que se había tomado ya no corresponde */
   ['cf-tec','cf-nodo-sel'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('change',draw);});

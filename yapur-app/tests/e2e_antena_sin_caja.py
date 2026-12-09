@@ -55,6 +55,7 @@ async def main():
         br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
         pg = await entrar(br, 'pedro', 'pedro123')
         await pg.evaluate("openClientForm('an')"); await pg.wait_for_selector('#cform')
+        await pg.evaluate("(()=>{const d=document.getElementById('cf-tecnicos');if(d)d.open=true;})()")   # los datos técnicos vienen plegados
         check('un cliente de antena no muestra Caja NAP ni Puerto', not await pg.is_visible('#cf-nap') and not await pg.is_visible('#cf-nap-puerto'))
         check('y el equipo pide la MAC de la antena', 'MAC de la antena' in await pg.inner_text('label[for=cf-equipo]'))
         await pg.select_option('#cf-tec', 'fibra')

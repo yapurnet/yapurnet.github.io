@@ -108,6 +108,7 @@ async def main():
         # --- la ficha: cliente nuevo ---
         await pg.evaluate("openClientForm(null)"); await pg.wait_for_selector('#cform')
         await pg.fill('#cf-nombre', 'Nuevo Cliente Prueba'); await pg.fill('#cf-dir', 'Calle 9'); await pg.fill('#cf-tel', '03854111111')
+        await pg.evaluate("(()=>{const d=document.getElementById('cf-tecnicos');if(d)d.open=true;})()")   # los datos técnicos vienen plegados
         await pg.fill('#cf-ip', '10.20.41.20')
         await pg.click('#cform button[type=submit]')
         t = await toast_texto(pg)
