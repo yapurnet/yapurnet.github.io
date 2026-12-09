@@ -66,11 +66,12 @@ function guiaPonDeCaja(id){
   return mejor?Number(mejor[0]):0;
 }
 /* la caja con lugar más cercana a un punto {lat,lng} */
-function guiaCajaCerca(from){
+function guiaCajaCerca(from,pon){
   if(!from||!hasGeo(from))return null;
+  const ok=new Set(napCajas('',pon,false).l.map(x=>x.p.id));
   let best=null;
   for(const p of redList()){
-    if(p.tipo!=='nap'||!hasGeo(p)||(p.puertos&&napUsed(p.id)>=p.puertos))continue;
+    if(p.tipo!=='nap'||!hasGeo(p)||(p.puertos&&napUsed(p.id)>=p.puertos)||!ok.has(p.id))continue;
     const d=distM(from,p);
     if(!best||d<best.d)best={p,d};
   }
@@ -161,7 +162,7 @@ function guiaRender(el,ctx){
       const p=nap?redGet(nap):null;
       if(!nap){
         /* el sistema mira solo: ¿el cliente tiene ubicación?, ¿hay cajas con ubicación?, ¿cuál queda más cerca?, ¿queda lejos? */
-        const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),cerca=guiaCajaCerca(from),hayGeo=redList().some(x=>x.tipo==='nap'&&hasGeo(x));
+        const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),cerca=guiaCajaCerca(from,fib&&z?z.n:0),hayGeo=redList().some(x=>x.tipo==='nap'&&hasGeo(x));
         let t='<b>Este cliente todavía no tiene caja NAP.</b> Designá una: elegí de cuál sale el cliente (hace falta un puerto libre).';
         if(!from||!hasGeo(from))t+=' Cargá la ubicación del cliente y te sugiero la más cercana.';
         else if(!hayGeo)t+=' Ninguna caja tiene ubicación cargada todavía, así que no puedo decirte cuál le queda más cerca: elegí una y geolocalizala.';
@@ -226,6 +227,7 @@ function guiaPonerNodo(el,nombre){
   let o=[...s.options].find(x=>x.value!==NODO_OTRO&&x.value&&norm(x.value)===norm(nombre));
   if(!o){o=new Option(nombre,nombre);s.insertBefore(o,[...s.options].find(x=>x.value===NODO_OTRO)||null);}
   s.value=o.value;t.hidden=true;t.value=o.value;
+  s.dispatchEvent(new Event('change',{bubbles:true}));   /* la lista de cajas se arma de nuevo solo con las de ese PON */
 }
 /* toma el GPS y deja la lectura en ctx.cap para que el técnico la confirme (no se guarda sola) */
 async function guiaTomarGps(el,ctx,id,draw){

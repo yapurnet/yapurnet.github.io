@@ -148,7 +148,7 @@ async def main():
             h = hist('r2')
             if h: break
             time.sleep(0.25)
-        check('queda anotada en el historial del cliente, leída de la OLT y con la fecha', len(h) == 1 and h[0]['f'] == hoy and '-21,5 dBm' in h[0]['d'] and 'leída de la OLT' in h[0]['d'], h)
+        check('queda anotada en el historial del cliente, leída de la OLT y con la fecha', len(h) == 1 and h[0]['f'] == await pg.evaluate('todayStr()') and '-21,5 dBm' in h[0]['d'] and 'leída de la OLT' in h[0]['d'], h)
         st, d = api('GET', '/api/olt/cliente/r2', None, TA)
         check('y no pisa la lectura de la OLT con una medida a mano', d.get('rx') == -21.5 and not d.get('manual'), d)
 
