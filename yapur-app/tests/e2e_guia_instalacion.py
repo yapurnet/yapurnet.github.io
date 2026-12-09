@@ -106,13 +106,16 @@ async def main():
         # ---- fibra ----
         await pg.select_option('#cf-tec', 'fibra')
         t = await guia(pg)
-        check('al pasar a fibra, sin caja, sugiere designar una', 'todavía no tiene caja NAP' in t and 'Designá una' in t and 'Elegir de la lista' in t, t)
+        check('al pasar a fibra pregunta primero el PON y ya no ofrece «Elegir de la lista»', '¿De qué PON sale?' in t and 'Elegí de qué PON sale' in t and 'Elegir de la lista' not in t, t)
         check('ya no le manda a preguntar a la oficina', 'Pedile a la oficina' not in t, t)
-        check('el sistema mira solo cuál es la más cercana con lugar (la lejana y la que no tiene ubicación no)', 'N3 · Caja 1/4 pon 43' in t and 'N9' not in t and 'N5' not in t and 'Usar la más cercana' in t, t)
         check('y avisa que esa IP es de antena', 'es de una antena' in t, t)
+        await pg.click('#cf-guia [data-g=zona][data-v=pon3]')
+        t = await guia(pg)
+        check('al tocar el PON 3 muestra ahí mismo sus cajas con lugar, la más cercana primero (las que no tienen PON, marcadas)', 'Cajas del PON 3' in t and 'N3 · Caja 1/4 pon 43' in t and 'N9' in t and 'N5' in t and t.index('N3 · Caja 1/4 pon 43') < t.index('N9') and 'sin PON asignado' in t, t)
+        check('la caja del PON 3 ya tiene anotado su PON (lo dedujo el servidor de sus clientes)', await pg.evaluate("S.red.get('n1').pon") == 3)
         await pg.fill('#cf-geo', '-28.60, -62.95')
         t = await guia(pg)
-        check('si la caja más cercana queda lejos, avisa que puede faltar la de esa zona', 'Queda lejos' in t and 'falte cargar la caja de esta zona' in t, t)
+        check('si la caja más cercana queda lejos, avisa que puede faltar la de esa zona', 'queda lejos' in t and 'falte cargar la caja de esta zona' in t, t)
         await pg.fill('#cf-geo', '-28.4602, -62.8302')
         # una caja sin ubicación: el sistema lo detecta y deja geolocalizarla ahí mismo
         await pg.select_option('#cf-nap', 'n3')
@@ -131,7 +134,7 @@ async def main():
         check('al guardar queda geolocalizada y la advertencia desaparece', 'Caja: N5' in t and 'no está geolocalizada' not in t, t)
         await pg.select_option('#cf-nap', '')
         t = await guia(pg)
-        check('sin caja vuelve a sugerir designar una (ahora el sistema ve las dos cajas con ubicación)', 'todavía no tiene caja NAP' in t and 'Usar la más cercana' in t, t)
+        check('sin caja vuelve a mostrar las cajas del PON (ahora el sistema ve las dos cajas con ubicación)', 'Cajas del PON 3' in t and 'N3 · Caja 1/4 pon 43' in t, t)
         await pg.click('#cf-guia [data-g=caja-usar]')
         check('«Usar esa caja» la elige en el campo', await pg.input_value('#cf-nap') == 'n1', await pg.input_value('#cf-nap'))
         t = await guia(pg)
@@ -163,7 +166,11 @@ async def main():
 
         await pj.click('#cf-guia [data-g=tec][data-v=fibra]') if False else await pj.select_option('#cf-tec', 'fibra')
         t = await guia(pj)
-        check('si el cliente no tiene ubicación, le pide cargarla para sugerir la caja más cercana', 'Cargá la ubicación del cliente' in t, t)
+        check('un técnico que no ve las botellas ni todos los clientes: sin PON elegido le pide el PON', 'Elegí de qué PON sale' in t, t)
+        await pj.click('#cf-guia [data-g=zona][data-v=pon3]')
+        t = await guia(pj)
+        check('con el PON 3 le muestra las cajas de ese PON, sin tocar la lista', 'Cajas del PON 3' in t and 'N3 · Caja 1/4 pon 43' in t and await pj.evaluate("S.red.get('n1').pon") == 3, t)
+        check('si el cliente no tiene ubicación, le pide cargarla para ordenarlas por cercanía', 'Cargá la ubicación del cliente' in t, t)
 
         # ---- en la casa del cliente («Llegué, empiezo») y al terminar: ahí sí se pide la IP ----
         cli('k', 'Julio Kramer', estado='pendiente', tec='fibra', nodo='PON_3_OLT_1', nap='n1', napPuerto=6, lat=-28.4603, lng=-62.8303)

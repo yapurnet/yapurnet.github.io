@@ -363,7 +363,7 @@ const RED_INTERNOS = ['splitter', 'olt'];
    Solo viajan las coordenadas, nunca nombres ni datos del cliente. Nominatim pide no pasar de 1 consulta por segundo y llevar un User-Agent que identifique la aplicación. */
 const GEO_BASE = 'https://nominatim.openstreetmap.org';
 const GEO_UA = 'YAPUR.NET-gestion/1.0 (proveedor de internet, Anatuya, Santiago del Estero, Argentina)';
-const RED_KEYS = ['tipo', 'nombre', 'lat', 'lng', 'puertos', 'padre', 'ref', 'notas', 'creado', 'mod', 'fibra', 'hilos', 'xtubo', 'pons', 'hacer', 'pelos', 'rel', 'salidas', 'iluminada'];
+const RED_KEYS = ['tipo', 'nombre', 'lat', 'lng', 'puertos', 'padre', 'ref', 'notas', 'creado', 'mod', 'fibra', 'hilos', 'xtubo', 'pons', 'hacer', 'pelos', 'rel', 'salidas', 'iluminada', 'pon'];
 /* solo de las botellas de empalme: qué fibra es, cuántos pelos tiene y de a cuántos por tubo, qué PON están vivos, qué hay que hacer y qué lleva cada pelo */
 const EMP_KEYS = ['fibra', 'hilos', 'xtubo', 'pons', 'hacer', 'pelos'];
 const PELO_ESTADOS = ['libre', 'empalmado', 'reservado', 'danado'];
@@ -412,6 +412,10 @@ function guardRed(u, p, old, items) {
       if (!SALIDA_TIPOS.includes(tipo)) return 'Las salidas son solo de los splitters y la OLT.';
       const e = guardSalidas(id, nw.salidas, tipo === 'splitter' ? 64 : 288);
       if (e) return e;
+    }
+    if ('pon' in nw) {   /* de qué PON sale una caja NAP: lo ven todos los que ven la caja, para mostrarle al técnico solo las de su PON */
+      if (tipo !== 'nap') return 'El PON de salida es solo de las cajas NAP.';
+      if (nw.pon !== null && !(Number.isInteger(nw.pon) && nw.pon >= 1 && nw.pon <= 32)) return 'El PON de la caja no es válido.';
     }
     if ('iluminada' in nw) {
       if (tipo !== 'nap') return 'El estado iluminada/sin empalmar es solo de las cajas NAP.';
@@ -982,6 +986,7 @@ export class YapurDB extends DurableObject {
     this.repIniciar();
     /* el número de cambio nunca vuelve atrás aunque el objeto se reinicie: arranca en la hora actual (milisegundos) */
     this.SEQ = Date.now();
+    this.ponCajasRespaldo();
   }
 
   /* Limpieza de lo viejo: sesiones, pruebas de conexión, intentos fallidos, posiciones y horas de los técnicos, marcas.
@@ -1110,6 +1115,65 @@ export class YapurDB extends DurableObject {
       return { id: r.id, uid: r.uid, usuario: u ? u.usuario : '?', nombre: u ? u.nombre : '(usuario eliminado)', role: u ? u.role : '', label: r.label || '', app: r.app || '', ip: r.ip || '', geo: r.geo || '', estado: r.estado, creado: r.creado, visto: r.visto, sesion: r.ses > 0, actual: r.id === a.dev, anterior: r.did.startsWith('old-'), cod: /^(old|ua)-/.test(r.did) ? '' : r.did.slice(0, 6).toUpperCase() };
     }).sort((x, y) => (orden[x.estado] - orden[y.estado]) || ((y.estado === 'pend' ? y.creado : y.visto) - (x.estado === 'pend' ? x.creado : x.visto)));
     return { requiere: this.reqAprob(), pend: lista.filter(x => x.estado === 'pend').length, lista };
+  }
+  /* ----- de qué PON sale cada caja NAP -----
+     El técnico no ve las botellas de empalme ni todos los clientes, así que no puede deducir solo de qué PON es una caja (y le mostraba todas). El servidor sí lo sabe:
+     lo deduce de la botella de la que cuelga (si lleva un solo PON vivo) o de los clientes que ya tiene (el PON de su nodo o de su IP), y lo deja anotado en la propia caja
+     («pon»), que ven todos los que ven la caja. Lo que ya tiene PON no se toca (la oficina lo puede corregir). Corre una vez al desplegar, y después cada vez que se guarda un
+     cliente en una caja que todavía no lo tiene o se cambia la red. */
+  ponDeNodoTxt(t) { const m = /^PON[\s_-]*(\d{1,2})(?!\d)/i.exec(String(t || '').trim()); const n = m ? Number(m[1]) : 0; return n >= 1 && n <= 32 ? n : 0; }
+  ponDeIpTxt(t) { for (const ip of String(t || '').split(/[\s,;/]+/)) { const m = /^10\.20\.4([1-8])\.\d{1,3}$/.exec(ip); if (m) return Number(m[1]); } return 0; }
+  ponDeCliente(c) { return this.ponDeNodoTxt(c.nodo) || this.ponDeIpTxt(c.ip); }
+  /* qué PON corresponde a las cajas que todavía no tienen (todas, o solo las de «solo»): [{id, doc, n}] */
+  ponCajasCalcular(solo) {
+    const items = new Map();
+    for (const r of this.q('SELECT id,data FROM docs WHERE coll=?', 'red')) {
+      let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
+      for (const [k, v] of Object.entries(isPlain(d.items) ? d.items : {})) if (isPlain(v)) items.set(k, { it: v, doc: r.id });
+    }
+    const falta = [...items].filter(([k, x]) => x.it.tipo === 'nap' && !(Number.isInteger(x.it.pon) && x.it.pon >= 1) && (!solo || solo.has(k)));
+    if (!falta.length) return [];
+    const ids = new Set(falta.map(([k]) => k)), cuenta = new Map();
+    for (const r of this.q('SELECT data FROM docs WHERE coll=?', 'clientes')) {
+      let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
+      for (const c of Object.values(isPlain(d.items) ? d.items : {})) {
+        if (!isPlain(c) || c.estado === 'baja' || typeof c.nap !== 'string' || !ids.has(c.nap)) continue;
+        const n = this.ponDeCliente(c); if (!n) continue;
+        const m = cuenta.get(c.nap) || {}; m[n] = (m[n] || 0) + 1; cuenta.set(c.nap, m);
+      }
+    }
+    const out = [];
+    for (const [id, x] of falta) {
+      let n = 0, p = x.it, vueltas = 0;
+      while (p && vueltas++ < 12) {
+        if (Array.isArray(p.pons) && p.pons.length === 1) { n = Number(p.pons[0]) || 0; break; }
+        p = p.padre && items.get(p.padre) ? items.get(p.padre).it : null;
+      }
+      if (!n && cuenta.has(id)) n = Number(Object.entries(cuenta.get(id)).sort((a, b) => b[1] - a[1])[0][0]);
+      if (n >= 1 && n <= 32) out.push({ id, doc: x.doc, n });
+    }
+    return out;
+  }
+  ponCajasAplicar(lista) {
+    const por = new Map(), envios = [];
+    for (const x of lista) { if (!por.has(x.doc)) por.set(x.doc, []); por.get(x.doc).push(x); }
+    this.tx(() => {
+      for (const [doc, xs] of por) {
+        const d = this.readDoc('red', doc); if (!d || !isPlain(d.items)) continue;
+        const patch = {};
+        for (const x of xs) { const it = d.items[x.id]; if (!isPlain(it) || it.tipo !== 'nap' || Number.isInteger(it.pon)) continue; it.pon = x.n; patch[x.id] = { pon: x.n }; }
+        if (Object.keys(patch).length) { this.putDoc('red', doc, JSON.stringify(d)); this.SEQ++; envios.push({ doc, patch: { items: patch }, seq: this.SEQ }); }
+      }
+    });
+    for (const e of envios) this.broadcastDoc('red', e.doc, 'merge', e.patch, e.seq);
+    return envios.length;
+  }
+  ponCajasAprender(solo) { try { const l = this.ponCajasCalcular(solo); return l.length ? this.ponCajasAplicar(l) : 0; } catch (e) { console.error('PON de las cajas falló:', e && e.message); return 0; } }
+  ponCajasRespaldo() {
+    const r = this.q1("SELECT v FROM meta WHERE k='ponbf'");
+    if (r && r.v === '1') return;
+    this.ponCajasAprender(null);
+    this.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('ponbf','1')");
   }
   /* ----- avisos push ----- */
   pushLeer() { const r = this.q1("SELECT v FROM meta WHERE k='push'"); try { const m = r ? JSON.parse(r.v) : {}; return isPlain(m) ? m : {}; } catch (e) { return {}; } }
@@ -1501,6 +1565,11 @@ export class YapurDB extends DurableObject {
     const payload = coll === 'ajustes' ? out.next : out.patch;
     for (const e of extra) this.broadcastDoc('clientes', e.docId, 'merge', e.patch, e.seq);
     this.broadcastDoc(coll, id, sendOp, payload, out.seq);
+    if (coll === 'clientes' && isPlain(out.next) && isPlain(out.next.items)) {   /* una caja que todavía no tiene PON lo aprende del cliente que se acaba de guardar en ella */
+      const naps = new Set();
+      for (const k of Object.keys(data.items || {})) { const c = out.next.items[k]; if (isPlain(c) && typeof c.nap === 'string' && c.nap) naps.add(c.nap); }
+      if (naps.size) this.ponCajasAprender(naps);
+    } else if (coll === 'red') this.ponCajasAprender(null);
     if (waKeys.length) this.waAvisar(id, waKeys);
     for (const av of avisos) this.avisarOficina(u, av);
     this.snapshotSoon();

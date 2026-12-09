@@ -761,6 +761,7 @@ function openRedForm(id,tipoNuevo){
     <div class="grid2" id="rf-fila"><div id="rf-puertos-w">${F('Cantidad de puertos','rf-puertos',`<input id="rf-puertos" type="number" min="1" max="288" step="1" inputmode="numeric" value="${p.puertos?esc(p.puertos):''}">`,'Salidas de la caja (8, 16…).')}</div>
     <div id="rf-rel-w">${F('Relación (salidas)','rf-rel',`<select id="rf-rel"><option value="">Elegí…</option>${RATIOS_SPLIT.map(n=>opt(n,'1x'+n,p.rel===n)).join('')}</select>`,'Cuántas salidas tiene el splitter.')}</div>
     <div id="rf-oltp-w">${F('Cantidad de puertos','rf-oltp',`<input id="rf-oltp" type="number" min="1" max="288" step="1" inputmode="numeric" value="${p.tipo==='olt'&&p.puertos?esc(p.puertos):''}">`,'Puertos GPON de la OLT (4, 8, 16, 24…). Cada uno sale con su propia fibra.')}</div></div>
+    <div id="rf-ponc-w">${F('PON del que sale','rf-ponc',`<select id="rf-ponc"><option value="">Que lo deduzca el sistema</option>${GUIA_PONS.map(x=>opt(x.n,x.corto,Number(p.pon)===x.n)).join('')}</select>`,'Con esto el técnico ve solo las cajas de su PON. Si lo dejás así, se deduce de la botella o de los clientes que ya tiene.')}</div>
     <div class="grid2" id="rf-padre-w">${F('Sale de','rf-padre',`<select id="rf-padre"><option value="">No indicar</option>${redRefOculta(p.padre)?opt(p.padre,REF_OCULTA_TXT,true):''}${padres.map(x=>opt(x.id,x.nombre+' · '+(RED_TIPO[x.tipo]||x.tipo),x.id===p.padre)).join('')}</select>`,'La OLT, la botella de empalme o el splitter del que sale la señal.')}</div>
     <div id="rf-emp-w">
     ${F('Qué fibra es','rf-fibra',`<input id="rf-fibra" maxlength="120" autocomplete="off" value="${esc(p.fibra||'')}" placeholder="Fibra de 24 pelos, tendido desde ADMIN02">`)}
@@ -776,7 +777,7 @@ function openRedForm(id,tipoNuevo){
   openModal({title:old?'Editar '+(RED_TIPO[p.tipo]||'punto').toLowerCase():(p.tipo==='nap'?'Nueva caja NAP':p.tipo==='splitter'?'Nuevo splitter':p.tipo==='olt'?'Nueva OLT':'Nueva botella de empalme'),html,onMount(el){
     const read=bindGeoField(el),v=i=>$('#'+i,el).value.trim();
     const kind=()=>$('#rf-tipo',el).value;
-    const sync=()=>{const k=kind();$('#rf-puertos-w',el).hidden=k!=='nap';$('#rf-rel-w',el).hidden=k!=='splitter';$('#rf-oltp-w',el).hidden=k!=='olt';$('#rf-emp-w',el).hidden=k!=='empalme';$('#rf-padre-w',el).hidden=k==='olt';};
+    const sync=()=>{const k=kind();$('#rf-puertos-w',el).hidden=k!=='nap';$('#rf-rel-w',el).hidden=k!=='splitter';$('#rf-oltp-w',el).hidden=k!=='olt';$('#rf-emp-w',el).hidden=k!=='empalme';$('#rf-padre-w',el).hidden=k==='olt';$('#rf-ponc-w',el).hidden=k!=='nap';};
     $('#rf-pons',el).addEventListener('click',e=>{const b=e.target.closest('[data-pon]');if(b)b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));});
     $('#rf-tipo',el).addEventListener('change',sync);sync();
     $('#rform',el).addEventListener('submit',async e=>{
@@ -809,6 +810,7 @@ function openRedForm(id,tipoNuevo){
       }
       const obj={tipo,nombre,lat:g.empty?null:g.lat,lng:g.empty?null:g.lng,puertos,padre:tipo==='olt'?null:(v('rf-padre')||null),ref:v('rf-ref'),notas:v('rf-notas'),mod:Date.now()};
       if(tipo==='splitter')obj.rel=rel;
+      if(tipo==='nap'&&(old||v('rf-ponc')!==''))obj.pon=v('rf-ponc')===''?null:parseInt(v('rf-ponc'),10);
       if(tipo==='empalme'){
         const hilos=v('rf-hilos')===''?null:parseInt(v('rf-hilos'),10);
         if(hilos!==null&&!(hilos>=1&&hilos<=288))return toast('Los pelos tienen que ser un número entre 1 y 288','bad');

@@ -2948,6 +2948,7 @@ function guiaIpLibre(red,selfId){
 /* de qué PON es una caja: lo dice el empalme del que cuelga (si el perfil lo ve) o, si no, la red de los clientes que ya tiene */
 function guiaPonDeCaja(id){
   let p=redGet(id),vueltas=0;
+  if(p&&Number.isInteger(p.pon)&&p.pon>=1)return p.pon;   /* el servidor (o la oficina) lo dejó anotado en la caja: lo ve cualquiera que vea la caja */
   while(p&&vueltas++<12){
     if(Array.isArray(p.pons)&&p.pons.length===1)return Number(p.pons[0])||0;
     p=p.padre?redGet(p.padre):null;
@@ -3061,26 +3062,32 @@ function guiaRender(el,ctx){
       const cl=S.clientes.get(ctx.selfId),st=pasosEstado(cl,ord),cur=st.findIndex(x=>!x.ok);
       h.push('<div><b>Esta instalación va paso a paso.</b> '+(cur<0?'Ya está todo listo: terminá la orden.':'Va por el paso '+(cur+1)+' de '+st.length+': <b>'+esc(PASOS_TIT[st[cur].k])+'</b>.')+'</div><div class="small" style="margin-top:4px">'+pasosTira(st)+'</div>'+fila(btn('pasos',ord.id,'Seguir los pasos',true)));
     }else{
+    h.push('<div><b>'+(fib?'¿De qué PON sale?':'¿A qué nodo apunta la antena?')+'</b></div>'+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join('')));
     if(fib&&napSel){
       const p=nap?redGet(nap):null;
       if(!nap){
-        /* el sistema mira solo: ¿el cliente tiene ubicación?, ¿hay cajas con ubicación?, ¿cuál queda más cerca?, ¿queda lejos? */
-        const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),cerca=guiaCajaCerca(from,fib&&z?z.n:0),hayGeo=redList().some(x=>x.tipo==='nap'&&hasGeo(x));
-        let t='<b>Este cliente todavía no tiene caja NAP.</b> Designá una: elegí de cuál sale el cliente (hace falta un puerto libre).';
-        if(!from||!hasGeo(from))t+=' Cargá la ubicación del cliente y te sugiero la más cercana.';
-        else if(!hayGeo)t+=' Ninguna caja tiene ubicación cargada todavía, así que no puedo decirte cuál le queda más cerca: elegí una y geolocalizala.';
-        else if(!cerca)t+=' Ninguna de las cajas con ubicación tiene un puerto libre: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
+        /* primero el PON; con el PON elegido se muestran ahí mismo las cajas de ese PON (con lugar), de la más cerca a la más lejos */
+        const pn=z?z.n:0;
+        if(!pn)h.push('<div style="margin-top:8px">Elegí de qué PON sale y te muestro las cajas de ese PON.</div>');
         else{
-          t+=' La más cercana con lugar es <b>'+esc(cerca.p.nombre)+'</b>'+(napRef(cerca.p)?' ('+esc(napRef(cerca.p))+')':'')+', a '+esc(fmtDist(cerca.d))+'.';
-          if(cerca.d>GUIA_LEJOS)t+=' Queda lejos: puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
+          const gp=$('#cf-geo',el),from=gp&&parseCoords(gp.value),conGeo=!!(from&&hasGeo(from));
+          const l=napCajas('',pn,false).l.filter(x=>!(x.p.puertos&&napUsed(x.p.id)>=x.p.puertos)).map(({p,sinPon})=>({p,sinPon,d:conGeo&&hasGeo(p)?distM(from,p):null}));
+          l.sort((a,b)=>(a.d!=null&&b.d!=null)?a.d-b.d:(a.d!=null?-1:(b.d!=null?1:redCmp(a.p,b.p))));
+          let t;
+          if(!l.length)t='<b>No hay cajas del PON '+pn+' con lugar.</b> Puede que falte cargar la caja de esta zona (se carga en la pestaña Red, con su ubicación).';
+          else{
+            t='<b>Cajas del PON '+pn+'</b> con lugar'+(conGeo?', de la más cerca a la más lejos':'')+'. Tocá la del cliente.';
+            if(!conGeo)t+=' Cargá la ubicación del cliente y las ordeno por cercanía.';
+            else if(l[0].d!=null&&l[0].d>GUIA_LEJOS)t+=' La más cercana queda lejos: puede que falte cargar la caja de esta zona.';
+          }
+          h.push('<div style="margin-top:8px">'+t+'</div>'+(l.length?fila(l.slice(0,6).map((x,i)=>btn('caja-usar',x.p.id,x.p.nombre+(napRef(x.p)?' ('+napRef(x.p)+')':'')+' · '+napUsed(x.p.id)+(x.p.puertos?'/'+x.p.puertos:'')+(x.d!=null?' · a '+fmtDist(x.d):'')+(x.sinPon?' · sin PON asignado':''),i===0&&x.d!=null)).join('')):''));
         }
-        h.push('<div>'+t+'</div>'+fila((cerca?btn('caja-usar',cerca.p.id,'Usar la más cercana'):'')+btn('caja-lista','','Elegir de la lista')));
       }else{
         h.push('<div>✔ Caja: <b>'+esc(p?p.nombre:'elegida')+'</b>'+(p&&napRef(p)?' ('+esc(napRef(p))+')':'')+(pu?' · puerto '+esc(pu):'. <b>Falta el puerto.</b>')+'</div>');
         if(!pu){
           const pl=guiaPuertosLibres(nap,ctx.selfId);
           if(pl&&pl.libres.length)h.push('<div class="small" style="margin-top:4px">Puertos libres de la caja: <b>'+pl.libres.join(', ')+'</b>.</div>'+fila(pl.libres.map((n,i)=>btn('puerto',n,i?String(n):'Usar el puerto '+n+' (libre)',!i)).join('')));
-          else if(pl&&pl.llena)h.push('<div style="margin-top:6px"><b>Esa caja está llena.</b> Elegí otra.</div>'+fila(btn('caja-lista','','Elegir de la lista')));
+          else if(pl&&pl.llena)h.push('<div style="margin-top:6px"><b>Esa caja está llena.</b> Elegí otra.</div>'+fila(btn('caja-quitar','','Elegir otra caja')));
         }
         if(p&&!hasGeo(p)){
           const puede=can('red');
@@ -3099,7 +3106,6 @@ function guiaRender(el,ctx){
         if(ponCaja&&!(z&&z.n===ponCaja))h.push('<div style="margin-top:6px">Esa caja es del <b>PON '+ponCaja+'</b>.</div>'+fila(btn('zona','pon'+ponCaja,'Usar PON '+ponCaja)));
       }
     }
-    h.push('<div style="margin-top:'+(h.length?'10':'0')+'px"><b>'+(fib?'¿De qué PON sale?':'¿A qué nodo apunta la antena?')+'</b></div>'+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join('')));
     const ips=ipsDe({ip});
     if(fib&&z&&!ips.length){
       h.push('<div class="small" style="margin-top:8px">La IP de la fibra no se elige: la toma la ONU sola y se ve al final de la instalación, cuando la oficina levanta la ONU (después de medir la potencia).</div>');
@@ -3107,7 +3113,7 @@ function guiaRender(el,ctx){
       h.push('<div class="small" style="margin-top:8px">La IP se carga en la casa del cliente, con '+(fib?'la ONU':'la antena')+' conectada.</div>'+fila(btn('ver-ip','','Ya está conectada: ver IP libre')));
     }else if(z){
       const ipOk=ips.some(i=>i.startsWith(z.red));
-      h.push('<div class="small" style="margin-top:6px">'+(fib?'PON':'Nodo')+' <b>'+esc(z.corto)+'</b> · las IP son <b>'+esc(z.red)+'X</b>.</div>');
+      h.push('<div class="small" style="margin-top:6px">'+(fib?'':'Nodo ')+'<b>'+esc(z.corto)+'</b> · las IP son <b>'+esc(z.red)+'X</b>.</div>');
       if(porNodo&&porIp&&porNodo!==porIp)h.push('<div style="margin-top:6px"><b>Ojo:</b> el nodo dice <b>'+esc(porNodo.corto)+'</b> y la IP es de <b>'+esc(porIp.corto)+'</b>. Revisá cuál es.</div>'+guiaIpHTML(z,ctx,draw,btn,fila,' ('+porNodo.corto+')'));
       else if(!ips.length)h.push(guiaIpHTML(z,ctx,draw,btn,fila));
       else if(!ipOk)h.push('<div style="margin-top:6px"><b>Ojo:</b> la IP que hay no es de '+esc(z.corto)+'.</div>'+guiaIpHTML(z,ctx,draw,btn,fila));
@@ -3185,7 +3191,7 @@ function bindGuia(el,selfId){
     const b=e.target.closest('[data-g]');if(!b)return;
     const a=b.dataset.g,v=b.dataset.v,tecSel=$('#cf-tec',el),napSel=$('#cf-nap',el);
     if(a==='tec'&&tecSel){tecSel.value=v;tecSel.dispatchEvent(new Event('change',{bubbles:true}));}
-    else if(a==='caja-lista'&&napSel){napSel.scrollIntoView({block:'center'});napSel.focus();}
+    else if(a==='caja-quitar'&&napSel){napSel.value='';napSel.dispatchEvent(new Event('change',{bubbles:true}));}
     else if(a==='caja-usar'&&napSel){napSel.value=v;napSel.dispatchEvent(new Event('change',{bubbles:true}));}
     else if(a==='puerto'){const i=$('#cf-nap-puerto',el);if(i){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));}}
     else if(a==='caja-geo'){guiaTomarGps(el,ctx,v,draw);return;}
@@ -4012,6 +4018,7 @@ function openRedForm(id,tipoNuevo){
     <div class="grid2" id="rf-fila"><div id="rf-puertos-w">${F('Cantidad de puertos','rf-puertos',`<input id="rf-puertos" type="number" min="1" max="288" step="1" inputmode="numeric" value="${p.puertos?esc(p.puertos):''}">`,'Salidas de la caja (8, 16…).')}</div>
     <div id="rf-rel-w">${F('Relación (salidas)','rf-rel',`<select id="rf-rel"><option value="">Elegí…</option>${RATIOS_SPLIT.map(n=>opt(n,'1x'+n,p.rel===n)).join('')}</select>`,'Cuántas salidas tiene el splitter.')}</div>
     <div id="rf-oltp-w">${F('Cantidad de puertos','rf-oltp',`<input id="rf-oltp" type="number" min="1" max="288" step="1" inputmode="numeric" value="${p.tipo==='olt'&&p.puertos?esc(p.puertos):''}">`,'Puertos GPON de la OLT (4, 8, 16, 24…). Cada uno sale con su propia fibra.')}</div></div>
+    <div id="rf-ponc-w">${F('PON del que sale','rf-ponc',`<select id="rf-ponc"><option value="">Que lo deduzca el sistema</option>${GUIA_PONS.map(x=>opt(x.n,x.corto,Number(p.pon)===x.n)).join('')}</select>`,'Con esto el técnico ve solo las cajas de su PON. Si lo dejás así, se deduce de la botella o de los clientes que ya tiene.')}</div>
     <div class="grid2" id="rf-padre-w">${F('Sale de','rf-padre',`<select id="rf-padre"><option value="">No indicar</option>${redRefOculta(p.padre)?opt(p.padre,REF_OCULTA_TXT,true):''}${padres.map(x=>opt(x.id,x.nombre+' · '+(RED_TIPO[x.tipo]||x.tipo),x.id===p.padre)).join('')}</select>`,'La OLT, la botella de empalme o el splitter del que sale la señal.')}</div>
     <div id="rf-emp-w">
     ${F('Qué fibra es','rf-fibra',`<input id="rf-fibra" maxlength="120" autocomplete="off" value="${esc(p.fibra||'')}" placeholder="Fibra de 24 pelos, tendido desde ADMIN02">`)}
@@ -4027,7 +4034,7 @@ function openRedForm(id,tipoNuevo){
   openModal({title:old?'Editar '+(RED_TIPO[p.tipo]||'punto').toLowerCase():(p.tipo==='nap'?'Nueva caja NAP':p.tipo==='splitter'?'Nuevo splitter':p.tipo==='olt'?'Nueva OLT':'Nueva botella de empalme'),html,onMount(el){
     const read=bindGeoField(el),v=i=>$('#'+i,el).value.trim();
     const kind=()=>$('#rf-tipo',el).value;
-    const sync=()=>{const k=kind();$('#rf-puertos-w',el).hidden=k!=='nap';$('#rf-rel-w',el).hidden=k!=='splitter';$('#rf-oltp-w',el).hidden=k!=='olt';$('#rf-emp-w',el).hidden=k!=='empalme';$('#rf-padre-w',el).hidden=k==='olt';};
+    const sync=()=>{const k=kind();$('#rf-puertos-w',el).hidden=k!=='nap';$('#rf-rel-w',el).hidden=k!=='splitter';$('#rf-oltp-w',el).hidden=k!=='olt';$('#rf-emp-w',el).hidden=k!=='empalme';$('#rf-padre-w',el).hidden=k==='olt';$('#rf-ponc-w',el).hidden=k!=='nap';};
     $('#rf-pons',el).addEventListener('click',e=>{const b=e.target.closest('[data-pon]');if(b)b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));});
     $('#rf-tipo',el).addEventListener('change',sync);sync();
     $('#rform',el).addEventListener('submit',async e=>{
@@ -4060,6 +4067,7 @@ function openRedForm(id,tipoNuevo){
       }
       const obj={tipo,nombre,lat:g.empty?null:g.lat,lng:g.empty?null:g.lng,puertos,padre:tipo==='olt'?null:(v('rf-padre')||null),ref:v('rf-ref'),notas:v('rf-notas'),mod:Date.now()};
       if(tipo==='splitter')obj.rel=rel;
+      if(tipo==='nap'&&(old||v('rf-ponc')!==''))obj.pon=v('rf-ponc')===''?null:parseInt(v('rf-ponc'),10);
       if(tipo==='empalme'){
         const hilos=v('rf-hilos')===''?null:parseInt(v('rf-hilos'),10);
         if(hilos!==null&&!(hilos>=1&&hilos<=288))return toast('Los pelos tienen que ser un número entre 1 y 288','bad');
@@ -9597,7 +9605,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='ab171ff5d8';
+const BUILD='f99e11d294';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
