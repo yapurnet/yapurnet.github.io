@@ -52,6 +52,7 @@ async def lector_async(tk, **kw): return await asyncio.get_running_loop().run_in
 
 async def entrar(br, user, clave):
     ctx = await br.new_context(bypass_csp=True, viewport={'width': 390, 'height': 900}, geolocation={'latitude': -28.46, 'longitude': -62.83, 'accuracy': 10}, permissions=['geolocation'])
+    await ctx.add_init_script("try{localStorage.setItem('ordDet','1')}catch(e){}")   # estas pruebas trabajan con las tarjetas completas de las órdenes
     await ctx.route('**/fonts.g*/**', lambda r: r.abort())
     pg = await ctx.new_page()
     pg.on('pageerror', lambda e: ERR.append('PAGEERROR ' + str(e)))

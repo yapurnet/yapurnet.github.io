@@ -81,6 +81,7 @@ async def main():
         br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
         async def nuevo():
             c = await br.new_context(bypass_csp=True, viewport={'width': 390, 'height': 844}, device_scale_factor=1)
+            await c.add_init_script("try{localStorage.setItem('ordDet','1')}catch(e){}")   # estas pruebas trabajan con las tarjetas completas de las órdenes
             await c.route('**/fonts.g*/**', lambda r: r.abort())
             return c
         async def kpis(pg):

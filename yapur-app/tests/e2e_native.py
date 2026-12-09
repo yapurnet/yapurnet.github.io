@@ -39,6 +39,7 @@ async def main():
     async with async_playwright() as p:
         br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
         ctx = await br.new_context(viewport={'width': 390, 'height': 844}, bypass_csp=True, geolocation={'latitude': -28.46, 'longitude': -62.83, 'accuracy': 10}, permissions=['geolocation'])
+        await ctx.add_init_script("try{localStorage.setItem('ordDet','1')}catch(e){}")   # estas pruebas trabajan con las tarjetas completas de las órdenes
         await ctx.add_init_script(FAKE)
         await ctx.route('**/fonts.g*/**', lambda r: r.abort())
         await ctx.route('https://wa.me/**', lambda r: r.fulfill(status=200, content_type='text/html', body='<h1 id="wa">WhatsApp</h1>'))
