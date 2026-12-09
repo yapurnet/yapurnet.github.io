@@ -45,6 +45,7 @@ async def main():
     async with async_playwright() as p:
         br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
         ctx = await br.new_context(bypass_csp=True, viewport={'width': 1000, 'height': 900})
+        await ctx.add_init_script("try{localStorage.setItem('ordDet','1')}catch(e){}")   # estas pruebas trabajan con las tarjetas completas de las órdenes
         await ctx.route('**/fonts.g*/**', lambda r: r.abort())
         pg = await login(ctx, 'mauro', 'claveSegura1')
         await pg.wait_for_function('S.clientes.size === 3', timeout=10000)

@@ -231,6 +231,29 @@ tr:last-child td{border-bottom:0}
 .receipt{font-family:var(--f-mono);font-size:13px;background:var(--surface-2);border:1px dashed var(--line);border-radius:var(--r-sm);padding:14px;white-space:pre-wrap;overflow-wrap:anywhere}
 .ord{display:flex;flex-direction:column;gap:10px}
 .ord.urgent{border-color:var(--bad)}
+/* lista de órdenes en grupos */
+.og{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.ogh{display:grid;grid-template-columns:14px 1fr auto;column-gap:8px;row-gap:1px;align-items:center;width:100%;border:1px solid var(--line);background:var(--surface);border-radius:var(--r-sm);padding:10px 12px;font:inherit;font-weight:700;font-size:14px;color:var(--ink);text-align:left;cursor:pointer}
+.ogh .ocv{color:var(--muted);font-size:12px;grid-row:1}
+.ogh .ogt{min-width:0;overflow-wrap:anywhere}
+.ogh .osub{grid-column:2/4;font-weight:500;font-size:12px;color:var(--muted)}
+.ogh .on{font-size:12px;font-weight:700;border-radius:99px;padding:1px 9px;background:var(--surface-2);color:var(--muted);border:1px solid var(--line)}
+.ogh.bad{border-color:var(--bad);color:var(--bad)}.ogh.bad .on{background:var(--bad-soft);color:var(--bad);border-color:transparent}
+.ogh.warn{border-color:var(--warn);color:var(--warn)}.ogh.warn .on{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.ogh.info{border-color:var(--info);color:var(--info)}.ogh.info .on{background:var(--info-soft);color:var(--info);border-color:transparent}
+.ogh.acc .on{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.ogb{display:flex;flex-direction:column;gap:6px}
+.card.ocomp{padding:0;gap:0}
+.ores{display:grid;grid-template-columns:5px 1fr auto;gap:10px;align-items:center;width:100%;padding:9px 12px;border:0;background:transparent;font:inherit;color:var(--ink);text-align:left;cursor:pointer;border-radius:var(--r)}
+.ores .bar{align-self:stretch;border-radius:4px;background:var(--accent)}.ores .bar.bad{background:var(--bad)}
+.ores .body{display:flex;flex-direction:column;min-width:0}
+.ores .nm{font-weight:700;font-size:14px;overflow-wrap:anywhere}
+.ores .ad{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.ores .rt{display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:11px;color:var(--muted)}
+.ores .fh.late{color:var(--warn);font-weight:700}
+.oq{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:10px;font-weight:700}
+.oq.none{background:transparent;border:1px dashed var(--muted);color:var(--muted)}
+.seg .lbl{align-self:center;font-size:12px;color:var(--muted);padding:0 2px}
 .stripe{display:flex;gap:6px;flex-wrap:wrap}
 .qbox{border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;font-family:var(--f-mono);font-size:12px;line-height:1.5;overflow-wrap:anywhere;color:var(--muted)}
 .qsec{border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px}
@@ -6185,7 +6208,24 @@ function bindRouters(el){
 }
 
 /* ===== órdenes de trabajo ===== */
-const OR={scope:'mias',estado:'abiertas',tec:''};
+const OR={scope:'mias',estado:'abiertas',tec:'',vista:lsGet('ordVista')==='tecnico'?'tecnico':'tipo',det:lsGet('ordDet')==='1',manual:{},exp:{},mas:{}};
+/* las órdenes se separan en grupos: por tipo de trabajo (lo normal) o, para la oficina, por técnico */
+const ORD_TIPOS=['instalacion','falla','reconexion','cambio_plan','retiro','visita'];
+const ORD_GRP={instalacion:['Instalaciones','instalaciones','acc','instalación'],falla:['Fallas o reparaciones','fallas','warn','falla'],reconexion:['Reconexiones','reconexiones','info','reconexión'],cambio_plan:['Cambios de plan','cambios de plan','','cambio de plan'],retiro:['Retiros de equipo','retiros','','retiro'],visita:['Visitas técnicas','visitas','','visita']};
+const ordAtrasada=o=>ORD_OPEN(o)&&o.estado==='pendiente'&&!!o.fecha&&o.fecha<todayStr();
+/* urgentes primero, después las más atrasadas; las cerradas, de la más nueva a la más vieja */
+const ordCmp=(a,b)=>{const ao=ORD_OPEN(a),bo=ORD_OPEN(b);if(ao!==bo)return ao?-1:1;
+  if(ao){const ip=o=>o.estado==='en_camino'||o.estado==='en_curso';if(ip(a)!==ip(b))return ip(a)?-1:1;const u=(b.prioridad==='urgente')-(a.prioridad==='urgente');if(u)return u;return (a.fecha||'').localeCompare(b.fecha||'')||(a.creado||'').localeCompare(b.creado||'');}
+  return (b.cierre||b.creado||'').localeCompare(a.cierre||a.creado||'');};
+const ordIni=n=>String(n||'').trim().split(/\s+/).slice(0,2).map(w=>w.charAt(0)).join('').toUpperCase();
+/* «hoy», «mañana», «hace 3 días»: lo que se lee de un vistazo en la tarjeta compacta */
+function ordFechaTxt(o){
+  if(!ORD_OPEN(o)){const c=String(o.cierre||'').slice(0,10);return c?dmy(c):'';}
+  if(!o.fecha)return 'sin fecha';
+  const [y,m,d]=o.fecha.split('-').map(Number),[y0,m0,d0]=todayStr().split('-').map(Number);
+  const n=Math.round((new Date(y,m-1,d)-new Date(y0,m0-1,d0))/864e5);
+  return n===0?'hoy':n===1?'mañana':n===-1?'ayer':n<0?'hace '+(-n)+' días':dateLabel(o.fecha);
+}
 const ORD_OPEN=o=>o.estado!=='hecha'&&o.estado!=='cancelada';
 const tecById=id=>S.ajustes.tecnicos.find(t=>t.id===id);
 const tecLabel=o=>{const t=tecById(o.tecnico);return t?t.nombre:(o.tecNombre||'');};
@@ -6222,13 +6262,13 @@ function orderText(o,c){
   if(o.fecha)lines.push(`Fecha: ${dmy(o.fecha)}`);if(o.notas)lines.push(`Notas: ${o.notas}`);
   return lines.join('\n');
 }
-function orderCard(o){
+function orderCard(o,plegable){
   const c=S.clientes.get(o.clientId),open=ORD_OPEN(o);
   const tec=tecLabel(o),t=tecById(o.tecnico);
   const next={pendiente:['en_camino','Salgo para allá'],en_camino:['en_curso','Llegué, empiezo'],en_curso:['hecha','Terminar']}[o.estado];
   return `<article class="card ord${o.prioridad==='urgente'&&open?' urgent':''}" data-oid="${esc(o.id)}">
     <div class="head-row"><div class="stripe"><span class="chip accent">${esc(TIPOS_ORD[o.tipo]||o.tipo)}</span><span class="chip ${ESTADO_ORD_CLS[o.estado]||''}">${esc(EST_ORD[o.estado]||o.estado)}</span>${o.prioridad==='urgente'?'<span class="chip bad">Urgente</span>':''}${ordSinCobrar(o)?'<span class="chip warn">Sin cobrar</span>':''}</div>
-      <span class="small muted">${o.fecha?esc(dateLabel(o.fecha)):''}</span></div>
+      <span class="small muted">${o.fecha?esc(dateLabel(o.fecha)):''}</span>${plegable?'<button class="btn small ghost" type="button" data-otoggle aria-label="Plegar la orden">Plegar ▴</button>':''}</div>
     <div><div class="t" style="font-weight:700;overflow-wrap:anywhere">${esc(c?c.nombre:'Cliente no encontrado')}</div>
       <div class="s muted" style="overflow-wrap:anywhere">${esc(c?(c.dir||'')+(c.loc?', '+c.loc:''):'')}${c&&c.ref?' · '+esc(c.ref):''}</div></div>
     ${o.notas?`<div>${esc(o.notas)}</div>`:''}${o.resultado?`<div class="notice info"><b>Resultado:</b> ${esc(o.resultado)}</div>`:''}
@@ -6249,6 +6289,51 @@ function orderCard(o){
       ${(can('ordenesTodas')||(can('operarOrdenes')&&o.tecnico===S.tecId))&&o.estado!=='pendiente'?'<button class="btn small" type="button" data-oact="volver">Volver a pendiente</button>':''}
       ${can('ordenesTodas')?`<a class="btn small" target="_blank" rel="noopener" href="${waUrl(t?t.tel:'',orderText(o,c))}">Enviar por WhatsApp</a><button class="btn small danger" type="button" data-oact="cancel">Cancelar orden</button>`:''}</div>`:''}
   </article>`;
+}
+/* la orden en la lista: compacta (una línea con lo esencial) o completa; la que se está haciendo (en camino / en curso) viene abierta */
+const ordAbierta=o=>o.id in OR.exp?OR.exp[o.id]:(!can('ordenesTodas')&&(o.estado==='en_camino'||o.estado==='en_curso'));
+function orderItem(o,porTec){
+  const exp=OR.det||ordAbierta(o);
+  if(exp)return orderCard(o,!OR.det);
+  const c=S.clientes.get(o.clientId),open=ORD_OPEN(o),tec=tecLabel(o),urg=open&&o.prioridad==='urgente',late=ordAtrasada(o);
+  const chips=(urg?'<span class="chip bad">Urgente</span>':'')+(o.estado==='cancelada'?'<span class="chip">Cancelada</span>':o.estado==='hecha'?'<span class="chip ok">Hecha</span>':(o.estado==='en_camino'||o.estado==='en_curso')?`<span class="chip info">${esc(EST_ORD[o.estado])}</span>`:'')+(ordSinCobrar(o)?'<span class="chip warn">Sin cobrar</span>':'')+(porTec?`<span class="chip accent">${esc(TIPOS_ORD[o.tipo]||o.tipo)}</span>`:'');
+  return `<article class="card ord ocomp${urg?' urgent':''}" data-oid="${esc(o.id)}"><button type="button" class="ores" data-otoggle aria-expanded="false" aria-label="Abrir la orden de ${esc(c?c.nombre:'cliente')}">
+    <span class="bar${urg?' bad':''}"></span>
+    <span class="body"><span class="nm">${esc(c?c.nombre:'Cliente no encontrado')}</span><span class="ad">${esc(c?(c.dir||'')+(c.loc?', '+c.loc:''):'')}</span></span>
+    <span class="rt">${chips}<span class="fh${late?' late':''}">${esc(ordFechaTxt(o))}</span>${porTec?'':`<span class="oq${tec?'':' none'}" title="${esc(tec||'Sin técnico asignado')}">${tec?esc(ordIni(tec)):'–'}</span>`}</span></button></article>`;
+}
+/* los grupos de la lista: [{key,label,cls,sub,rows,alerta}] */
+function ordGrupos(rows,porTec){
+  const hoy=todayStr(),m=new Map();
+  const add=(key,label,cls,o,orden)=>{if(!m.has(key))m.set(key,{key,label,cls,rows:[],orden});m.get(key).rows.push(o);};
+  for(const o of rows){
+    if(porTec){const id=o.tecnico||'',lb=id?(tecLabel(o)||'Técnico'):'Sin asignar';add('u:'+id,lb,id?(id===S.tecId?'acc':''):'bad',o,id?'1'+lb.toLowerCase():'0');}
+    else{const t=ORD_GRP[o.tipo]?o.tipo:'otro',g=ORD_GRP[t]||['Otras órdenes','otras','',''];add('t:'+t,g[0],g[2],o,String(ORD_TIPOS.indexOf(t)<0?9:ORD_TIPOS.indexOf(t)));}
+  }
+  const gs=[...m.values()].sort((a,b)=>a.orden.localeCompare(b.orden));
+  const plural=(n,u,p)=>n+' '+(n===1?u:p);
+  for(const g of gs){
+    const ab=g.rows.filter(ORD_OPEN),urg=ab.filter(o=>o.prioridad==='urgente').length,late=ab.filter(ordAtrasada).length,hy=ab.filter(o=>o.fecha===hoy).length;
+    g.alerta=urg>0||ab.some(o=>o.estado==='en_camino'||o.estado==='en_curso')||(porTec&&g.key==='u:');
+    const sub=[];
+    if(porTec){
+      const por={};for(const o of g.rows){const k=ORD_GRP[o.tipo]?o.tipo:'';por[k]=(por[k]||0)+1;}
+      const t=Object.entries(por).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([k,n])=>[n===1?(ORD_GRP[k]||['','','','otra'])[3]:(ORD_GRP[k]||['','otras'])[1],n]);
+      if(g.key==='u:')sub.push('sin dueño todavía');else sub.push(t.map(([k,n])=>n+' '+k).join(' · '));
+    }else{
+      if(urg)sub.push(plural(urg,'urgente','urgentes'));
+      if(late)sub.push(plural(late,'atrasada','atrasadas'));
+      if(hy)sub.push(hy+' hoy');
+    }
+    g.sub=sub.join(' · ');
+  }
+  return gs;
+}
+function ordGrupoHTML(g,idx,total,porTec){
+  const open=g.key in OR.manual?OR.manual[g.key]:(total<=12||idx<2||g.alerta);
+  const lim=OR.mas[g.key]||total<=12?1e9:6,shown=g.rows.slice(0,lim);
+  return `<section class="og" data-gk="${esc(g.key)}"><button type="button" class="ogh${g.cls?' '+g.cls:''}" data-grp="${esc(g.key)}" aria-expanded="${open}"><span class="ocv" aria-hidden="true">${open?'▾':'▸'}</span><span class="ogt">${esc(g.label)}</span><span class="on">${g.rows.length}</span>${g.sub?`<span class="osub">${esc(g.sub)}</span>`:''}</button>`
+    +(open?`<div class="ogb">${shown.map(o=>orderItem(o,porTec)).join('')}${g.rows.length>shown.length?`<button type="button" class="btn small ghost" data-gmas="${esc(g.key)}">${g.rows.length-shown.length===1?'Ver la que falta':'Ver las '+(g.rows.length-shown.length)+' que faltan'}</button>`:''}</div>`:'')+'</section>';
 }
 function openOrderForm({id,clientId}){
   if(!can('crearOrdenes'))return toast('Tu perfil no puede crear órdenes','bad');
@@ -6513,15 +6598,23 @@ VIEWS.ordenes={
     if(S.realRole==='tecnico'&&!S.preview)NET.api('POST','/api/ordenes/visto',{}).catch(()=>{});
     const tech=!can('ordenesTodas');
     el.innerHTML=`<div class="head-row"><h2>Órdenes de trabajo</h2>${can('crearOrdenes')?'<button class="btn primary" type="button" id="or-new">Nueva orden</button>':''}</div>
-      <div id="or-who"></div><div id="or-pend"></div><div class="toolbar"><div class="seg" id="or-seg"></div>
+      <div id="or-who"></div><div id="or-pend"></div><div class="toolbar"><div class="seg" id="or-seg"></div><div class="seg" id="or-vista"></div><div class="seg" id="or-tarj"></div>
       ${tech?'':`<div class="line"><select id="or-tec" class="search" aria-label="Filtrar por técnico"></select></div>`}</div>
       <div class="list" id="or-list"></div>`;
     const nb=$('#or-new',el);if(nb)nb.addEventListener('click',()=>openOrderForm({}));
     $('#or-seg',el).addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;
       if(b.dataset.f==='mias'||b.dataset.f==='libres')OR.scope=b.dataset.f;else OR.estado=b.dataset.f;this.update();});
     const tsel=$('#or-tec',el);if(tsel)tsel.addEventListener('change',()=>{OR.tec=tsel.value;this.update();});
+    $('.toolbar',el).addEventListener('click',e=>{const b=e.target.closest('#or-vista button,#or-tarj button');if(!b)return;
+      if(b.dataset.v){OR.vista=b.dataset.v;lsSet('ordVista',OR.vista);}
+      if(b.dataset.d){OR.det=b.dataset.d==='1';lsSet('ordDet',OR.det?'1':'0');}
+      this.update();});
     $('#or-who',el).addEventListener('click',e=>{const b=e.target.closest('[data-iam]');if(!b)return;S.tecId=b.dataset.iam;lsSet('tecId',S.tecId);this.update();});
     $('#or-list',el).addEventListener('click',e=>{
+      const g=e.target.closest('[data-grp]');if(g){const k=g.dataset.grp,ab=g.getAttribute('aria-expanded')==='true';OR.manual[k]=!ab;this.update();return;}
+      const gm=e.target.closest('[data-gmas]');if(gm){OR.mas[gm.dataset.gmas]=true;this.update();return;}
+      const tg=e.target.closest('[data-otoggle]');if(tg){const card=tg.closest('[data-oid]'),id=card&&card.dataset.oid,o=id&&S.ordenes.get(id);
+        if(o){OR.exp[o.id]=!ordAbierta(o);this.update();}return;}
       const b=e.target.closest('[data-oact]');if(!b)return;
       const card=b.closest('[data-oid]');const o=card&&S.ordenes.get(card.dataset.oid);if(o)orderAction(o,b.dataset.oact);
     });
@@ -6548,12 +6641,13 @@ VIEWS.ordenes={
       if(!tech&&OR.tec){if(OR.tec==='_none'?!!o.tecnico:o.tecnico!==OR.tec)return false;}
       return true;
     });
-    rows.sort((a,b)=>{
-      if(OR.estado==='abiertas'){const u=(b.prioridad==='urgente')-(a.prioridad==='urgente');if(u)return u;return (a.fecha||'').localeCompare(b.fecha||'')||(a.creado||'').localeCompare(b.creado||'');}
-      return (b.cierre||b.creado||'').localeCompare(a.cierre||a.creado||'');
-    });
+    rows.sort(ordCmp);
+    const vi=$('#or-vista'),porTec=!tech&&OR.vista==='tecnico';
+    if(vi)vi.innerHTML=tech?'':'<span class="lbl">Agrupar</span>'+[['tipo','Tipo de trabajo'],['tecnico','Técnico']].map(([k,l])=>`<button type="button" data-v="${k}" aria-pressed="${OR.vista===k}">${l}</button>`).join('');
+    const tj=$('#or-tarj');if(tj)tj.innerHTML='<span class="lbl">Tarjetas</span>'+[['0','Compactas'],['1','Completas']].map(([k,l])=>`<button type="button" data-d="${k}" aria-pressed="${OR.det===(k==='1')}">${l}</button>`).join('');
     const list=$('#or-list');
-    list.innerHTML=rows.length?rows.slice(0,100).map(orderCard).join('')+(rows.length>100?`<div class="hint">Se muestran las primeras 100 de ${rows.length}.</div>`:''):`<div class="empty"><b>${S.loaded.ordenes?'No hay órdenes para mostrar':'Cargando…'}</b><span>${OR.estado==='abiertas'?'Cuando se cree una orden aparece acá con el botón para llegar al domicilio.':'Cambiá el filtro para ver otras.'}</span></div>`;
+    const vis=rows.slice(0,100),gs=ordGrupos(vis,porTec);
+    list.innerHTML=rows.length?gs.map((g,i)=>ordGrupoHTML(g,i,vis.length,porTec)).join('')+(rows.length>100?`<div class="hint">Se muestran las primeras 100 de ${rows.length}.</div>`:''):`<div class="empty"><b>${S.loaded.ordenes?'No hay órdenes para mostrar':'Cargando…'}</b><span>${OR.estado==='abiertas'?'Cuando se cree una orden aparece acá con el botón para llegar al domicilio.':'Cambiá el filtro para ver otras.'}</span></div>`;
   }
 };
 
@@ -9710,7 +9804,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='c83c3f979e';
+const BUILD='9f98b0b02a';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
