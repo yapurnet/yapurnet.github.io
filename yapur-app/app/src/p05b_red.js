@@ -65,30 +65,55 @@ function napLine(c){
 /* ----- campo «Caja NAP» + puerto del cliente (formulario y cierre de instalación) ----- */
 /* lo que el técnico escribió para encontrar la caja («Poste frente a la plaza…»), en una línea y recortado: ayuda a elegir la caja correcta en las listas */
 function napRef(p){const t=String(p&&p.ref||'').replace(/\s+/g,' ').trim();return t.length>70?t.slice(0,69).trimEnd()+'…':t;}
-function napOptionsHTML(sel,from,vacio){
-  const l=redList().filter(p=>p.tipo==='nap').map(p=>({p,d:from&&hasGeo(p)?distM(from,p):null}));
+/* el PON (1 a 8) que dice el nodo del cliente («PON_3_OLT_1» → 3); 0 si no es un PON o todavía no se eligió */
+const napPonDeNodo=nodo=>{const z=nodo?guiaZonaDe('fibra',nodo,'').porNodo:null;return z?z.n:0;};
+/* las cajas NAP que se ofrecen: con un PON elegido, solo las de ese PON (más las que todavía no se sabe de qué PON son, y la que ya está elegida);
+   «todas» las muestra a todas, por si el PON de una caja está mal anotado */
+function napCajas(sel,pon,todas){
+  const memo=new Map(),ponDe=id=>{if(!memo.has(id))memo.set(id,guiaPonDeCaja(id));return memo.get(id);};
+  const all=redList().filter(p=>p.tipo==='nap');
+  if(!pon||todas)return {l:all.map(p=>({p,sinPon:false})),ocultas:0,sinPon:0};
+  const l=all.filter(p=>p.id===sel||!ponDe(p.id)||ponDe(p.id)===pon).map(p=>({p,sinPon:!ponDe(p.id)&&p.id!==sel}));
+  return {l,ocultas:all.length-l.length,sinPon:l.filter(x=>x.sinPon).length};
+}
+function napOptionsHTML(sel,from,vacio,pon,todas){
+  const l=napCajas(sel,pon,todas).l.map(({p,sinPon})=>({p,sinPon,d:from&&hasGeo(p)?distM(from,p):null}));
   l.sort((a,b)=>(a.d!=null&&b.d!=null)?a.d-b.d:(a.d!=null?-1:(b.d!=null?1:redCmp(a.p,b.p))));
-  return '<option value="">'+esc(vacio||'Sin caja asignada')+'</option>'+l.map(({p,d})=>{
-    const u=napUsed(p.id);
-    const r=napRef(p);
-    return opt(p.id,p.nombre+(r?' ('+r+')':'')+' · '+(p.puertos?u+'/'+p.puertos+' puertos':u+(u===1?' cliente':' clientes'))+(d!=null?' · a '+fmtDist(d):''),p.id===sel);
+  return '<option value="">'+esc(vacio||'Sin caja asignada')+'</option>'+l.map(({p,d,sinPon})=>{
+    const u=napUsed(p.id),r=napRef(p);
+    return opt(p.id,p.nombre+(r?' ('+r+')':'')+' · '+(p.puertos?u+'/'+p.puertos+' puertos':u+(u===1?' cliente':' clientes'))+(sinPon?' · sin PON asignado':'')+(d!=null?' · a '+fmtDist(d):''),p.id===sel);
   }).join('');
+}
+/* el renglón de abajo de la lista: qué PON se está mostrando y cómo ver todas */
+function napPonHint(sel,pon,todas){
+  if(!pon)return '';
+  const r=napCajas(sel,pon,todas);
+  if(todas)return 'Se muestran las cajas de todos los PON. <button class="btn small ghost" type="button" data-nap-pon="1">Solo las del PON '+pon+'</button>';
+  if(!r.ocultas)return '';
+  return 'Solo las cajas del <b>PON '+pon+'</b>'+(r.sinPon?' (y '+r.sinPon+' que todavía no tienen PON asignado)':'')+'. <button class="btn small ghost" type="button" data-nap-pon="0">Ver las '+(r.l.length+r.ocultas)+' cajas</button>';
 }
 function napFieldHTML(c){
   const from=hasGeo(c)?c:null,none=!redList().some(p=>p.tipo==='nap');
-  return `<div class="grid2">${F('Caja NAP de la que sale','cf-nap',`<select id="cf-nap">${napOptionsHTML(c&&c.nap,from)}</select>`,none?'Todavía no hay cajas NAP cargadas: se cargan en la pestaña «Red».':'Con la ubicación cargada, las más cercanas aparecen primero.')}
+  const pon=napPonDeNodo(c&&c.nodo);
+  return `<div class="grid2">${F('Caja NAP de la que sale','cf-nap',`<select id="cf-nap">${napOptionsHTML(c&&c.nap,from,'',pon)}</select>`,none?'Todavía no hay cajas NAP cargadas: se cargan en la pestaña «Red».':'Con la ubicación cargada, las más cercanas aparecen primero.')}
     ${F('Puerto','cf-nap-puerto',`<input id="cf-nap-puerto" type="number" min="1" max="288" step="1" inputmode="numeric" value="${c&&c.napPuerto?esc(c.napPuerto):''}">`)}</div>
+    <div class="hint" id="cf-nap-pon">${napPonHint(c&&c.nap,pon,false)}</div>
     <div class="hint" id="cf-nap-hint"></div>`;
 }
 /* devuelve una función que lee el campo: null si no está en pantalla, {nap,puerto} o {bad:'texto'} */
 function bindNapField(root,selfId){
   const sel=$('#cf-nap',root),pu=$('#cf-nap-puerto',root),hint=$('#cf-nap-hint',root),geo=$('#cf-geo',root);
   if(!sel)return ()=>null;
-  const sort=()=>{   /* si cambian las coordenadas (por ejemplo con el GPS), las cajas más cercanas pasan arriba */
-    const g=geo&&parseCoords(geo.value),cur=sel.value;
-    if(!g)return;
-    sel.innerHTML=napOptionsHTML(cur,g);sel.value=cur;
+  const ponHint=$('#cf-nap-pon',root);let todas=false;
+  const nodoVal=()=>{const t=$('#cf-nodo',root)||$('#ff-nodo',root);return t?t.value:String((selfId&&S.clientes.get(selfId)||{}).nodo||'');};
+  const sort=()=>{   /* si cambian las coordenadas (por ejemplo con el GPS) o el PON, la lista se arma de nuevo: las cajas más cercanas arriba y solo las del PON elegido */
+    const g=geo&&parseCoords(geo.value),cur=sel.value,pon=napPonDeNodo(nodoVal());
+    sel.innerHTML=napOptionsHTML(cur,g&&hasGeo(g)?g:null,'',pon,todas);sel.value=cur;
+    if(ponHint)ponHint.innerHTML=napPonHint(cur,pon,todas);
   };
+  if(ponHint)ponHint.addEventListener('click',e=>{const b=e.target.closest('[data-nap-pon]');if(b){todas=b.dataset.napPon==='0';sort();}});
+  for(const i of ['cf-nodo-sel','ff-nodo-sel']){const n=$('#'+i,root);if(n)n.addEventListener('change',()=>setTimeout(sort,0));}
+  for(const i of ['cf-nodo','ff-nodo']){const n=$('#'+i,root);if(n)n.addEventListener('input',sort);}
   const check=()=>{
     const id=sel.value,n=parseInt(pu.value,10),p=id&&redGet(id);
     hint.className='hint';hint.textContent='';

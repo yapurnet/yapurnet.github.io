@@ -51,7 +51,8 @@ function orderCard(o){
     <div class="between"><div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre):''}</div>
     ${puedeComentarOrden(o)||(o.comentarios&&o.comentarios.length)?`<button class="btn small ghost" type="button" data-oact="comentarios">Comentarios${o.comentarios&&o.comentarios.length?' ('+o.comentarios.length+')':''}</button>`:''}</div>
     ${o.estado==='cancelada'&&can('ordenesTodas')?'<div class="actions start"><button class="btn small" type="button" data-oact="reabrir">Reabrir la orden</button></div>':''}
-    ${open&&GUIA_TIPOS.includes(o.tipo)?guiaOrdenHTML(c,o):''}
+    ${open&&o.tipo==='instalacion'&&c?pasosCardHTML(c,o):''}
+    ${open&&GUIA_TIPOS.includes(o.tipo)&&!pasosAplican(c,o)?guiaOrdenHTML(c,o):''}
     ${open&&c?`<div class="actions start">${geoActions(c)}${hasGeo(c)||!can('ubicacion')?'':'<button class="btn small" type="button" data-oact="geo">Cargar ubicación</button>'}</div>
       ${c.tel&&can('telefono')?`<div><div class="small muted">Teléfono del cliente: <span class="mono">${esc(c.tel)}</span></div>
         <div class="actions start" style="margin-top:6px"><a class="btn small" href="tel:${esc(String(c.tel).replace(/[^\d+]/g,''))}">Llamar</a><a class="btn small" href="${waUrl(c.tel,'')}" target="_blank" rel="noopener">WhatsApp</a><button class="btn small ghost" type="button" data-copy="${esc(c.tel)}" data-copy-label="Teléfono">Copiar</button></div></div>`:''}`:''}
@@ -297,6 +298,8 @@ async function orderAction(o,act){
       else if(o.estado==='en_camino')await saveOrder(o,{estado:'en_curso'});
       else openFinishOrder(o);
     }else if(act==='fin')openFinishOrder(o);
+    else if(act==='pasos')abrirPasos(o.id);
+    else if(act==='lev'){if(!can('editarClientes'))return;await saveOrder(o,{etpLev:Date.now()});toast('ONU levantada');}
     else if(act==='cobrar')openCobro(o.clientId,'instalacion');
     else if(act==='take'){const t=tecById(S.tecId);await saveOrder(o,{tecnico:S.tecId,tecNombre:t?t.nombre:null});toast('Orden asignada a vos');}
     /* «Avisar que salgo» en una orden todavía sin asignar: al abrir el WhatsApp con el mensaje ya armado, de paso la toma y la

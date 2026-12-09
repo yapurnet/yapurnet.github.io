@@ -347,6 +347,11 @@ function guard(u, p, coll, existing, patch, ctx) {
       }
     }
   }
+  /* la instalación por etapas: el técnico anota el tendido, la potencia y que la ONU está conectada; levantar la ONU (autorizarla en la OLT) es de la oficina */
+  if (coll === 'ordenes') for (const id of Object.keys(items)) {
+    const nw = items[id], prev = old[id];
+    if (isPlain(nw) && 'etpLev' in nw && !same(nw.etpLev, prev && prev.etpLev) && !p.editarClientes) return 'Solo la oficina marca la ONU como levantada.';
+  }
   return null;
 }
 
