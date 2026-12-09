@@ -122,7 +122,7 @@ const GUIA_CLI=[
   ['tel','cargar el teléfono',(c)=>guiaVacio(c.tel),'cf-tel','Teléfono'],
   ['dir','cargar la calle y el número',(c)=>guiaVacio(c.dir),'cf-dir','Calle y número'],
   ['plan','elegir el plan',(c)=>!c.planId,'cf-plan','Plan'],
-  ['dni','cargar el DNI',(c)=>guiaVacio(c.dni),'cf-dni','DNI'],
+  ['dni','cargar el DNI',(c)=>guiaVacio(c.dni)&&!c.dniOk,'cf-dni','DNI'],   /* dniOk: el técnico no recibe el DNI, solo si ya está cargado */
   ['equipo','cargar la serie de la ONU',(c,casa)=>casa&&c.tec==='fibra'&&guiaVacio(c.equipo),'cf-equipo','Serie de la ONU'],
   ['pot','anotar la potencia de la ONU',(c,casa)=>casa&&guiaFibra(c)&&!guiaVacio(c.equipo)&&!guiaPotHoy(c),'','Potencia']
 ];
@@ -132,7 +132,7 @@ function guiaCampos(el,c){
   if(el?h('cf-tel'):(full||can('telefono')))k.push('tel');
   if(el?h('cf-dir'):(full||puedeCompletar(c)))k.push('dir');
   if(full&&(el?h('cf-plan'):can('verPlan')))k.push('plan');
-  if(full)k.push('dni');
+  if(el?h('cf-dni'):(full||puedeCompletar(c)))k.push('dni');
   if(!el)k.push('pot');   /* la potencia se anota al terminar la orden: la tarjeta lo recuerda */
   return k;
 }
@@ -162,6 +162,13 @@ function guiaPuertosLibres(napId,selfId,max){
   const usados=new Set(napClients(napId).filter(c=>c.id!==selfId).map(c=>parseInt(c.napPuerto,10)).filter(n=>n>=1)),libres=[];
   for(let i=1;i<=p.puertos&&libres.length<(max||4);i++)if(!usados.has(i))libres.push(i);
   return {libres,llena:!libres.length&&usados.size>=p.puertos};
+}
+/* Lo mínimo que tiene que estar cargado para que un TÉCNICO dé por hecha una instalación: fibra o antena, caja y puerto, serie de la ONU, ubicación, teléfono, calle y DNI.
+   El nodo (PON), la IP de una antena y la potencia se piden en el mismo formulario de «Terminar orden» y ahí se exigen. La oficina puede cerrarla igual: sabe lo que hace. */
+function ordInstFalta(c,o){
+  if(!c||!o||o.tipo!=='instalacion'||can('editarClientes'))return [];
+  return guiaFaltan(c,can('red'),true,guiaCampos(null,c).filter(k=>k!=='pot'))
+    .filter(x=>x!=='geolocalizar la caja'&&x!=='cargar la IP'&&x!=='elegir el PON'&&x!=='elegir el nodo al que apunta la antena');
 }
 /* el aviso de la tarjeta de una orden de instalación abierta */
 function guiaOrdenHTML(c,o){
@@ -206,7 +213,7 @@ function guiaRender(el,ctx){
   const fila=h=>`<div class="actions start" style="margin-top:8px">${h}</div>`;
   const enCasa=!!(ctx.verIp||guiaEnCasa(ctx.selfId)),full=can('editarClientes'),fib=tec==='fibra';
   const gp0=$('#cf-geo',el),cc=gp0?parseCoords(gp0.value):null,from=cc&&hasGeo(cc)?cc:null;
-  const d={tec,nodo,ip,tel:g('cf-tel'),dir:g('cf-dir'),dni:g('cf-dni'),planId:g('cf-plan'),equipo,lat:cc?cc.lat:null,lng:cc?cc.lng:null};
+  const d={tec,nodo,ip,tel:g('cf-tel'),dir:g('cf-dir'),dni:g('cf-dni'),dniOk:!!((S.clientes.get(ctx.selfId)||{}).dniOk),planId:g('cf-plan'),equipo,lat:cc?cc.lat:null,lng:cc?cc.lng:null};
   let fc=guiaFaltanCliente(d,guiaCampos(el,null),enCasa);
   const pasos=[];let fin=null;
   if(!tec){

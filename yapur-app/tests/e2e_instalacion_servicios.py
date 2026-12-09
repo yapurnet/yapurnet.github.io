@@ -49,7 +49,7 @@ async def main():
     pedro = next(u for u in ul['users'] if u['usuario'] == 'pedro')
     api('PUT', '/api/doc/planes/p1', {'data': {'nombre': 'Hogar 50', 'precio': 20000}}, TA)
     # el cliente lo cargó la oficina hace 8 días, ya «activo», con el alta y el «cobrar desde» de ese día
-    api('PATCH', '/api/doc/clientes/' + shard('g'), {'data': {'items': {'g': {'nombre': 'Rosa Paz', 'estado': 'activo', 'planId': 'p1', 'dir': 'Calle g', 'loc': 'Añatuya', 'tel': '3844000001', 'alta': hace8, 'desde': suma_mes(mes_ord, 1), 'creado': int((time.time() - 8 * 86400) * 1000)}}}}, TA)
+    api('PATCH', '/api/doc/clientes/' + shard('g'), {'data': {'items': {'g': {'nombre': 'Rosa Paz', 'estado': 'activo', 'planId': 'p1', 'dir': 'Calle g', 'loc': 'Añatuya', 'tel': '3844000001', 'tec': 'wireless', 'nodo': 'NODO LEO', 'ip': '192.168.103.9', 'lat': -28.46, 'lng': -62.83, 'dni': '30111222', 'alta': hace8, 'desde': suma_mes(mes_ord, 1), 'creado': int((time.time() - 8 * 86400) * 1000)}}}}, TA)
     api('PATCH', '/api/doc/ordenes/' + mes_ord, {'data': {'items': {'o1': {'tipo': 'instalacion', 'clientId': 'g', 'estado': 'en_curso', 'prioridad': 'normal', 'fecha': hace8, 'creado': hace8, 'tecnico': pedro['id']}}}}, TA)
     async with async_playwright() as p:
         br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])

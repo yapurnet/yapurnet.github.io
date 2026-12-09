@@ -1,7 +1,7 @@
 /* ===== Instalación por etapas (fibra): el técnico va de a una etapa y el sistema le muestra solo lo que toca =====
    Casa → Caja → Tendido → Potencia → ONU (la levanta la oficina) → IP.
    Lo que ya está cargado se da por hecho (una etapa hecha no se vuelve a pedir); lo que solo pasa en la calle (tendido, potencia, ONU conectada) queda anotado en la orden:
-   etpTend, etpPot, etpOnu (el técnico avisó que la ONU está conectada) y etpLev (la oficina levantó la ONU). Todo es una guía: no bloquea terminar la orden. */
+   etpTend, etpPot, etpOnu (el técnico avisó que la ONU está conectada) y etpLev (la oficina levantó la ONU). El paso a paso es la guía; lo que sí exige el sistema para dar la orden por hecha lo define `ordInstFalta` (p05f_guia.js). */
 const PASOS=[['casa','Casa'],['caja','Caja'],['tendido','Tendido'],['potencia','Potencia'],['onu','ONU'],['ip','IP']];
 const PASOS_TIT={casa:'La casa del cliente',caja:'La caja NAP',tendido:'El tendido de la fibra',potencia:'La potencia',onu:'La ONU',ip:'La IP del cliente'};
 /* corre solo para instalaciones por fibra que el técnico ya empezó («Llegué, empiezo»); las demás órdenes siguen con la guía de antes */

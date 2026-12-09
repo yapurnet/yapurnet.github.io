@@ -131,6 +131,16 @@ function strip(data, keys) {
   }
   return Object.assign({}, data, { items });
 }
+/* «dniOk»: el técnico no recibe el DNI de los clientes, pero sí un sí/no para saber si todavía falta cargarlo */
+function dniCargado(orig, out) {
+  if (!isPlain(orig) || !isPlain(orig.items) || !isPlain(out) || !isPlain(out.items)) return out;
+  const items = {};
+  for (const id of Object.keys(out.items)) {
+    const it = out.items[id], o0 = orig.items[id];
+    items[id] = isPlain(it) && isPlain(o0) && 'dni' in o0 ? Object.assign({}, it, { dniOk: !!String(o0.dni == null ? '' : o0.dni).trim() }) : it;
+  }
+  return Object.assign({}, out, { items });
+}
 function deepMerge(a, b) {
   if (!isPlain(a) || !isPlain(b)) return b;
   const out = Object.assign({}, a);
@@ -1324,7 +1334,7 @@ export class YapurDB extends DurableObject {
   putDoc(coll, id, s) {
     this.sql.exec('INSERT INTO docs(coll,id,data,upd) VALUES(?,?,?,?) ON CONFLICT(coll,id) DO UPDATE SET data=excluded.data, upd=excluded.upd', coll, id, s, Date.now());
   }
-  viewData(u, p, coll, id, data) {
+  viewData(u, p, coll, id, data, activacion) {   /* activacion: el cambio suelto que pasa a un cliente de «por instalar» a activo (ver sinEstadoDePago) */
     if (coll === 'pagos') return canReadPagos(u, p) ? data : null;
     if (coll === 'egresos') return canSeeEgresos(u, p) ? data : null;
     if (coll === 'ajustes') {
@@ -1352,8 +1362,9 @@ export class YapurDB extends DurableObject {
       if (!(p.cobrar || p.caja || p.editarClientes || p.precios)) drop.push('extras');
       if (!p.telefono) drop.push('tel', 'tel2');
       let out = drop.length ? strip(data, drop) : data;
+      if (!p.dni) out = dniCargado(data, out);   /* no ve el DNI, pero sí si ya está cargado (para no pedírselo de nuevo) */
       if (!p.verPlan && p.elegirPlan) out = this.planSoloDePorInstalar(out);
-      return p.cobrar || p.caja || p.editarClientes ? out : this.sinEstadoDePago(out);
+      return p.cobrar || p.caja || p.editarClientes ? out : this.sinEstadoDePago(out, activacion);
     }
     return data;
   }
@@ -1424,14 +1435,15 @@ export class YapurDB extends DurableObject {
   /* Quien no ve la facturación (el técnico) no tiene que enterarse de si un cliente está activo o suspendido por falta de pago:
      se le saca el estado «activo» o «suspendido» (queda «por instalar» y «baja», que usa para trabajar) y todo lo que delata un corte o una deuda.
      Al faltar el campo, lo que él guarda de vuelta no pisa el estado real. */
-  sinEstadoDePago(data) {
+  sinEstadoDePago(data, activacion) {
     if (!isPlain(data) || !isPlain(data.items)) return data;
     const items = {};
     for (const id of Object.keys(data.items)) {
       const it = data.items[id];
       if (!isPlain(it)) { items[id] = it; continue; }
       const c = Object.assign({}, it);
-      if (c.estado === 'activo' || c.estado === 'suspendido') delete c.estado;
+      /* solo cuando el cliente pasa de «por instalar» a activo el estado va en null (en vez de faltar), para que la pantalla del técnico saque el «por instalar» que tenía; el resto de los cambios de estado no se le avisan */
+      if (c.estado === 'activo' || c.estado === 'suspendido') { if (activacion && c.estado === 'activo') c.estado = null; else delete c.estado; }
       delete c.corteMora; delete c.reconectado; delete c.promesas; delete c.sinCargo; delete c.sinCargoMotivo;
       items[id] = c;
     }
@@ -1518,6 +1530,21 @@ export class YapurDB extends DurableObject {
     for (const e of h) if (isPlain(e) && e.d <= per) v = e.p;
     return Number(v !== null ? v : h[0].p) || 0;
   }
+  /* quién cerró la orden (hecha o cancelada): lo anota el servidor con el usuario que la cerró, no se puede cargar desde afuera. Sirve para avisarle al equipo
+     «la oficina ya fue» y para que la orden diga por quién fue cerrada. Al reabrirla se borra. Se llama dentro de la transacción, antes de guardar. */
+  cierreAutor(u, existing, data) {
+    if (!isPlain(data.items)) return;
+    const prevItems = existing && isPlain(existing.items) ? existing.items : {};
+    for (const id of Object.keys(data.items)) {
+      const nw = data.items[id];
+      if (!isPlain(nw)) continue;
+      const prev = isPlain(prevItems[id]) ? prevItems[id] : {};
+      delete nw.cerroPor; delete nw.cerroPorId;
+      const ord = Object.assign({}, prev, nw), cerrada = ord.estado === 'hecha' || ord.estado === 'cancelada';
+      if (cerrada && prev.estado !== ord.estado) { nw.cerroPor = String(u.nombre || u.usuario || '').slice(0, 60); nw.cerroPorId = u.id; }
+      else if (!cerrada && (prev.cerroPorId || prev.cerroPor)) { nw.cerroPor = null; nw.cerroPorId = null; }
+    }
+  }
   /* se llama dentro de la transacción, antes de guardar la orden: devuelve los cambios de clientes para avisarle a las pantallas abiertas */
   cierreInstalacion(existing, data) {
     const prevItems = existing && isPlain(existing.items) ? existing.items : {}, extra = [];
@@ -1536,22 +1563,28 @@ export class YapurDB extends DurableObject {
       if (!c) continue;
       /* el cliente se dio de alta junto con la orden (hasta 3 días antes): si es mucho más viejo, es un cliente que ya existía y no se le cambia la facturación */
       const cre = String(ord.creado || '').slice(0, 10), cc = isNum(c.creado) ? arTime(c.creado).fecha : String(c.alta || '').slice(0, 10);
-      const nuevo = (c.estado === 'activo' || c.estado === 'pendiente') && !c.sinCargo && /^\d{4}-\d{2}-\d{2}$/.test(cre) && (!cc || cc >= sumaDiaStr(cre, -3)) && this.abonadoNuevo(cid, id);
+      const porInstalar = c.estado === 'pendiente';   /* un abonado «por instalar» se activa al cerrar su instalación, sea cual sea la antigüedad de la ficha: el técnico no puede cambiar el estado y la oficina no tiene que acordarse */
+      const nuevo = (c.estado === 'activo' || porInstalar) && !c.sinCargo && /^\d{4}-\d{2}-\d{2}$/.test(cre) && (porInstalar || !cc || cc >= sumaDiaStr(cre, -3)) && this.abonadoNuevo(cid, id);
       if (!nuevo) { if (ped.length) nw.auto = { sinAplicar: ped }; continue; }
       const hoy = arTime(Date.now()).fecha, sig = sumaMes(hoy.slice(0, 7), 1), patch = {};
       if (c.alta !== hoy) patch.alta = hoy;
+      if (porInstalar) {
+        patch.estado = 'activo'; patch.corteMora = null;
+        const hh = Array.isArray(c.hist) ? c.hist : [];
+        patch.hist = hh.concat([{ f: hoy, t: 'activacion' }]).slice(-80);
+      }
       const dv = typeof c.desde === 'string' && /^\d{4}-\d{2}$/.test(c.desde) && c.desde > sig ? c.desde : sig;   /* nunca antes del mes siguiente a la instalación; si ya estaba más adelante, se respeta */
       if (c.desde !== dv) patch.desde = dv;
       const srv = this.serviciosIds(), ok = ped.filter(x => srv.includes(x)), act = Array.isArray(c.extras) ? c.extras : [], nuevos = ok.filter(x => !act.includes(x));
       if (nuevos.length) patch.extras = act.concat(nuevos);
       const sinAplicar = ped.filter(x => !ok.includes(x));
-      if (Object.keys(patch).length || ped.length) nw.auto = Object.assign({ alta: hoy, desde: dv }, ok.length ? { extras: ok } : {}, sinAplicar.length ? { sinAplicar } : {});
+      if (Object.keys(patch).length || ped.length) nw.auto = Object.assign({ alta: hoy, desde: dv }, porInstalar ? { activado: true } : {}, ok.length ? { extras: ok } : {}, sinAplicar.length ? { sinAplicar } : {});
       if (Object.keys(patch).length) {
         patch.mod = Date.now();
         Object.assign(c, patch);
         this.putDoc('clientes', hit.docId, JSON.stringify(hit.d));
         this.SEQ++;
-        extra.push({ docId: hit.docId, patch: { items: { [cid]: patch } }, seq: this.SEQ });
+        extra.push({ docId: hit.docId, patch: { items: { [cid]: patch } }, seq: this.SEQ, activacion: porInstalar });
       }
     }
     return extra;
@@ -1565,6 +1598,7 @@ export class YapurDB extends DurableObject {
     if (bad) throw httpErr(403, bad, 'permission_denied');
     if (coll === 'ajustes' && id !== 'general') throw httpErr(400, 'Ruta inválida.');
     let out, waKeys = [], extra = [], avisos = [];
+    if (coll === 'clientes' && isPlain(data.items)) for (const it of Object.values(data.items)) if (isPlain(it)) delete it.dniOk;
     this.tx(() => {
       const existing = this.readDoc(coll, id);
       if (coll === 'ajustes') {
@@ -1575,6 +1609,7 @@ export class YapurDB extends DurableObject {
       const why = guard(u, p, coll, existing, data, this);
       if (why) throw httpErr(403, why, 'permission_denied');
       if (coll === 'red') { const inUse = this.redInUse(existing, data.items); if (inUse) throw httpErr(409, inUse, 'failed_precondition'); }
+      if (coll === 'ordenes') this.cierreAutor(u, existing, data);
       if (coll === 'ordenes') extra = this.cierreInstalacion(existing, data);   /* instalación terminada: alta, «cobrar desde» y servicios que anotó el técnico */
       if (coll === 'ordenes') avisos = this.avisosOrden(u, existing, data);
       /* cobro de quien cobra en la calle: el recibo le llega al cliente por WhatsApp (queda «pendiente» hasta que se envíe) */
@@ -1599,7 +1634,7 @@ export class YapurDB extends DurableObject {
     });
     const sendOp = coll === 'ajustes' ? 'set' : op;
     const payload = coll === 'ajustes' ? out.next : out.patch;
-    for (const e of extra) this.broadcastDoc('clientes', e.docId, 'merge', e.patch, e.seq);
+    for (const e of extra) this.broadcastDoc('clientes', e.docId, 'merge', e.patch, e.seq, e.activacion);
     this.broadcastDoc(coll, id, sendOp, payload, out.seq);
     if (coll === 'clientes' && isPlain(out.next) && isPlain(out.next.items)) {   /* una caja que todavía no tiene PON lo aprende del cliente que se acaba de guardar en ella */
       const naps = new Set();
@@ -2559,11 +2594,11 @@ export class YapurDB extends DurableObject {
   webSocketMessage() { /* nada: el «ping» se contesta solo y el servidor no recibe órdenes por acá */ }
   webSocketClose(ws, code) { try { ws.close(code && code !== 1005 && code !== 1006 ? code : 1000, 'fin'); } catch (e) { /* ya estaba cerrado */ } }
   webSocketError(ws) { try { ws.close(1011, 'error'); } catch (e) { /* ya estaba cerrado */ } }
-  broadcastDoc(coll, id, op, data, seq) {
+  broadcastDoc(coll, id, op, data, seq, activacion) {
     for (const s of this.conexiones()) {
       const u = this.USERS.get(s.uid);
       if (!u || !u.activo) continue;
-      const v = this.viewData(u, effPerms(u), coll, id, data);
+      const v = this.viewData(u, effPerms(u), coll, id, data, activacion);
       if (v == null) continue;
       this.sse(s, 'doc', { seq, coll, id, op, data: v });
     }
@@ -3339,7 +3374,12 @@ export class YapurDB extends DurableObject {
     let n = 0;
     for (const mk of [prevMesKey(cur), cur]) {
       const d = this.readDoc('ordenes', mk), items = d && isPlain(d.items) ? d.items : {};
-      for (const k in items) { const o = items[k]; if (isPlain(o) && o.tecnico === u.id && Number(o.mod) > visto) n++; }
+      for (const k in items) {
+        const o = items[k];
+        if (!isPlain(o) || !(Number(o.mod) > visto)) continue;
+        if (o.tecnico === u.id) n++;
+        else if (!o.tecnico && o.estado === 'hecha' && o.cerroPorId && o.cerroPorId !== u.id) n++;   /* la oficina cerró una orden sin técnico: el equipo tiene que enterarse de que ya fue */
+      }
     }
     return n;
   }

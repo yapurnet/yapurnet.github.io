@@ -63,9 +63,9 @@ function orderCard(o,plegable){
     <div><div class="t" style="font-weight:700;overflow-wrap:anywhere">${esc(c?c.nombre:'Cliente no encontrado')}</div>
       <div class="s muted" style="overflow-wrap:anywhere">${esc(c?(c.dir||'')+(c.loc?', '+c.loc:''):'')}${c&&c.ref?' · '+esc(c.ref):''}</div></div>
     ${o.notas?`<div>${esc(o.notas)}</div>`:''}${o.resultado?`<div class="notice info"><b>Resultado:</b> ${esc(o.resultado)}</div>`:''}
-    ${veServicios()&&o.extrasPedidos&&o.extrasPedidos.length?`<div class="small"><b>Servicios que pidió:</b> ${esc(o.extrasPedidos.map(svcNombre).join(', '))}${o.auto&&o.auto.sinAplicar&&o.auto.sinAplicar.length?'. <b>No se agregaron al cliente</b> (ya tenía otra instalación o pagos): revisá su ficha.':''}</div>`:''}${veServicios()&&o.auto&&o.auto.alta?`<div class="small muted">Al cerrar quedó el alta el ${esc(dmy(o.auto.alta))} y se empieza a cobrar desde ${esc(monthLabel(o.auto.desde))}.</div>`:''}
+    ${veServicios()&&o.extrasPedidos&&o.extrasPedidos.length?`<div class="small"><b>Servicios que pidió:</b> ${esc(o.extrasPedidos.map(svcNombre).join(', '))}${o.auto&&o.auto.sinAplicar&&o.auto.sinAplicar.length?'. <b>No se agregaron al cliente</b> (ya tenía otra instalación o pagos): revisá su ficha.':''}</div>`:''}${veServicios()&&o.auto&&o.auto.alta?`<div class="small muted">${o.auto.activado?'El cliente pasó a <b>Activo</b>. ':''}Al cerrar quedó el alta el ${esc(dmy(o.auto.alta))} y se empieza a cobrar desde ${esc(monthLabel(o.auto.desde))}.</div>`:''}
     ${o.tipo==='instalacion'&&o.estado==='hecha'&&instSaldo(S.clientes.get(o.clientId))>0?`<div class="notice"><b>Instalación cobrada en parte:</b> faltan ${fmtMoney(instSaldo(S.clientes.get(o.clientId)))}.</div>${can('cobrar')?'<div class="actions start"><button class="btn small primary" type="button" data-oact="cobrar">Cobrar el saldo</button></div>':''}`:o.tipo==='instalacion'&&o.sinCobro&&o.estado==='hecha'?(ordSinCobrar(o)?`<div class="notice"><b>Instalación sin cobrar:</b> ${esc(SIN_COBRO[o.sinCobro]||o.sinCobro)}${o.sinCobroNota?' · '+esc(o.sinCobroNota):''}.</div>${can('cobrar')?'<div class="actions start"><button class="btn small primary" type="button" data-oact="cobrar">Cobrar la instalación</button></div>':''}`:'<div class="small muted">La instalación se cobró después de cerrar la orden.</div>'):''}
-    <div class="between"><div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre):''}</div>
+    <div class="between"><div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre)+(o.cerroPor?' por '+esc(o.cerroPor):''):''}</div>
     ${puedeComentarOrden(o)||(o.comentarios&&o.comentarios.length)?`<button class="btn small ghost" type="button" data-oact="comentarios">Comentarios${o.comentarios&&o.comentarios.length?' ('+o.comentarios.length+')':''}</button>`:''}</div>
     ${o.estado==='cancelada'&&can('ordenesTodas')?'<div class="actions start"><button class="btn small" type="button" data-oact="reabrir">Reabrir la orden</button></div>':''}
     ${open&&o.tipo==='instalacion'&&c?pasosCardHTML(c,o):''}
@@ -225,8 +225,18 @@ function cobroOrdenHTML(o,c){
       ${F('¿Por qué no cobraste?','ff-motivo',`<select id="ff-motivo"><option value="">Elegí el motivo…</option>${Object.entries(SIN_COBRO).map(([k,v])=>opt(k,v,false)).join('')}</select>`)}
       <div id="ff-motivo-nota-box" hidden>${F('Contá qué pasó','ff-motivo-nota','<textarea id="ff-motivo-nota" maxlength="200" placeholder="Por ejemplo: no estaba el dueño, va a pagar con el cheque…"></textarea>')}</div></div>`:''}</div>`;
 }
+/* el técnico no puede dar por hecha una instalación a medias: se le dice qué falta y se lo lleva a completarlo (el paso a paso si falta la caja, el puerto, el PON o la serie de la ONU; la guía de la ficha si faltan datos del cliente) */
+function ordFaltaModal(c,o,falta){
+  const may=t=>t.charAt(0).toUpperCase()+t.slice(1);
+  openModal({title:'Todavía no se puede terminar',html:`<div class="stack"><div class="notice warn" data-falta><div><b>Para terminar la instalación de ${esc(c.nombre||'este cliente')} falta:</b></div><ul style="margin:6px 0 0 18px">${falta.map(x=>`<li>${esc(may(x))}</li>`).join('')}</ul></div>
+    <div class="hint">Sin estos datos la oficina no puede activar el servicio ni cobrarlo.</div>
+    <div class="actions"><button class="btn ghost" type="button" data-close>Cerrar</button><button class="btn primary" type="button" id="of-falta-go">Completar ahora</button></div></div>`,
+    onMount(el){$('#of-falta-go',el).addEventListener('click',()=>{closeModal();if(pasosAplican(c,o)&&falta.some(x=>/caja|puerto|PON|serie de la ONU/.test(x)))abrirPasos(o.id);else{GUIA_FORZAR=c.id;openClientForm(c.id);guiaMostrar();}});}});
+}
 function openFinishOrder(o){
   const c=S.clientes.get(o.clientId);
+  const falta=ordInstFalta(c,o);
+  if(falta.length)return ordFaltaModal(c,o,falta);
   /* activar / reactivar / dar de baja cambia la facturación: solo se ofrece a quien puede editar clientes (al técnico le fallaba y se perdía hasta la ubicación) */
   const sug=c&&can('editarClientes')&&((o.tipo==='instalacion'&&c.estado==='pendiente')?['activo','Dejar al cliente como activo y empezar a cobrarle este mes']:(o.tipo==='reconexion'&&c.estado==='suspendido')?['activo','Reactivar al cliente (levantar la suspensión)']:(o.tipo==='retiro'&&c.estado!=='baja')?['baja','Dar de baja al cliente (y dar por retirados los equipos)']:(o.tipo==='retiro'&&bajaPend(c))?['baja','Confirmar que se retiraron los equipos del cliente']:null);
   const html=`<form class="form" id="fform" novalidate>${F('Qué se hizo','ff-res','<textarea id="ff-res" placeholder="Se instaló ONU, señal -19 dBm, cliente conforme."></textarea>')}
@@ -291,8 +301,14 @@ function openFinishOrder(o){
       e.preventDefault();
       const g=read?read():{empty:true};if(g.invalid)return toast('Revisá las coordenadas','bad');
       const nf=readNap?readNap():null;if(nf&&nf.bad)return toast(nf.bad,'bad');
+      if(nf&&o.tipo==='instalacion'&&!can('editarClientes')&&c.tec==='fibra'){if(!nf.nap)return toast('Falta designar la caja NAP','bad');if(!nf.puerto)return toast('Falta el puerto de la caja','bad');}   /* el formulario no deja borrar lo que ya se pidió */
       const pot=readPot?readPot():null;if(pot&&pot.bad)return toast(pot.bad,'bad');
       const ipTxt=($('#ff-ip',el)||{value:''}).value.trim(),ipNueva=ipUnica(ipTxt);
+      if(o.tipo==='instalacion'&&c&&!can('editarClientes')){   /* lo que el formulario mismo pide y el técnico no puede dejar vacío */
+        const nd=$('#ff-nodo',el),nodoFin=nd?nd.value.trim():String(c.nodo||'').trim();
+        if(!nodoFin)return toast(c.tec==='wireless'?'Elegí el nodo al que apunta la antena':'Elegí el PON del cliente','bad');
+        if(c.tec==='wireless'&&!ipTxt&&!ipsDe(c).length)return toast('Cargá la IP de la antena','bad');
+      }
       if(ipTxt&&!ipNueva)return toast('La IP no es válida: revisala o dejala vacía','bad');
       if(ipNueva){const oc=ipOcupada(ipNueva,c.id);if(oc)return toast('La IP '+oc.ip+' ya la tiene '+ipDeQuien(oc)+'. Una IP no puede estar en dos clientes: revisala.','bad');}
       const cobra=ckc&&ckc.checked,esParc=!!(cobra&&parc&&parc.checked&&precioFijo($('#ff-con',el).value)),rp=cobra&&!esParc&&dv&&dv.activo()?dv.leer():null;   /* rp: cobro repartido entre 2 medios */
@@ -308,7 +324,6 @@ function openFinishOrder(o){
       const svcIds=svcSel(),svcLineas=svcConInst()&&!rp?svcIds.map(id=>{const sv=serviciosList().find(x=>x.id===id);return {concepto:'otro',monto:svcPrecio(sv),nota:sv.nombre+' (primer mes)',svc:id};}):[];
       try{
         const quien=!o.tecnico&&S.tecId?{tecnico:S.tecId,tecNombre:(tecById(S.tecId)||{}).nombre||null}:{};   /* si se cierra sin haber «salido para allá», queda a nombre de quien la cierra */
-        await saveOrder(o,Object.assign({estado:'hecha',resultado:$('#ff-res',el).value.trim(),cierre:todayStr()+' '+nowTime()},quien,motivo?{sinCobro:motivo,sinCobroNota:notaMot}:{},svcIds.length?{extrasPedidos:svcIds}:{}));
         const cp={};
         if(!g.empty&&c)Object.assign(cp,{lat:g.lat,lng:g.lng});
         if(nf&&c&&(nf.nap!==(c.nap||null)||nf.puerto!==(c.napPuerto||null)))Object.assign(cp,{nap:nf.nap,napPuerto:nf.puerto});
@@ -317,8 +332,10 @@ function openFinishOrder(o){
         if(c&&ndIn&&ndIn.value.trim()!==String(c.nodo||'').trim())cp.nodo=ndIn.value.trim();
         if(c&&ipNueva)cp.ip=ipNueva;
         const ck=$('#ff-est',el);
-        if(ck&&ck.checked&&sug){cp.estado=sug[0];if(sug[0]==='baja'){cp.retiro='ok';cp.retiroFecha=todayStr();if(!c.bajaFecha)cp.bajaFecha=todayStr();}if(sug[0]==='activo'){cp.corteMora=null;if(c.estado==='pendiente'){cp.alta=todayStr();cp.desde=addMonths(curMonth(),1);}}}
-        if(c&&Object.keys(cp).length)await putItem('clientes',clientShard(c.id),c.id,Object.assign({},cp,{mod:Date.now()}));   /* solo lo que cambió: el servidor acaba de ajustar el alta, el «cobrar desde» y los servicios, y una copia vieja del cliente los pisaría */
+        if(ck&&ck.checked&&sug){cp.estado=sug[0];if(sug[0]==='baja'){cp.retiro='ok';cp.retiroFecha=todayStr();if(!c.bajaFecha)cp.bajaFecha=todayStr();}if(sug[0]==='activo'){cp.corteMora=null;if(c.estado==='pendiente'){cp.alta=todayStr();cp.desde=addMonths(curMonth(),1);cp.hist=(Array.isArray(c.hist)?c.hist:[]).concat([{f:todayStr(),t:'activacion'}]).slice(-80);}}}
+        /* primero los datos del cliente y después la orden: al cerrar una instalación el servidor activa al cliente y ya no deja que el técnico le cambie el plan; y si algo de lo cargado falla, la orden sigue abierta y no se pierde nada. Solo se manda lo que cambió */
+        if(c&&Object.keys(cp).length)await putItem('clientes',clientShard(c.id),c.id,Object.assign({},cp,{mod:Date.now()}));
+        await saveOrder(o,Object.assign({estado:'hecha',resultado:$('#ff-res',el).value.trim(),cierre:todayStr()+' '+nowTime()},quien,motivo?{sinCobro:motivo,sinCobroNota:notaMot}:{},svcIds.length?{extrasPedidos:svcIds}:{}));
         if(c&&pot){try{await potGuardar(c,o,pot);}catch(e3){toast('La orden se cerró, pero no pude anotar la potencia. Cargala desde «Potencia de la ONU» en la ficha.','bad');}}
         let rec=null;
         if(cobra){
@@ -382,6 +399,21 @@ async function orderAction(o,act){
     else if(act==='volver'){if(o.estado==='pendiente')return;if(!can('ordenesTodas')&&!(can('operarOrdenes')&&o.tecnico===S.tecId))return;await saveOrder(o,{estado:'pendiente'});toast('Orden vuelta a pendiente');}
   }catch(err){dbError(err);}
 }
+/* «Ya fue»: lo que otra persona (Mauro, Brenda…) cerró en los últimos 3 días sin técnico asignado o siendo de este técnico. Se lo muestra arriba de las órdenes hasta que toca «Entendido»;
+   el servidor además lo cuenta entre sus novedades (el celular le avisa aunque no abra la app). El técnico no se tiene que fijar: la noticia lo espera. */
+const ordParteVistas=()=>{try{const v=JSON.parse(lsGet('ordParte')||'[]');return Array.isArray(v)?v:[];}catch(e){return [];}};
+function ordParteLista(){
+  const vistas=new Set(ordParteVistas()),lim=Date.now()-3*864e5;
+  return [...S.ordenes.values()].filter(o=>o.estado==='hecha'&&o.cerroPorId&&o.cerroPorId!==S.tecId&&(!o.tecnico||o.tecnico===S.tecId)&&!vistas.has(o.id)&&Date.parse(String(o.cierre||'').slice(0,16).replace(' ','T')+':00-03:00')>=lim)
+    .sort((a,b)=>String(b.cierre).localeCompare(String(a.cierre)));
+}
+function ordParteHTML(){
+  const l=ordParteLista();if(!l.length)return '';
+  const quienes=[...new Set(l.map(o=>o.cerroPor).filter(Boolean))],nom=quienes.length>1?quienes.slice(0,-1).join(', ')+' y '+quienes[quienes.length-1]:quienes[0]||'Desde la oficina',cuando=o=>{const c=String(o.cierre||''),d=c.slice(0,10),h=c.slice(11,16);return (d===todayStr()?'hoy':dmy(d))+(h?' '+h:'');};
+  return `<div class="notice info" role="status" data-parte style="margin-bottom:12px"><div><b>${esc(nom)} ya ${quienes.length>1?'fueron':'fue'}${l.length===1?'':' a '+l.length+' lugares'}:</b></div>
+    <ul style="margin:6px 0 0 18px;padding:0">${l.slice(0,5).map(o=>{const c=S.clientes.get(o.clientId);return `<li style="margin-bottom:6px"><b>${esc(c?c.nombre:'Cliente')}</b> · ${esc(TIPOS_ORD[o.tipo]||o.tipo||'Orden')}${quienes.length>1&&o.cerroPor?' · '+esc(o.cerroPor):''} · ${esc(cuando(o))}${o.resultado?`<div class="small">«${esc(String(o.resultado).slice(0,160))}»</div>`:''}</li>`;}).join('')}</ul>${l.length>5?`<div class="small muted">y ${l.length-5} más</div>`:''}
+    <button class="btn small" type="button" data-parte-ok style="margin-top:8px">Entendido</button></div>`;
+}
 VIEWS.ordenes={
   mount(el){
     /* al entrar a esta pestaña, el técnico marca como vistas sus novedades (orden nueva, reasignada o con un comentario):
@@ -389,7 +421,7 @@ VIEWS.ordenes={
     if(S.realRole==='tecnico'&&!S.preview)NET.api('POST','/api/ordenes/visto',{}).catch(()=>{});
     const tech=!can('ordenesTodas');
     el.innerHTML=`<div class="head-row"><h2>Órdenes de trabajo</h2>${can('crearOrdenes')?'<button class="btn primary" type="button" id="or-new">Nueva orden</button>':''}</div>
-      <div id="or-who"></div><div id="or-pend"></div><div class="toolbar"><div class="seg" id="or-seg"></div><div class="seg" id="or-vista"></div><div class="seg" id="or-tarj"></div>
+      <div id="or-who"></div><div id="or-parte"></div><div id="or-pend"></div><div class="toolbar"><div class="seg" id="or-seg"></div><div class="seg" id="or-vista"></div><div class="seg" id="or-tarj"></div>
       ${tech?'':`<div class="line"><select id="or-tec" class="search" aria-label="Filtrar por técnico"></select></div>`}</div>
       <div class="list" id="or-list"></div>`;
     const nb=$('#or-new',el);if(nb)nb.addEventListener('click',()=>openOrderForm({}));
@@ -400,6 +432,7 @@ VIEWS.ordenes={
       if(b.dataset.v){OR.vista=b.dataset.v;lsSet('ordVista',OR.vista);}
       if(b.dataset.d){OR.det=b.dataset.d==='1';lsSet('ordDet',OR.det?'1':'0');}
       this.update();});
+    $('#or-parte',el).addEventListener('click',e=>{if(!e.target.closest('[data-parte-ok]'))return;lsSet('ordParte',JSON.stringify([...ordParteVistas(),...ordParteLista().map(o=>o.id)].slice(-80)));this.update();});
     $('#or-who',el).addEventListener('click',e=>{const b=e.target.closest('[data-iam]');if(!b)return;S.tecId=b.dataset.iam;lsSet('tecId',S.tecId);this.update();});
     $('#or-list',el).addEventListener('click',e=>{
       const g=e.target.closest('[data-grp]');if(g){const k=g.dataset.grp,ab=g.getAttribute('aria-expanded')==='true';OR.manual[k]=!ab;this.update();return;}
@@ -417,6 +450,7 @@ VIEWS.ordenes={
     const iam=tech&&!!S.tecId&&!!S.perfil;
     const who=$('#or-who');
     who.innerHTML=iam?`<div class="hint">Trabajás como <b>${esc(S.perfil.nombre)}</b>.</div>`:'';
+    const parte=$('#or-parte');if(parte)parte.innerHTML=iam?ordParteHTML():'';
     /* a quien cobra en la oficina: las instalaciones que se cerraron sin cobrar y siguen sin cobrarse */
     const pend=$('#or-pend'),sinC=can('cobrar')?[...S.ordenes.values()].filter(ordSinCobrar):[];
     if(pend)pend.innerHTML=sinC.length?`<div class="notice" role="status" style="margin-bottom:12px"><b>${sinC.length===1?'1 instalación sin cobrar':sinC.length+' instalaciones sin cobrar'}:</b> ${sinC.map(o=>{const c=S.clientes.get(o.clientId);const sd=instSaldo(c);return esc(c?c.nombre:'Cliente')+' ('+(sd>0?'faltan '+esc(fmtMoney(sd)):esc((SIN_COBRO[o.sinCobro]||o.sinCobro||'').replace(/^El cliente va a /,'va a ')))+')';}).join(', ')}. Se cobran desde su orden cerrada o desde la ficha del cliente.</div>`:'';

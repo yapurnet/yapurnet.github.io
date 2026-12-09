@@ -246,7 +246,7 @@ function clienteLinea(c){
     if(o.clientId!==c.id)continue;
     const t=TIPOS_ORD[o.tipo]||o.tipo||'Orden';
     add(o.creado,'Orden de '+t.toLowerCase()+(o.tecNombre?' · '+o.tecNombre:''),'ord',o.estado==='cancelada'?'cancelada':'');
-    if(o.estado==='hecha'&&o.cierre)add(o.cierre,t+' realizada'+(o.tecNombre?' por '+o.tecNombre:''),'ord');
+    if(o.estado==='hecha'&&o.cierre)add(o.cierre,t+' realizada'+((o.tecNombre||o.cerroPor)?' por '+(o.tecNombre||o.cerroPor):'')+(o.resultado?': '+String(o.resultado).slice(0,120):''),'ord');
   }
   ev.sort((a,b)=>b.o.localeCompare(a.o));
   return ev;
@@ -647,7 +647,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
     ${comp?`<fieldset class="fgroup" style="border:0;padding:0;margin:0"><legend>Datos del abonado</legend>
       ${F('Nombre y apellido *','cf-nombre',`<input id="cf-nombre" value="${esc(c.nombre||'')}" autocomplete="off">`)}
       ${can('telefono')?`<div class="grid2">${F('Teléfono','cf-tel',`<input id="cf-tel" inputmode="tel" value="${esc(c.tel||'')}">`)}${F('Otro teléfono','cf-tel2',`<input id="cf-tel2" inputmode="tel" value="${esc(c.tel2||'')}">`)}</div>`:''}
-      ${F('DNI / CUIT / CUIL','cf-dni',`<input id="cf-dni" class="mono" autocomplete="off" placeholder="28354900 o 27-23373806-4" value="">`,'<span id="cf-dni-h">Se guarda en el sistema, pero este perfil no lo vuelve a ver: si ya lo cargaste, dejalo vacío. Un CUIT o CUIL se escribe con guiones.</span>')}</fieldset>`:''}
+      ${F('DNI / CUIT / CUIL','cf-dni',`<input id="cf-dni" class="mono" autocomplete="off" placeholder="28354900 o 27-23373806-4" value="">`,(c.dniOk?'<span id="cf-dni-h">✔ El DNI ya está cargado (este perfil no lo ve). Si no lo querés cambiar, dejalo vacío.</span>':'<span id="cf-dni-h">Pedíselo al cliente: se guarda en el sistema, pero este perfil no lo vuelve a ver. Un CUIT o CUIL se escribe con guiones.</span>'))}</fieldset>`:''}
     ${full?`<fieldset class="fgroup" style="border:0;padding:0;margin:0"><legend>Datos del cliente</legend>
       <div class="grid2">${F('Nombre y apellido *','cf-nombre',`<input id="cf-nombre" value="${esc(c.nombre||'')}" autocomplete="off">`)}${F('N° de cliente','cf-codigo',`<input id="cf-codigo" class="mono" value="${esc(c.codigo||'')}">`)}</div>
       <div class="grid2">${F('DNI / CUIT / CUIL','cf-dni',`<input id="cf-dni" class="mono" autocomplete="off" placeholder="28354900 o 27-23373806-4" value="${esc(c.dni||'')}">`,'<span id="cf-dni-h">Un CUIT o CUIL se escribe con guiones: 27-23373806-4.</span>')}${F('Teléfono *','cf-tel',`<input id="cf-tel" inputmode="tel" value="${esc(c.tel||'')}" placeholder="3844 56-2605">`,'Con código de área, sin 0 ni 15. Se usa para WhatsApp.')}</div>
