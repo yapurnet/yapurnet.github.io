@@ -66,6 +66,7 @@ async def entrar(br, user, clave):
     b = pg.get_by_text('Entendido, aceptar')
     if await b.count(): await b.click(); await pg.wait_for_timeout(300)
     return pg
+async def abrir(pg): await pg.evaluate("(()=>{const d=document.getElementById('cf-tecnicos');if(d)d.open=true;})()")   # los datos técnicos vienen plegados
 async def main():
     hoy = time.strftime('%Y-%m-%d'); cur = time.strftime('%Y-%m')
     st, j = api('POST', '/api/setup', {'codigo': CODE, 'usuario': 'mauro', 'clave': 'claveSegura1', 'nombre': 'Mauro'}); TA = j['token']
@@ -106,21 +107,27 @@ async def main():
         check('antes de llegar no pide la potencia', 'potencia' not in av, av)
         await pg.click('[data-oid="o1"] [data-guia-orden] [data-oact=guia]'); await pg.wait_for_selector('#cf-guia', timeout=5000)
         t = await pg.inner_text('#cf-guia')
-        check('«Completar» abre la ficha con la guía aunque el cliente ya esté activo', 'Datos del cliente' in t and 'geolocalizar al cliente' in t and 'Cajas del PON 3' in t and 'designar la caja NAP' in t, t)
+        check('«Completar» abre la ficha con la guía aunque el cliente ya esté activo, y arranca por la casa', '¿Ya estás en la casa del cliente?' in t and 'Estoy en la casa: tomar la ubicación' in t, t)
+        await pg.click('#cf-guia [data-g=saltar-casa]')
+        t = await pg.inner_text('#cf-guia')
+        check('después sigue con las cajas del PON 3 (la llena, apagada y al final)', '¿De cuál caja sale?' in t and 'N3 · Caja 1/4 pon 43' in t and 'N7 · Caja llena' in t and 'llena (2/2)' in t and t.index('N3 · Caja 1/4 pon 43') < t.index('N7 · Caja llena') and await pg.locator('#cf-guia .gcaja.llena[disabled]').count() == 1, t)
 
         # ---- puerto libre ----
-        await pg.select_option('#cf-nap', 'n1')
-        await pg.wait_for_function("document.querySelector('#cf-guia').innerText.includes('Puertos libres')", timeout=5000)
+        await pg.click('#cf-guia [data-g=caja-usar][data-v=n1]')
+        await pg.wait_for_function("document.querySelector('#cf-guia').innerText.includes('¿Qué puerto usaste?')", timeout=5000)
         t = await pg.inner_text('#cf-guia')
-        check('con la caja elegida ofrece el primer puerto libre (1 y 2 usados por vecinos; 5, 6 y 7 por otros clientes)', 'Puertos libres de la caja: 3, 4, 8' in t and 'Usar el puerto 3 (libre)' in t, t)
+        check('con la caja elegida muestra los puertos (1 y 2 usados por vecinos; 5, 6 y 7 por otros clientes): quedan libres 3, 4 y 8', await pg.locator('#cf-guia .gpuerto.usado').count() == 5 and await pg.locator('#cf-guia .gpuerto:not(.usado)').count() == 3 and 'Tocá el número' in t, t)
+        libres = await pg.eval_on_selector_all('#cf-guia .gpuerto:not(.usado) b', 'o => o.map(x => x.textContent)')
+        check('y son justo el 3, el 4 y el 8', libres == ['3', '4', '8'], libres)
+        await abrir(pg)
         ops = await pg.eval_on_selector_all('#cf-nap option', 'o => o.map(x => x.textContent)')
-        check('la lista de cajas muestra la referencia que escribió el técnico (en una línea) y deja igual la que no tiene', any(x.startswith('N3 · Caja 1/4 pon 43 (Poste frente a la plaza, esquina Mitre) · 5/8 puertos') for x in ops) and any(x.startswith('N7 · Caja llena · 2/2 puertos') for x in ops), ops)
+        check('la lista de cajas de la ficha muestra la referencia que escribió el técnico (en una línea) y deja igual la que no tiene', any(x.startswith('N3 · Caja 1/4 pon 43 (Poste frente a la plaza, esquina Mitre) · 5/8 puertos') for x in ops) and any(x.startswith('N7 · Caja llena · 2/2 puertos') for x in ops), ops)
         check('y en la guía, al elegirla, también', 'Caja: N3 · Caja 1/4 pon 43 (Poste frente a la plaza, esquina Mitre)' in await pg.inner_text('#cf-guia'), await pg.inner_text('#cf-guia'))
         check('una referencia muy larga se recorta', await pg.evaluate("napRef({ref:'x'.repeat(200)}).length") == 70 and await pg.evaluate("napRef({})") == '')
         await pg.click('#cf-guia [data-g=puerto][data-v="3"]')
         check('al tocarlo lo carga en el campo Puerto', await pg.input_value('#cf-nap-puerto') == '3')
         t = await pg.inner_text('#cf-guia')
-        check('y la guía ya no dice que falta el puerto', 'puerto 3' in t and 'Falta el puerto' not in t and 'Puertos libres' not in t, t)
+        check('y la guía ya no pregunta el puerto: lo muestra hecho', 'Puerto 3' in t and '¿Qué puerto usaste?' not in t, t)
         await pg.select_option('#cf-nap', 'nf'); await pg.fill('#cf-nap-puerto', '')
         await pg.wait_for_function("document.querySelector('#cf-guia').innerText.includes('llena')", timeout=5000)
         check('si la caja está llena lo dice y ofrece otra', 'Esa caja está llena' in await pg.inner_text('#cf-guia'))

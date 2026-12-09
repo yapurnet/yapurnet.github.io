@@ -295,7 +295,12 @@ async function orderAction(o,act){
   try{
     if(act==='next'){
       if(o.estado==='pendiente')await saveOrder(o,{estado:'en_camino',tecnico:o.tecnico||S.tecId||null,tecNombre:o.tecNombre||(tecById(S.tecId)||{}).nombre||null});
-      else if(o.estado==='en_camino')await saveOrder(o,{estado:'en_curso'});
+      else if(o.estado==='en_camino'){
+        await saveOrder(o,{estado:'en_curso'});
+        /* una instalación de fibra: al llegar se abre sola la pantalla paso a paso (el técnico no tiene que buscarla) */
+        const c2=S.clientes.get(o.clientId);
+        if(c2&&pasosAplican(c2,Object.assign({},o,{estado:'en_curso'})))abrirPasos(o.id);   /* el estado local todavía puede no estar actualizado: se mira con el nuevo */
+      }
       else openFinishOrder(o);
     }else if(act==='fin')openFinishOrder(o);
     else if(act==='pasos')abrirPasos(o.id);

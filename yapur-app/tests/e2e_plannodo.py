@@ -76,6 +76,7 @@ async def main():
         pl = await opciones(pt, '#cf-plan')
         check('el formulario tiene «Plan que quiere el cliente» con los planes que se ofrecen (sin el que ya no se vende)', pl == [['', 'Todavía no eligió'], ['p1', 'Hogar 50 · 50/20 Mbps'], ['p2', 'Hogar 100 · 100/50 Mbps']], pl)
         check('sin precios en ninguna parte del formulario', not re.search(r'\$|20\.?000|30\.?000|9\.?000', await pt.inner_text('#cform')), await pt.inner_text('#cform'))
+        await pt.evaluate("(()=>{const d=document.getElementById('cf-tecnicos');if(d)d.open=true;})()")   # los datos técnicos vienen plegados
         nd = await opciones(pt, '#cf-nodo-sel')
         check('el nodo es una lista con los que ya existen (ADMIN02 una sola vez aunque esté escrito distinto), «Sin definir» y «Otro»', [v for v, _ in nd] == ['', 'ADMIN02' if any(v == 'ADMIN02' for v, _ in nd) else 'admin02', 'FM04', 'Torre Leo', '__otro'] and len(nd) == 5, nd)
         check('el campo para escribir un nodo nuevo está oculto', not await pt.is_visible('#cf-nodo'))
@@ -91,6 +92,7 @@ async def main():
         check('de un cliente ya instalado no ve el plan ni en pantalla', await pt.evaluate("planVis(S.clientes.get('i')) === null && planVis(S.clientes.get('x1')) === null && verPlanDe(S.clientes.get('i')) === false"))
         # reabrir: vienen elegidos; «Otro» para un nodo nuevo
         await pt.evaluate("openClientForm('n')"); await pt.wait_for_selector('#cform')
+        await pt.evaluate("(()=>{const d=document.getElementById('cf-tecnicos');if(d)d.open=true;})()")   # los datos técnicos vienen plegados
         check('al volver a abrirlo el plan y el nodo vienen elegidos', await pt.input_value('#cf-plan') == 'p2' and await pt.input_value('#cf-nodo-sel') == 'Torre Leo')
         await pt.select_option('#cf-nodo-sel', '__otro')
         check('«Otro» muestra el campo para escribir', await pt.is_visible('#cf-nodo') and await pt.input_value('#cf-nodo') == '')
@@ -98,6 +100,7 @@ async def main():
         await pt.wait_for_function("S.clientes.get('n').nodo === 'Nodo Nuevo 9'", timeout=8000)
         check('el nodo nuevo queda guardado y el plan no se toca', cliente(TA, 'n').get('nodo') == 'Nodo Nuevo 9' and cliente(TA, 'n').get('planId') == 'p2')
         await pt.evaluate("openClientForm('n')"); await pt.wait_for_selector('#cform')
+        await pt.evaluate("(()=>{const d=document.getElementById('cf-tecnicos');if(d)d.open=true;})()")   # los datos técnicos vienen plegados
         check('y a partir de ahí figura en la lista de nodos', await pt.input_value('#cf-nodo-sel') == 'Nodo Nuevo 9' and not await pt.is_visible('#cf-nodo'))
         await pt.select_option('#cf-nodo-sel', ''); await pt.click('#cform button[type=submit]')
         await pt.wait_for_function("!S.clientes.get('n').nodo", timeout=8000)

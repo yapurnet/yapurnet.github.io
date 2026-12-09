@@ -58,24 +58,21 @@ function pasosPanel(k,c,o,ctx){
     }
     const cab=`<div class="small">PON <b>${pon.n}</b> · las IP son ${esc(pon.red)}X <button class="btn small ghost" type="button" data-ps="pon-cambiar">Cambiar</button></div>`;
     if(!nap){
-      const cerca=guiaCajaCerca(from,pon.n);
-      let t='<b>Vamos a la caja.</b> Elegí de cuál sale el cliente (hace falta un puerto libre).';
-      if(!from)t+=' Falta la ubicación del cliente.';
-      else if(cerca)t+=' La más cercana con lugar es <b>'+esc(cerca.p.nombre)+'</b>'+(napRef(cerca.p)?' ('+esc(napRef(cerca.p))+')':'')+', a '+esc(fmtDist(cerca.d))+'.'+(cerca.d>GUIA_LEJOS?' Queda lejos: puede que falte cargar la caja de esta zona.':'');
-      else t+=' Ninguna caja de este PON con ubicación tiene un puerto libre: puede que falte cargar la caja de esta zona (se carga en la pestaña Red).';
-      return cab+`<p style="margin-top:8px">${t}</p>`+(cerca?fila(btn('caja',cerca.p.id,'Usar la más cercana',true)):'')+
-        `<div class="field" style="margin-top:8px"><label for="ps-nap">Caja NAP</label><select id="ps-nap">${napOptionsHTML('',from,'Elegí la caja',pon.n,ctx.todas)}</select><div class="hint" id="ps-nap-pon">${napPonHint('',pon.n,ctx.todas)}</div></div>`;
+      const l=guiaCajasPon(pon.n,from);
+      if(!l.length)return cab+'<p style="margin-top:8px"><b>No hay cajas cargadas del PON '+pon.n+'.</b> Se cargan en la pestaña Red, con su ubicación.</p>';
+      let t='<b>Vamos a la caja.</b> Tocá de cuál sale el cliente: son '+l.length+(l.length===1?' caja':' cajas')+' del PON '+pon.n+'.';
+      const rec=l.find(x=>x.rec);
+      if(!from)t+=' Con la ubicación de la casa las ordeno de la más cerca a la más lejos.';
+      else if(rec&&rec.d>GUIA_LEJOS)t+=' La más cercana queda lejos: puede que falte cargar la caja de esta zona.';
+      return cab+`<p style="margin-top:8px">${t}</p>`+guiaCajasHTML(l,'ps','caja');
     }
     const cajaTxt=`<div>✔ Caja: <b>${esc(nap.nombre)}</b>${napRef(nap)?' ('+esc(napRef(nap))+')':''}${c.napPuerto?' · puerto <b>'+esc(c.napPuerto)+'</b>':''} <button class="btn small ghost" type="button" data-ps="caja-cambiar">Cambiar caja</button></div>`;
     if(!c.napPuerto){
-      const pl=guiaPuertosLibres(nap.id,c.id,8);
+      const pl=guiaPuertosLibres(nap.id,c.id,8),grid=guiaPuertosHTML(nap,c.id,'ps','puerto');
       let h=cab+'<p style="margin-top:8px">'+cajaTxt+'</p>';
       if(pl&&pl.llena)h+='<p><b>Esa caja está llena.</b> Elegí otra.</p>'+fila(btn('caja-cambiar','','Elegir otra caja',true));
-      else{
-        if(pl&&pl.libres.length)h+='<p><b>¿Qué puerto usaste?</b> Puertos libres: '+pl.libres.join(', ')+'.</p>'+fila(pl.libres.map((n,i)=>btn('puerto',n,i?String(n):'Usar el puerto '+n+' (libre)',!i)).join(''));
-        else h+='<p><b>¿Qué puerto usaste?</b></p>';
-        h+=`<div class="field" style="margin-top:8px"><label for="ps-pu">Otro puerto</label><input id="ps-pu" type="number" min="1" max="${esc(nap.puertos||288)}" inputmode="numeric" value="${esc(ctx.pu||'')}"></div>`+fila(btn('puerto-otro','','Guardar ese puerto'));
-      }
+      else if(grid)h+='<p><b>¿Qué puerto usaste?</b> Tocá el número.</p>'+grid;
+      else h+='<p><b>¿Qué puerto usaste?</b></p>'+`<div class="field" style="margin-top:8px"><label for="ps-pu">Puerto</label><input id="ps-pu" type="number" min="1" max="${esc(nap.puertos||288)}" inputmode="numeric" value="${esc(ctx.pu||'')}"></div>`+fila(btn('puerto-otro','','Guardar ese puerto',true));
       return h+aviso;
     }
     if(!hasGeo(nap)&&!ctx.sinGeoCaja){
@@ -198,7 +195,7 @@ async function pasosAccion(ctx,a,v,root){
 }
 function abrirPasos(oid){
   const o=S.ordenes.get(oid);if(!o)return;
-  const ctx={oid,msg:'',cap:null,capKind:'',capId:'',buscando:false,umbral:null,pot:'',sn:null,pu:'',verPon:false,todas:false,sinGeoCaja:false,editSn:false,ip:''};
+  const ctx={oid,msg:'',cap:null,capKind:'',capId:'',buscando:false,umbral:null,pot:'',sn:null,pu:'',verPon:false,sinGeoCaja:false,editSn:false,ip:''};
   let subs=[];
   openModal({title:'Instalación paso a paso',html:'<div class="stack" id="ps-root"></div>',onClose:()=>{subs.forEach(f=>f());subs=[];},
     onMount(el){
@@ -208,8 +205,6 @@ function abrirPasos(oid){
       const escribiendo=()=>{const a=document.activeElement;return !!a&&root.contains(a)&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);};
       subs=['ordenes','clientes','red'].map(n=>S.db.collection(n).onSnapshot(()=>{if(!escribiendo())draw();}));
       root.addEventListener('click',async e=>{
-        const t=e.target.closest('[data-nap-pon]');
-        if(t){ctx.todas=t.dataset.napPon==='0';draw();return;}
         const b=e.target.closest('[data-ps]');if(!b||b.disabled)return;
         b.disabled=true;
         try{await pasosAccion(ctx,b.dataset.ps,b.dataset.v,root);}catch(err){dbError(err);}
@@ -219,12 +214,6 @@ function abrirPasos(oid){
         if(e.target.id==='ps-pot'){ctx.pot=e.target.value;pasosPotAviso(root,ctx);}
         else if(e.target.id==='ps-sn')ctx.sn=e.target.value;
         else if(e.target.id==='ps-pu')ctx.pu=e.target.value;
-      });
-      root.addEventListener('change',async e=>{
-        if(e.target.id!=='ps-nap'||!e.target.value)return;
-        const o2=S.ordenes.get(ctx.oid);if(!o2)return;
-        try{await putItem('clientes',clientShard(o2.clientId),o2.clientId,{nap:e.target.value,napPuerto:null,mod:Date.now()});}catch(err){dbError(err);}
-        draw();
       });
       draw();
     }});

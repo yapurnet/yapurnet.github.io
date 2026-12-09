@@ -40,6 +40,23 @@
 .chip.accent{background:var(--accent-soft);color:var(--accent);border-color:transparent}
 .tec-hu{margin-top:6px}.tec-hu summary{cursor:pointer;color:var(--warn);font-weight:600}.tec-hu ul{margin:6px 0 0}
 .chip.quiet{background:transparent;border:1px dashed var(--line);color:var(--muted);font-weight:500}
+/* guía paso a paso: la tira de pasos, la lista de cajas para tocar y los puertos */
+.gtira{display:flex;flex-wrap:wrap;gap:6px}
+.gtira button.chip{font:inherit;font-size:12px;font-weight:600}
+.gcajas{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.gcaja{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:52px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.gcaja:hover{border-color:var(--accent-line)}
+.gcaja.rec{border-color:var(--accent);background:var(--accent-soft)}
+.gcaja.llena{opacity:.5;cursor:not-allowed}
+.gc-n{font-weight:700;font-size:14px;overflow-wrap:anywhere}
+.gc-r{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.gc-i{font-size:12px;color:var(--muted)}
+.gpuertos{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+.gpuerto{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:60px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);font:inherit;cursor:pointer}
+.gpuerto b{font-size:20px}
+.gpuerto small{font-size:11px;color:var(--muted)}
+.gpuerto:hover{border-color:var(--accent)}
+.gpuerto.usado{opacity:.4;cursor:not-allowed}
 
 /* ---------- tarjetas, listas, filtros ---------- */
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
