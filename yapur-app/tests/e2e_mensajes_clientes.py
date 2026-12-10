@@ -84,7 +84,7 @@ async def main():
         hp = await pg.get_attribute('[data-wa-pres]', 'href'); tp = urllib.parse.parse_qs(urllib.parse.urlparse(hp).query).get('text', [''])[0]
         check('la ficha tiene «Presentarme», que va a WhatsApp Web', hp.startswith('https://web.whatsapp.com/send?phone=5493844123456&text='), hp[:80])
         check('el primer contacto lo firma Mauro y dice de qué empresa es', 'Soy Mauro, de YAPUR.NET.' in tp and 'Al Dia Rosa' in tp, tp)
-        check('se presenta, deja el medio abierto y avisa que por ahí también va a coordinar', 'presentarme y dejarte mi contacto' in tp and 'escribime por acá' in tp and 'si necesito coordinar algo' in tp, tp)
+        check('se presenta, deja el medio abierto y avisa que por ahí también va a coordinar', 'presentarme y ponerme a su disposición' in tp and 'escríbame por este medio' in tp and 'si necesito coordinar algo con usted' in tp and 'Un cordial saludo' in tp, tp)
         check('el primer contacto no habla de plata, aunque el cliente deba', '$' not in tp, tp)
         await pg.evaluate("closeModal()")
         await pg.evaluate("openClient('deu')"); await pg.wait_for_selector('[data-wa-pres]')

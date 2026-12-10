@@ -8629,7 +8629,8 @@ function morosoMsg(c,b,suspendido){
    Es el equivalente del «Avisar que salgo» de los técnicos para la oficina y el administrador. Firma el usuario que está usando la app. */
 function msgPresentacion(c){
   const emp=S.ajustes.empresa,yo=String(actorName()||'').trim(),sal=msgSaludo(c);
-  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Te escribimos de '+emp+'.'} Me comunico para presentarme y dejarte mi contacto: si necesitás algo o tenés algún inconveniente con tu servicio, escribime por acá y lo resolvemos enseguida. Por este mismo medio también voy a comunicarme con vos si necesito coordinar algo. ¡Muchas gracias!`;
+  /* mismo tono que el «Avisar que salgo» de los técnicos: de usted, cordial y con el nombre de quien escribe */
+  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Le escribimos de '+emp+'.'} Le escribo para presentarme y ponerme a su disposición: si necesita algo o tiene cualquier inconveniente con su servicio, escríbame por este medio y lo resolvemos enseguida. Por acá también le avisaré si necesito coordinar algo con usted. ¡Muchas gracias por confiar en ${emp}! Un cordial saludo.`;
 }
 /* el mensaje que corresponde a la situación del cliente: el que cobra ve el de deuda o suspensión; a quien no maneja plata (un técnico) nunca le sale un monto */
 function msgCliente(c){
@@ -9895,7 +9896,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='39fed4cc49';
+const BUILD='b0e6bc988d';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

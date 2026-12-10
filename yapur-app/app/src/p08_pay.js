@@ -760,7 +760,8 @@ function morosoMsg(c,b,suspendido){
    Es el equivalente del «Avisar que salgo» de los técnicos para la oficina y el administrador. Firma el usuario que está usando la app. */
 function msgPresentacion(c){
   const emp=S.ajustes.empresa,yo=String(actorName()||'').trim(),sal=msgSaludo(c);
-  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Te escribimos de '+emp+'.'} Me comunico para presentarme y dejarte mi contacto: si necesitás algo o tenés algún inconveniente con tu servicio, escribime por acá y lo resolvemos enseguida. Por este mismo medio también voy a comunicarme con vos si necesito coordinar algo. ¡Muchas gracias!`;
+  /* mismo tono que el «Avisar que salgo» de los técnicos: de usted, cordial y con el nombre de quien escribe */
+  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Le escribimos de '+emp+'.'} Le escribo para presentarme y ponerme a su disposición: si necesita algo o tiene cualquier inconveniente con su servicio, escríbame por este medio y lo resolvemos enseguida. Por acá también le avisaré si necesito coordinar algo con usted. ¡Muchas gracias por confiar en ${emp}! Un cordial saludo.`;
 }
 /* el mensaje que corresponde a la situación del cliente: el que cobra ve el de deuda o suspensión; a quien no maneja plata (un técnico) nunca le sale un monto */
 function msgCliente(c){
