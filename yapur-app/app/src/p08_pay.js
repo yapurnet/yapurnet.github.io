@@ -181,6 +181,12 @@ function abrirWhatsAppWeb(url){
   try{if(window.open(url,'yapur-wa'))return true;}catch(_){}
   NET.openExternal(url);return false;
 }
+/* en la computadora, los botones de WhatsApp reusan siempre la misma pestaña de WhatsApp Web (si no, cada mensaje abre una pestaña nueva y WhatsApp Web se queja de que ya está abierto) */
+document.addEventListener('click',e=>{
+  const a=e.target.closest&&e.target.closest('a[href^="https://web.whatsapp.com/send"]');
+  if(!a||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.button)return;
+  e.preventDefault();abrirWhatsAppWeb(a.href);
+});
 function mandarReciboWA(ev,d,tel,href){
   const nombre='Recibo-'+(d.anulado?'ANULADO-':'')+String(d.nro).replace(/[^A-Za-z0-9_-]/g,'')+'.png',cap=(d.anulado?'RECIBO ANULADO (sin validez) ':'Recibo ')+d.nro+' · '+(d.cliente.nombre||'')+' · '+fmtMoney(d.total);   /* el texto que acompaña la imagen dice a nombre de quién es: el abonado */
   mandarImagenWA(ev,tel,href,nombre,cap,()=>receiptCanvas(d));
@@ -730,13 +736,43 @@ function waEstadoHTML(w){
 }
 /* nombre completo para los mensajes a clientes: tal como está cargado, prolijo (sin espacios de más y con mayúscula inicial en cada palabra) */
 const nomMsg=c=>String((c&&c.nombre)||'').trim().replace(/\s+/g,' ').toLowerCase().replace(/(^|[\s.\-'])(\p{L})/gu,(m,a,b)=>a+b.toUpperCase());
+/* ===== mensajes cordiales a clientes por WhatsApp =====
+   Se abren en WhatsApp con el texto ya escrito y siempre se pueden corregir antes de mandar: nunca se envían solos. El saludo cambia con la hora. */
+const msgSaludo=c=>{const n=nomMsg(c);return saludoHora().replace(/!$/,'')+(n?', '+n:'')+'!';};
+/* cómo pagar, con los alias y el domicilio de la oficina que están en Ajustes (si no hay ninguno cargado, no dice nada) */
+function msgComoPagar(){
+  const R=S.ajustes.recibo||{},al=(R.alias||[]).map(x=>String(x).trim()).filter(Boolean),dom=String(R.dom||'').trim();
+  if(al.length&&dom)return ` Podés abonar por transferencia al alias ${al.join(' o ')} o acercándote a nuestra oficina en ${dom}.`;
+  if(al.length)return ` Podés abonar por transferencia al alias ${al.join(' o ')}.`;
+  if(dom)return ` Podés abonar acercándote a nuestra oficina en ${dom}.`;
+  return '';
+}
 function deudaAntMsg(c,r){
   const d=c.deudaAnt&&c.deudaAnt.det;
-  return `Hola ${nomMsg(c)}, te escribimos de ${S.ajustes.empresa}. Tenés una deuda anterior pendiente de ${fmtMoney(r)}${d?' ('+d+')':''}. Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias por elegirnos!`;
+  return `${msgSaludo(c)} Te escribimos de ${S.ajustes.empresa}. Tenés una deuda anterior pendiente de ${fmtMoney(r)}${d?' ('+d+')':''}.${msgComoPagar()} Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias por elegirnos!`;
 }
-function morosoMsg(c,b){
-  const meses=b.periods.filter(p=>p.rest>0&&p.venc&&p.per<=todayStr().slice(0,7)).map(p=>monthLabel(p.per));
-  return `Hola ${nomMsg(c)}, te escribimos de ${S.ajustes.empresa}. Tenés pendiente el pago del servicio: ${meses.join(', ')} (total ${fmtMoney(b.deuda)}). Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias por elegirnos!`;
+function morosoMsg(c,b,suspendido){
+  const meses=b.periods.filter(p=>p.rest>0&&p.venc&&p.per<=todayStr().slice(0,7)).map(p=>monthLabel(p.per)),emp=S.ajustes.empresa;
+  if(suspendido)return `${msgSaludo(c)} Te escribimos de ${emp}. Tu servicio de internet está suspendido por falta de pago: ${meses.join(', ')} (total ${fmtMoney(b.deuda)}).${msgComoPagar()} Apenas se acredite el pago lo reactivamos enseguida. Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias!`;
+  return `${msgSaludo(c)} Te escribimos de ${emp}. Queremos recordarte, con mucho gusto, que tenés pendiente el pago del servicio: ${meses.join(', ')} (total ${fmtMoney(b.deuda)}).${msgComoPagar()} Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias por elegirnos!`;
+}
+/* primer contacto: quien escribe (Mauro, Brenda…) se presenta con su nombre, deja el medio abierto para cualquier consulta y avisa que por acá se va a comunicar si necesita algo.
+   Es el equivalente del «Avisar que salgo» de los técnicos para la oficina y el administrador. Firma el usuario que está usando la app. */
+function msgPresentacion(c){
+  const emp=S.ajustes.empresa,yo=String(actorName()||'').trim(),sal=msgSaludo(c);
+  /* mismo tono que el «Avisar que salgo» de los técnicos: de usted, cordial y con el nombre de quien escribe */
+  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Le escribimos de '+emp+'.'} Le escribo para presentarme y ponerme a su disposición: si necesita algo o tiene cualquier inconveniente con su servicio, escríbame por este medio y lo resolvemos enseguida. Por acá también le avisaré si necesito coordinar algo con usted. ¡Muchas gracias por confiar en ${emp}! Un cordial saludo.`;
+}
+/* el mensaje que corresponde a la situación del cliente: el que cobra ve el de deuda o suspensión; a quien no maneja plata (un técnico) nunca le sale un monto */
+function msgCliente(c){
+  const emp=S.ajustes.empresa,sal=msgSaludo(c),b=can('cobrar')||can('caja')?billing(c):null;
+  if(b&&b.aplica&&b.deuda>0){
+    if(c.estado==='suspendido')return morosoMsg(c,b,true);
+    if(b.vencidos>0)return morosoMsg(c,b);
+  }
+  if(c.estado==='pendiente')return `${sal} Te escribimos de ${emp} para coordinar la instalación de tu servicio de internet. ¿Qué día y en qué horario te queda cómodo que pasemos? ¡Muchas gracias!`;
+  if(c.estado==='baja')return `${sal} Te escribimos de ${emp} para saludarte. Si hay algo en lo que podamos ayudarte, escribinos por acá y con gusto lo vemos. ¡Muchas gracias!`;
+  return `${sal} Te escribimos de ${emp} para saludarte y saber cómo te viene funcionando el servicio. Si necesitás algo o tenés algún inconveniente, escribinos por acá y te ayudamos. ¡Que tengas un lindo día!`;
 }
 
 /* ===== promesas de pago ===== */
@@ -901,7 +937,7 @@ function cutRow(c,s,kind){
     btns=(can('cobrar')?`<button class="btn small" type="button" data-cobrar="${esc(c.id)}">Cobrar</button>`:'');
   }
   return `<div class="item" style="cursor:default"><div><div class="t">${esc(c.nombre)}${c.codigo?` <span class="muted mono small">#${esc(c.codigo)}</span>`:''}</div><div class="s">${sub}</div></div><div class="side">${side}</div>
-    <div class="tags">${btns}${kind!=='reconectar'&&tel?`<a class="btn small" target="_blank" rel="noopener" href="${waUrl(c.tel,morosoMsg(c,s.b))}">WhatsApp</a>`:''}<button class="btn small ghost" type="button" data-open-client="${esc(c.id)}">Ficha</button></div></div>`;
+    <div class="tags">${btns}${kind!=='reconectar'&&tel?`<a class="btn small" target="_blank" rel="noopener" href="${waChat(c.tel,morosoMsg(c,s.b,c.estado==='suspendido'))}">WhatsApp</a>`:''}<button class="btn small ghost" type="button" data-open-client="${esc(c.id)}">Ficha</button></div></div>`;
 }
 function calendarHTML(){
   return [1,2].map(cy=>{const p=proximoCorte(cy);
@@ -1039,7 +1075,7 @@ VIEWS.cobranzas={
       $('#cb-dtot',body).textContent=all.length?`${all.filter(c=>deudaAntRest(c)>0).length} con deuda · ${fmtMoney(rest)} por cobrar${orig>rest?` (se cobraron ${fmtMoney(orig-rest)} de ${fmtMoney(orig)})`:''}`:'Nadie tiene deuda anterior cargada. Para dejar a todos en cero usá Ajustes, «Empezar a cobrar de cero».';
       $('#cb-dlist',body).innerHTML=rows.length?rows.slice(0,80).map(c=>{const r=deudaAntRest(c);return `<div class="item" style="cursor:default"><div><div class="t">${esc(c.nombre)}${c.codigo?` <span class="muted mono small">#${esc(c.codigo)}</span>`:''}</div><div class="s">${can('telefono')?esc(c.tel||'Sin teléfono')+' · ':''}${esc(c.dir||'')}</div>${c.deudaAnt.det?`<div class="s small">${esc(c.deudaAnt.det)}</div>`:''}</div>
         <div class="side"><b class="tnum">${fmtMoney(r)}</b>${r<Number(c.deudaAnt.m)?`<span class="chip">Pagó ${fmtMoney(Number(c.deudaAnt.m)-r)}</span>`:''}</div>
-        <div class="tags">${can('cobrar')?`<button class="btn small primary" type="button" data-cobrar-da="${esc(c.id)}">Cobrar</button>`:''}${c.tel&&can('telefono')?`<a class="btn small" target="_blank" rel="noopener" href="${waUrl(c.tel,deudaAntMsg(c,r))}">Recordar por WhatsApp</a>`:''}<button class="btn small ghost" type="button" data-open-client="${esc(c.id)}">Ficha</button></div></div>`;}).join('')+(rows.length>80?`<div class="hint">Se muestran los primeros 80. Usá el buscador para ver el resto.</div>`:''):'<div class="empty"><b>Sin deuda anterior</b><span>Ningún cliente tiene deuda anterior pendiente.</span></div>';
+        <div class="tags">${can('cobrar')?`<button class="btn small primary" type="button" data-cobrar-da="${esc(c.id)}">Cobrar</button>`:''}${c.tel&&can('telefono')?`<a class="btn small" target="_blank" rel="noopener" href="${waChat(c.tel,deudaAntMsg(c,r))}">Recordar por WhatsApp</a>`:''}<button class="btn small ghost" type="button" data-open-client="${esc(c.id)}">Ficha</button></div></div>`;}).join('')+(rows.length>80?`<div class="hint">Se muestran los primeros 80. Usá el buscador para ver el resto.</div>`:''):'<div class="empty"><b>Sin deuda anterior</b><span>Ningún cliente tiene deuda anterior pendiente.</span></div>';
     }else{
       if(full||!$('#cb-mq')){
         body.innerHTML=`<div class="toolbar"><div class="line"><input id="cb-mq" class="search" type="search" placeholder="Buscar moroso por nombre, teléfono o domicilio" value="${esc(CB.mq)}"></div>
@@ -1052,7 +1088,7 @@ VIEWS.cobranzas={
       $('#cb-mtot',body).textContent=`${rows.length} ${rows.length===1?'cliente':'clientes'} · ${fmtMoney(tot)} vencido`;
       $('#cb-mlist',body).innerHTML=rows.length?rows.slice(0,80).map(c=>{const b=billing(c);return `<div class="item" style="cursor:default"><div><div class="t">${esc(c.nombre)}${c.codigo?` <span class="muted mono small">#${esc(c.codigo)}</span>`:''}</div><div class="s">${can('telefono')?esc(c.tel||'Sin teléfono')+' · ':''}${esc(c.dir||'')}</div></div>
         <div class="side"><b class="tnum">${fmtMoney(b.deuda)}</b><span class="chip bad">${b.vencidos} ${b.vencidos===1?'mes':'meses'}</span></div>
-        <div class="tags">${can('cobrar')?`<button class="btn small primary" type="button" data-cobrar="${esc(c.id)}">Cobrar</button>`:''}${c.tel&&can('telefono')?`<a class="btn small" target="_blank" rel="noopener" href="${waUrl(c.tel,morosoMsg(c,b))}">Recordar por WhatsApp</a>`:''}<button class="btn small ghost" type="button" data-open-client="${esc(c.id)}">Ficha</button>${c.estado==='suspendido'?'<span class="chip bad">Suspendido</span>':''}</div></div>`;}).join('')+(rows.length>80?`<div class="hint">Se muestran los primeros 80 de ${rows.length}. Usá el buscador para ver otros.</div>`:''):'<div class="empty"><b>Nadie con deuda vencida</b><span>Los clientes activos están al día con los meses que vencieron.</span></div>';
+        <div class="tags">${can('cobrar')?`<button class="btn small primary" type="button" data-cobrar="${esc(c.id)}">Cobrar</button>`:''}${c.tel&&can('telefono')?`<a class="btn small" target="_blank" rel="noopener" href="${waChat(c.tel,morosoMsg(c,b,c.estado==='suspendido'))}">Recordar por WhatsApp</a>`:''}<button class="btn small ghost" type="button" data-open-client="${esc(c.id)}">Ficha</button>${c.estado==='suspendido'?'<span class="chip bad">Suspendido</span>':''}</div></div>`;}).join('')+(rows.length>80?`<div class="hint">Se muestran los primeros 80 de ${rows.length}. Usá el buscador para ver otros.</div>`:''):'<div class="empty"><b>Nadie con deuda vencida</b><span>Los clientes activos están al día con los meses que vencieron.</span></div>';
     }
   }
 };
