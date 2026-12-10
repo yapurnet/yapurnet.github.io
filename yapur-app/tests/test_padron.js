@@ -1,6 +1,6 @@
 'use strict';
-/* Buscar el nombre completo de una persona por su DNI (o CUIT/CUIL) en el padrón de ARCA, contra un ARCA de mentira.
-   Solo la oficina y el administrador; de ARCA se toma únicamente el nombre; el acceso usa el servicio del padrón y se reutiliza; hay un tope de consultas. */
+/* Buscar el nombre completo y el domicilio de una persona por su DNI (o CUIT/CUIL) en el padrón de ARCA, contra un ARCA de mentira.
+   Solo la oficina y el administrador; de ARCA se toma únicamente el nombre y el domicilio fiscal; el acceso usa el servicio del padrón y se reutiliza; hay un tope de consultas. */
 const fs = require('fs'), path = require('path'), os = require('os'), { execFileSync } = require('child_process');
 const { start } = require('./harness');
 const { mockArca } = require('./arca_mock');
@@ -43,18 +43,21 @@ const sh = (args, o) => execFileSync('openssl', args, Object.assign({ encoding: 
     est.padronSinPermiso = false;
 
     /* ---- la búsqueda ---- */
-    est.padron['20325478315'] = { ape: 'YAPUR', nom: 'MAURO MIGUEL' };
+    est.padron['20325478315'] = { ape: 'YAPUR', nom: 'MAURO MIGUEL', dir: 'AV BELGRANO 500', loc: 'AÑATUYA', prov: 'SANTIAGO DEL ESTERO' };
     r = await call('GET', '/api/padron?doc=32547831', undefined, O);
     t('con el DNI sale el nombre completo, apellido primero', r.s === 200 && r.j.personas.length === 1 && r.j.personas[0].nombre === 'Yapur Mauro Miguel', r);
     t('con el CUIL que le corresponde', r.j.personas[0].doc === '20-32547831-5', r.j.personas[0]);
     t('se consultó con el servicio del padrón y a nombre de YAPUR.NET', log.servicios.includes('ws_sr_constancia_inscripcion') && log.padron.every(x => x.rep === '20325478307' && x.tok), [log.servicios, log.padron]);
-    t('no se filtra el domicilio ni nada más que el nombre', !/SECRETA|domicilio|direccion/i.test(JSON.stringify(r.j)), r.j);
+    t('viene el domicilio fiscal, con mayúsculas prolijas (Av. Belgrano 500, Añatuya)', r.j.personas[0].domicilio && r.j.personas[0].domicilio.dir === 'Av. Belgrano 500' && r.j.personas[0].domicilio.loc === 'Añatuya' && r.j.personas[0].domicilio.prov === 'Santiago del Estero', r.j.personas[0]);
+    t('y nada más de ARCA (ni situación impositiva ni códigos)', Object.keys(r.j.personas[0]).sort().join() === 'baja,doc,domicilio,nombre,tipo' && Object.keys(r.j.personas[0].domicilio).sort().join() === 'dir,loc,prov', Object.keys(r.j.personas[0]));
     const logins = log.wsaa;
     r = await call('GET', '/api/padron?doc=32547831', undefined, O);
     t('el permiso de acceso se reutiliza: no se pide otro', log.wsaa === logins && r.s === 200, [log.wsaa, logins]);
     est.padron['23325478314'] = { ape: 'YAPUR', nom: 'MARIA' };
     r = await call('GET', '/api/padron?doc=32547831', undefined, O);
     t('si el mismo número es de un varón y de una mujer, devuelve las dos personas', r.j.personas.length === 2 && r.j.personas[1].nombre === 'Yapur Maria', r.j);
+    t('«S/N» queda en mayúsculas', r.j.personas.length === 2 && (await call('GET', '/api/padron?doc=20111222', undefined, O)).j.personas[0].domicilio.dir === 'Calle 9 de Julio S/N');
+    t('una persona sin domicilio en ARCA viene con domicilio vacío (null)', r.j.personas[1].domicilio === null, r.j.personas[1]);
     r = await call('GET', '/api/padron?doc=11111111', undefined, O);
     t('un DNI que ARCA no tiene devuelve la lista vacía', r.s === 200 && r.j.personas.length === 0, r);
     r = await call('GET', '/api/padron?doc=20-32547831-5', undefined, O);

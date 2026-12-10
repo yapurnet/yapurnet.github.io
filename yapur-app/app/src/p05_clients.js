@@ -728,28 +728,46 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
     if(docIn&&docH){const dm0=docH.textContent,chk=()=>{const d=docDigits(docIn.value);docH.className='';docH.textContent=dm0;
       if(d.length===11){docH.className=cuitOk(docIn.value)?'ok':'bad';docH.textContent=cuitOk(docIn.value)?'CUIT o CUIL válido. Se guarda como '+fmtDoc(docIn.value)+'.':'El dígito verificador no coincide: revisá que no falte o sobre algún número.';}
       else if(d.length>8||(d.length&&d.length<7))docH.className='bad';};docIn.addEventListener('input',chk);chk();}
-    /* con el DNI (o CUIT/CUIL) escrito, busca el nombre completo en el padrón de ARCA: si el nombre está vacío lo completa solo, y si ya hay uno distinto ofrece usarlo */
+    /* con el DNI (o CUIT/CUIL) escrito, busca el nombre completo y el domicilio en el padrón de ARCA: si el nombre está vacío lo completa solo, y si ya hay uno distinto ofrece usarlo.
+       El domicilio es el FISCAL (puede ser el de antes): se completa solo si el campo está vacío, y el campo queda siempre editable; si ya hay otro escrito, solo se ofrece. */
     const nomIn=$('#cf-nombre',el),nomH=docH&&can('editarClientes')?docH.insertAdjacentElement('afterend',Object.assign(document.createElement('div'),{id:'cf-dni-nom',className:'hint',role:'status'})):null;
+    const dirIn=$('#cf-dir',el),locIn=$('#cf-loc',el),dirH=nomH&&dirIn?dirIn.insertAdjacentElement('afterend',Object.assign(document.createElement('div'),{id:'cf-dir-arca',className:'hint',role:'status'})):null;
     if(docIn&&nomIn&&nomH){
-      let tm=0,visto='',auto='',tk=0;
+      let tm=0,visto='',auto='',tk=0,autoDir='',autoLoc='';
       const poner=n=>{nomIn.value=n;auto=n;nomIn.dispatchEvent(new Event('input',{bubbles:true}));};
+      const setDom=dm=>{dirIn.value=dm.dir;autoDir=dm.dir;dirIn.dispatchEvent(new Event('input',{bubbles:true}));
+        if(locIn&&dm.loc&&(!locIn.value.trim()||locIn.value===autoLoc)){locIn.value=dm.loc;autoLoc=dm.loc;locIn.dispatchEvent(new Event('input',{bubbles:true}));}};
+      const ponerDom=p=>{
+        if(!dirH)return;dirH.className='hint';dirH.textContent='';dirH.onclick=null;
+        const dm=p&&p.domicilio;
+        if(!dm||!dm.dir){
+          /* si el domicilio que había era uno puesto por ARCA para otra persona (nadie lo tocó), se saca: no es de ésta */
+          if(autoDir&&dirIn.value===autoDir){dirIn.value='';autoDir='';dirIn.dispatchEvent(new Event('input',{bubbles:true}));if(locIn&&autoLoc&&locIn.value===autoLoc){locIn.value='';autoLoc='';locIn.dispatchEvent(new Event('input',{bubbles:true}));}}
+          if(!dirIn.value.trim())dirH.textContent='ARCA no informa el domicilio de esta persona: cargalo a mano.';
+          return;}
+        const txt=dm.dir+(dm.loc?', '+dm.loc:'');
+        if(!dirIn.value.trim()||dirIn.value===autoDir){setDom(dm);dirH.className='hint ok';dirH.textContent='✔ Domicilio completado desde ARCA: '+txt+'. Es el domicilio fiscal: si hoy vive en otro lado, cambialo acá mismo.';return;}
+        if(norm(dirIn.value)===norm(dm.dir)){dirH.className='hint ok';dirH.textContent='✔ El domicilio coincide con ARCA.';return;}
+        dirH.innerHTML='ARCA tiene otro domicilio (el fiscal, que puede ser el de antes): <button type="button" class="btn small" data-pd>'+esc(txt)+'</button>';
+        dirH.onclick=e=>{if(!e.target.closest('[data-pd]'))return;setDom(dm);dirH.className='hint ok';dirH.textContent='✔ Domicilio completado desde ARCA: '+txt+'. Si hoy vive en otro lado, cambialo acá mismo.';};
+      };
       const mostrar=(ps,d)=>{
         nomH.className='hint';nomH.textContent='';
         if(!ps.length){nomH.textContent='ARCA no tiene a nadie con ese '+(d.length===11?'CUIT/CUIL':'DNI')+'. Cargá el nombre a mano.';return;}
         const vacio=!nomIn.value.trim()||nomIn.value===auto;
-        if(ps.length===1&&vacio){poner(ps[0].nombre);nomH.className='hint ok';nomH.textContent='✔ Nombre completado desde ARCA: '+ps[0].nombre+'. Revisalo con el cliente.';return;}
-        if(ps.length===1&&norm(nomIn.value)===norm(ps[0].nombre)){nomH.className='hint ok';nomH.textContent='✔ El nombre coincide con ARCA.';return;}
+        if(ps.length===1&&vacio){poner(ps[0].nombre);nomH.className='hint ok';nomH.textContent='✔ Nombre completado desde ARCA: '+ps[0].nombre+'. Revisalo con el cliente.';ponerDom(ps[0]);return;}
+        if(ps.length===1&&norm(nomIn.value)===norm(ps[0].nombre)){nomH.className='hint ok';nomH.textContent='✔ El nombre coincide con ARCA.';ponerDom(ps[0]);return;}
         nomH.innerHTML=(ps.length===1?'ARCA dice:':'Hay '+ps.length+' personas con ese número, elegí una:')+ps.map((p,i)=>' <button type="button" class="btn small" data-pn="'+i+'">'+esc(p.nombre)+(ps.length>1?' ('+esc(p.doc)+')':'')+'</button>').join('');
-        nomH.onclick=e=>{const b=e.target.closest('[data-pn]');if(!b)return;poner(ps[Number(b.dataset.pn)].nombre);nomH.className='hint ok';nomH.textContent='✔ Nombre completado desde ARCA: '+nomIn.value+'.';};
+        nomH.onclick=e=>{const b=e.target.closest('[data-pn]');if(!b)return;const p=ps[Number(b.dataset.pn)];poner(p.nombre);nomH.className='hint ok';nomH.textContent='✔ Nombre completado desde ARCA: '+nomIn.value+'.';ponerDom(p);};
       };
       const buscar=async d=>{
-        if(d===visto)return;visto=d;const mi=++tk;nomH.className='hint';nomH.textContent='Buscando el nombre en ARCA…';
+        if(d===visto)return;visto=d;const mi=++tk;nomH.className='hint';nomH.textContent='Buscando el nombre y el domicilio en ARCA…';if(dirH){dirH.className='hint';dirH.textContent='';dirH.onclick=null;}
         try{const r=await NET.api('GET','/api/padron?doc='+d,undefined,{noKick:true,timeout:30000});if(mi!==tk)return;mostrar(r.personas||[],d);}
         catch(e){if(mi!==tk)return;visto='';nomH.className='hint bad';nomH.textContent=(e&&e.message)||'No se pudo buscar el nombre en ARCA.';}
       };
       docIn.addEventListener('input',()=>{
         clearTimeout(tm);const d=docDigits(docIn.value);
-        if(!(d.length===8||d.length===7||(d.length===11&&cuitOk(docIn.value)))){tk++;visto='';nomH.className='hint';nomH.textContent='';return;}
+        if(!(d.length===8||d.length===7||(d.length===11&&cuitOk(docIn.value)))){tk++;visto='';nomH.className='hint';nomH.textContent='';if(dirH){dirH.className='hint';dirH.textContent='';dirH.onclick=null;}return;}
         tm=setTimeout(()=>buscar(d),d.length===7?1200:300);
       });
     }

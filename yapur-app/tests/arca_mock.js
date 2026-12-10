@@ -7,7 +7,7 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
 function mockArca(dir, certPath) {
   const log = { wsaa: 0, fe: [], cms: null, servicios: [], padron: [] }, ult = {}; const est = { modo: 'ok', padronSinPermiso: false,
     /* padrón de mentira: el DNI 32547831 es de una sola persona; el 20111222 es de un varón y de una mujer */
-    padron: { '20325478315': { ape: 'YAPUR', nom: 'MAURO MIGUEL' }, '20201112223': { ape: 'PEREZ', nom: 'JUAN CARLOS' }, '27201112228': { ape: 'PEREZ', nom: 'MARIA ELENA' } } };
+    padron: { '20325478315': { ape: 'YAPUR', nom: 'MAURO MIGUEL', dir: 'AV BELGRANO 500', loc: 'AÑATUYA', prov: 'SANTIAGO DEL ESTERO' }, '20201112223': { ape: 'PEREZ', nom: 'JUAN CARLOS', dir: 'CALLE 9 DE JULIO S/N', loc: 'AÑATUYA', prov: 'SANTIAGO DEL ESTERO' }, '27201112228': { ape: 'PEREZ', nom: 'MARIA ELENA' } } };
   const mock = http.createServer((rq, rs) => {
     let b = ''; rq.on('data', d => b += d); rq.on('end', () => {
       rs.setHeader('Content-Type', 'text/xml');
@@ -29,7 +29,7 @@ function mockArca(dir, certPath) {
         if (!tok) { rs.statusCode = 500; return rs.end('<soap:Fault><faultstring>token inválido</faultstring></soap:Fault>'); }
         const x = est.padron[id];
         if (!x) { rs.statusCode = 500; return rs.end('<soap:Fault><faultstring>No existe persona con ese Id</faultstring></soap:Fault>'); }
-        return rs.end('<soap:Envelope><soap:Body><ns2:getPersona_v2Response xmlns:ns2="http://a5.soap.ws.server.puc.sr/"><personaReturn><datosGenerales><apellido>' + esc(x.ape || '') + '</apellido><nombre>' + esc(x.nom || '') + '</nombre><razonSocial>' + esc(x.razon || '') + '</razonSocial><tipoPersona>' + (x.razon ? 'JURIDICA' : 'FISICA') + '</tipoPersona><domicilioFiscal><direccion>CALLE SECRETA 123</direccion></domicilioFiscal></datosGenerales></personaReturn></ns2:getPersona_v2Response></soap:Body></soap:Envelope>');
+        return rs.end('<soap:Envelope><soap:Body><ns2:getPersona_v2Response xmlns:ns2="http://a5.soap.ws.server.puc.sr/"><personaReturn><datosGenerales><apellido>' + esc(x.ape || '') + '</apellido><nombre>' + esc(x.nom || '') + '</nombre><razonSocial>' + esc(x.razon || '') + '</razonSocial><tipoPersona>' + (x.razon ? 'JURIDICA' : 'FISICA') + '</tipoPersona>' + (x.dir ? '<domicilioFiscal><direccion>' + esc(x.dir) + '</direccion><localidad>' + esc(x.loc || '') + '</localidad><codPostal>3760</codPostal><idProvincia>22</idProvincia><descripcionProvincia>' + esc(x.prov || '') + '</descripcionProvincia><tipoDomicilio>FISCAL</tipoDomicilio></domicilioFiscal>' : '') + '</datosGenerales></personaReturn></ns2:getPersona_v2Response></soap:Body></soap:Envelope>');
       }
       const op = /<ar:(\w+)>/.exec(b.replace(/<ar:Auth>[\s\S]*?<\/ar:Auth>/, '')) ; const name = /<soapenv:Body><ar:(\w+)>/.exec(b)[1];
       log.fe.push({ name, b });

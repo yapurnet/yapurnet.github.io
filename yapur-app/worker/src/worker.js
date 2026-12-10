@@ -1878,8 +1878,8 @@ export class YapurDB extends DurableObject {
     this.sql.exec('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', k, JSON.stringify(t));
     return t;
   }
-  /* El nombre completo de una persona a partir de su DNI (o CUIT/CUIL), del padrón de ARCA. Es para cargar clientes: solo la oficina y el administrador, con tope de consultas,
-     y de ARCA se toma únicamente el nombre (nada de domicilio ni de situación impositiva). */
+  /* El nombre completo y el domicilio de una persona a partir de su DNI (o CUIT/CUIL), del padrón de ARCA. Es para cargar clientes: solo la oficina y el administrador, con tope de consultas,
+     y de ARCA se toma únicamente el nombre y el domicilio fiscal (nada de situación impositiva). El domicilio es una sugerencia: la ficha lo deja corregir. */
   async padronBuscar(u, doc) {
     if (u.role !== 'admin' && !effPerms(u).editarClientes) throw httpErr(403, 'No tenés permiso.', 'permission_denied');
     const ahora = Date.now(), usos = ((this.padronUsos = this.padronUsos || new Map()).get(u.id) || []).filter(x => x > ahora - 10 * 60e3);
@@ -1902,7 +1902,7 @@ export class YapurDB extends DurableObject {
     try {
       for (const x of cand) {
         const r = await ARCA.consultarPadron(this.arcaUrls(c), t, em.cuit, x.cuil);
-        if (r) personas.push({ doc: x.cuil.replace(/^(\d{2})(\d{8})(\d)$/, '$1-$2-$3'), nombre: r.nombre, tipo: r.tipo, baja: r.baja });
+        if (r) personas.push({ doc: x.cuil.replace(/^(\d{2})(\d{8})(\d)$/, '$1-$2-$3'), nombre: r.nombre, tipo: r.tipo, baja: r.baja, domicilio: r.domicilio });
       }
     } catch (e) { throw httpErr(502, (e && e.message) || 'No se pudo consultar a ARCA.'); }
     return { ok: true, ambiente: amb, personas };

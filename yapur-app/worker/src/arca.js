@@ -207,7 +207,9 @@ export function cuitValido(c) {
 }
 /* «GOMEZ DE LA FUENTE JUAN» -> «Gomez de la Fuente Juan» */
 export const nombrePropio = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().split(' ').map((w, i) => /^(s\.?r\.?l\.?|s\.?a\.?|s\.?a\.?s\.?|s\.?h\.?|s\.?c\.?a\.?)$/.test(w) ? w.toUpperCase() : i && /^(de|del|la|las|los|y|e|da|di)$/.test(w) ? w : w.replace(/(^|[-'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())).join(' ');
-/* devuelve null si ARCA no tiene a esa persona; si no, { nombre, tipo, baja } */
+/* «AV BELGRANO 500» -> «Av. Belgrano 500»; «RUTA 34 S/N» -> «Ruta 34 S/N» */
+export const direccionPropia = s => nombrePropio(s).replace(/\bS\/n\b/gi, 'S/N').replace(/^(Av|Avda|Bv|Bvd|Pje|Dpto|Dto)(?=\s)/, '$1.').replace(/\s(Dpto|Dto)(?=\s)/g, ' $1.');
+/* devuelve null si ARCA no tiene a esa persona; si no, { nombre, tipo, baja, domicilio } (domicilio es el fiscal que figura en ARCA, o null si no informa) */
 export async function consultarPadron(urls, t, cuitRep, id) {
   const NSA = 'http://a5.soap.ws.server.puc.sr/';
   let xml;
@@ -219,7 +221,9 @@ export async function consultarPadron(urls, t, cuitRep, id) {
   const ape = tag(dg, 'apellido'), nom = tag(dg, 'nombre'), razon = tag(dg, 'razonSocial'), tipo = tag(dg, 'tipoPersona');
   const nombre = nombrePropio(razon && !ape ? razon : (ape + ' ' + nom).trim());
   if (!nombre) return null;
-  return { nombre, tipo: tipo || (razon && !ape ? 'JURIDICA' : 'FISICA'), baja: !!tag(dg, 'fechaFallecimiento') };
+  const dm = tag(dg, 'domicilioFiscal') || tag(xml, 'domicilio'), dir = direccionPropia(tag(dm, 'direccion'));
+  const domicilio = dir ? { dir, loc: nombrePropio(tag(dm, 'localidad')), prov: nombrePropio(tag(dm, 'descripcionProvincia')) } : null;
+  return { nombre, tipo: tipo || (razon && !ape ? 'JURIDICA' : 'FISICA'), baja: !!tag(dg, 'fechaFallecimiento'), domicilio };
 }
 
 export const _t = { SEQ, rd, hijos };

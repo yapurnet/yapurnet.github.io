@@ -1,5 +1,5 @@
 # Al escribir el DNI en la ficha del cliente, la oficina ve el nombre completo (apellido primero) sacado del padrón de ARCA: lo completa solo si el nombre está vacío,
-# ofrece usarlo si ya hay otro y deja elegir si el número es de dos personas. El técnico no hace esa búsqueda. Chromium real contra workerd con un ARCA de mentira.
+# ofrece usarlo si ya hay otro y deja elegir si el número es de dos personas. También trae el domicilio fiscal (Av. Belgrano 500) y lo deja corregir (vive en Av. España 150). El técnico no hace esa búsqueda. Chromium real contra workerd con un ARCA de mentira.
 import asyncio, json, os, subprocess, sys, tempfile, time, urllib.request, urllib.error
 from playwright.async_api import async_playwright
 
@@ -57,6 +57,10 @@ async def main():
         t = await pg.inner_text('#cf-dni-nom')
         check('con el DNI, el nombre vacío se completa solo: apellido primero', True)
         await pg.evaluate("document.querySelector('#cf-dni').scrollIntoView({block:'center'})"); await pg.screenshot(path='/tmp/arca_dni_1.png')
+        check('con el DNI también se completa el domicilio y la localidad', await pg.input_value('#cf-dir') == 'Av. Belgrano 500' and await pg.input_value('#cf-loc') == 'Añatuya', [await pg.input_value('#cf-dir'), await pg.input_value('#cf-loc')])
+        td = await pg.inner_text('#cf-dir-arca')
+        check('avisa que es el domicilio fiscal y que se puede cambiar', 'Domicilio completado desde ARCA' in td and 'Av. Belgrano 500, Añatuya' in td and 'cambialo' in td, td)
+        await pg.evaluate("document.querySelector('#cf-dir').scrollIntoView({block:'center'})"); await pg.screenshot(path='/tmp/arca_dni_dom.png')
         check('y avisa que vino de ARCA y que hay que revisarlo', 'Nombre completado desde ARCA' in t and 'Revisalo' in t, t)
         # ---- 2. un número de dos personas: hay que elegir ----
         await pg.fill('#cf-dni', '20111222')
@@ -67,6 +71,7 @@ async def main():
         check('y no cambia el nombre hasta que se elige', await pg.input_value('#cf-nombre') == 'Yapur Mauro Miguel')
         await pg.click('#cf-dni-nom [data-pn="1"]')
         check('al elegir una, se completa el nombre', await pg.input_value('#cf-nombre') == 'Perez Maria Elena', await pg.input_value('#cf-nombre'))
+        check('si esa persona no tiene domicilio en ARCA, se saca el de la otra (no es suyo) y avisa que se cargue a mano', await pg.input_value('#cf-dir') == '' and await pg.input_value('#cf-loc') == '' and 'no informa el domicilio' in await pg.inner_text('#cf-dir-arca'), [await pg.input_value('#cf-dir'), await pg.inner_text('#cf-dir-arca')])
         # ---- 3. ya hay un nombre escrito a mano: no se pisa, se ofrece ----
         await pg.fill('#cf-nombre', 'Mauro Yapur')
         await pg.fill('#cf-dni', ''); await pg.fill('#cf-dni', '32547831')
@@ -75,6 +80,17 @@ async def main():
         check('ofrece usar el de ARCA', 'Yapur Mauro Miguel' in await pg.inner_text('#cf-dni-nom'))
         await pg.click('#cf-dni-nom [data-pn="0"]')
         check('y lo usa si se toca', await pg.input_value('#cf-nombre') == 'Yapur Mauro Miguel')
+        check('al usarlo, el domicilio (vacío) también se completa', await pg.input_value('#cf-dir') == 'Av. Belgrano 500', await pg.input_value('#cf-dir'))
+        # ---- 3b. el domicilio de ARCA no es el de hoy: se corrige y no se pisa ----
+        await pg.fill('#cf-dir', 'Av. España 150'); await pg.fill('#cf-loc', 'Centro')
+        await pg.fill('#cf-dni', ''); await pg.fill('#cf-dni', '32547831')
+        await pg.wait_for_selector('#cf-dir-arca [data-pd]', timeout=8000)
+        check('lo que corrigió a mano no se pisa (ni dirección ni barrio)', await pg.input_value('#cf-dir') == 'Av. España 150' and await pg.input_value('#cf-loc') == 'Centro', [await pg.input_value('#cf-dir'), await pg.input_value('#cf-loc')])
+        td = await pg.inner_text('#cf-dir-arca')
+        check('ofrece el de ARCA, aclarando que es el fiscal', 'Av. Belgrano 500, Añatuya' in td and 'fiscal' in td, td)
+        await pg.evaluate("document.querySelector('#cf-dir').scrollIntoView({block:'center'})"); await pg.screenshot(path='/tmp/arca_dni_dom2.png')
+        await pg.click('#cf-dir-arca [data-pd]')
+        check('y se puede usar el de ARCA si se toca (el barrio escrito se respeta)', await pg.input_value('#cf-dir') == 'Av. Belgrano 500' and await pg.input_value('#cf-loc') == 'Centro', [await pg.input_value('#cf-dir'), await pg.input_value('#cf-loc')])
         # ---- 4. un DNI que ARCA no tiene ----
         await pg.fill('#cf-dni', '11111111'); await pg.wait_for_function("document.querySelector('#cf-dni-nom').innerText.includes('no tiene a nadie')", timeout=8000)
         check('un DNI que ARCA no tiene avisa que se cargue a mano', await pg.input_value('#cf-nombre') == 'Yapur Mauro Miguel')
@@ -82,6 +98,14 @@ async def main():
         await pg.fill('#cf-nombre', ''); await pg.fill('#cf-dni', '20-32547831-5')
         await pg.wait_for_function("document.querySelector('#cf-nombre').value === 'Yapur Mauro Miguel'", timeout=8000)
         check('un CUIL completo también completa el nombre', True)
+        # ---- 5b. se guarda lo que quedó en el campo, no lo de ARCA ----
+        await pg.fill('#cf-nombre', ''); await pg.fill('#cf-dir', ''); await pg.fill('#cf-loc', ''); await pg.fill('#cf-dni', ''); await pg.fill('#cf-dni', '32547831')
+        await pg.wait_for_function("document.querySelector('#cf-dir').value === 'Av. Belgrano 500'", timeout=8000)
+        await pg.fill('#cf-dir', 'Av. España 150'); await pg.fill('#cf-tel', '3844 56-2605')
+        await pg.click('[role=dialog] button[type=submit]'); await pg.wait_for_timeout(1500)
+        g = await pg.evaluate("(()=>{const c=[...S.clientes.values()].find(c=>c.nombre==='Yapur Mauro Miguel');return c?{dir:c.dir,loc:c.loc}:null})()")
+        check('el cliente se guarda con la dirección corregida (Av. España 150), no con la fiscal', g and g['dir'] == 'Av. España 150', g)
+        await pg.evaluate("openClientForm()"); await pg.wait_for_selector('#cf-dni')
         # ---- 6. incompleto: no busca ----
         antes = len(PEDIDOS)
         await pg.fill('#cf-dni', '3254'); await pg.wait_for_timeout(1500)
