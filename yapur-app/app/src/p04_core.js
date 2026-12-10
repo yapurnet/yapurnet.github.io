@@ -444,6 +444,9 @@ function waNumber(tel){let d=String(tel||'').replace(/\D/g,'').replace(/^0+/,'')
 const waUrl=(tel,text)=>'https://wa.me/'+waNumber(tel)+'?text='+encodeURIComponent(text);
 /* en la computadora: directo a WhatsApp Web (sin la pantalla intermedia de wa.me, que pide elegir entre la app y la web) */
 const waWebUrl=(tel,text)=>'https://web.whatsapp.com/send?phone='+waNumber(tel)+'&text='+encodeURIComponent(text);
+/* ¿se está usando desde una computadora (y no desde el celular o la app de Android)? Ahí WhatsApp Web es el camino directo */
+const esCompu=()=>!window.YapurApp&&!/Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent||'');
+const waChat=(tel,text)=>esCompu()?waWebUrl(tel,text):waUrl(tel,text);
 function geoActions(o){
   if(!hasGeo(o)){
     /* sin coordenadas: se puede buscar la dirección escrita en el mapa (aproximado; la ubicación exacta se carga al visitar) */

@@ -1,0 +1,115 @@
+# Botón «Mensaje por WhatsApp» en la ficha del cliente: abre WhatsApp con un mensaje cordial ya escrito, según la situación (deuda, suspendido, por instalar, baja, al día),
+# con los alias y la oficina de Ajustes; al técnico nunca le sale un monto; en la computadora va a WhatsApp Web (siempre la misma pestaña) y en el celular a wa.me.
+import asyncio, json, os, sys, time, urllib.parse, urllib.request, urllib.error
+from playwright.async_api import async_playwright
+
+BASE = os.environ['YAPUR_BASE']; CODE = os.environ['YAPUR_CODE']
+res = []
+def check(n, c, x=''):
+    res.append(bool(c)); print(('ok   ' if c else 'FAIL ') + n + ('' if c else f'  -> {x}'))
+def api(method, path, body=None, token=None):
+    req = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={'Content-Type': 'application/json', **({'Authorization': 'Bearer ' + token} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r: return r.status, json.loads(r.read() or b'null')
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b'null')
+def shard(cid):
+    h = 2166136261
+    for ch in cid: h = ((h ^ ord(ch)) * 16777619) & 0xffffffff
+    return 'c%02d' % (h % 16)
+ERR = []
+async def entrar(br, user, clave, ua=None):
+    ctx = await br.new_context(bypass_csp=True, viewport={'width': 420 if ua else 1100, 'height': 900}, user_agent=ua, geolocation={'latitude': -28.46, 'longitude': -62.83, 'accuracy': 10}, permissions=['geolocation'])
+    await ctx.add_init_script("window.__abiertas=[];const _o=window.open;window.open=function(u,n){window.__abiertas.push([String(u),n]);return {};}")
+    await ctx.route('**/fonts.g*/**', lambda r: r.abort())
+    pg = await ctx.new_page()
+    pg.on('pageerror', lambda e: ERR.append('PAGEERROR ' + str(e)))
+    await pg.goto(BASE, wait_until='domcontentloaded'); await pg.wait_for_selector('#lg-form', timeout=8000)
+    await pg.fill('#lg-user', user); await pg.fill('#lg-pass', clave); await pg.click('#lg-form button[type=submit]')
+    await pg.wait_for_selector('#tabs .tab', timeout=10000)
+    await pg.wait_for_function('S.loaded.clientes && S.loaded.ordenes', timeout=15000)
+    try:
+        await pg.wait_for_selector('[role=dialog] [data-act=si]', timeout=3000)
+        await pg.click('[role=dialog] [data-act=si]'); await pg.wait_for_selector('[role=dialog]', state='detached', timeout=4000)
+    except Exception: pass
+    b = pg.get_by_text('Entendido, aceptar')
+    if await b.count(): await b.click(); await pg.wait_for_timeout(300)
+    return pg
+async def texto(pg, cid):
+    await pg.evaluate(f"openClient('{cid}')"); await pg.wait_for_selector('[data-wa-msg]', timeout=8000)
+    href = await pg.get_attribute('[data-wa-msg]', 'href')
+    await pg.evaluate("closeModal()")
+    q = urllib.parse.urlparse(href); return href, urllib.parse.parse_qs(q.query).get('text', [''])[0]
+async def main():
+    mes = time.strftime('%Y-%m'); y, m = int(mes[:4]), int(mes[5:])
+    ant = '%04d-%02d' % (y if m > 2 else y - 1, m - 2 if m > 2 else m + 10)
+    st, j = api('POST', '/api/setup', {'codigo': CODE, 'usuario': 'mauro', 'clave': 'claveSegura1', 'nombre': 'Mauro'}); TA = j['token']
+    api('PATCH', '/api/doc/ajustes/general', {'data': {'recibo': {'leyenda': 'YAPUR.NET', 'razon': 'YAPUR', 'cuit': '20325478307', 'dom': 'Lavalle 157', 'alias': ['yapur.net.mp', 'yapur.net.cbu']}}}, TA)
+    api('PUT', '/api/doc/planes/p1', {'data': {'nombre': 'Hogar 50', 'precio': 20000}}, TA)
+    api('POST', '/api/users', {'usuario': 'juan', 'nombre': 'Juan Tecnico', 'role': 'tecnico', 'clave': 'juan1234'}, TA)
+    base = {'loc': 'Añatuya', 'tel': '3844123456', 'creado': 1, 'mod': 1, 'planId': 'p1'}
+    cl = {'deu': dict(nombre='DEUDOR PEPE', estado='activo', desde=ant, dir='Calle 1', **base),
+          'sus': dict(nombre='suspendida ana', estado='suspendido', corteMora=ant + '-20', desde=ant, dir='Calle 2', **base),
+          'pen': dict(nombre='Por Instalar Luis', estado='pendiente', dir='Calle 3', **base),
+          'baj': dict(nombre='Baja Marta', estado='baja', dir='Calle 4', **base),
+          'ok': dict(nombre='Al Dia Rosa', estado='activo', desde=mes, dir='Calle 5', **base),
+          'sin': dict(nombre='Sin Telefono', estado='activo', desde=mes, dir='Calle 6', loc='Añatuya', creado=1, mod=1, planId='p1')}
+    for cid, c in cl.items(): api('PATCH', '/api/doc/clientes/' + shard(cid), {'data': {'items': {cid: c}}}, TA)
+    api('POST', '/api/ordenes/visto', {}, TA)
+    for cid in ('deu', 'pen'):
+        api('PATCH', '/api/doc/ordenes/' + mes, {'data': {'items': {'o_' + cid: {'tipo': 'visita', 'clientId': cid, 'estado': 'pendiente', 'prioridad': 'normal', 'fecha': time.strftime('%Y-%m-%d'), 'creado': time.strftime('%Y-%m-%d'), 'mod': int(time.time() * 1000)}}}}, TA)
+    async with async_playwright() as p:
+        br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
+        pg = await entrar(br, 'mauro', 'claveSegura1')
+        # ---- en la computadora ----
+        href, t = await texto(pg, 'deu')
+        check('en la computadora el botón va directo a WhatsApp Web, al número con código de país', href.startswith('https://web.whatsapp.com/send?phone=5493844123456&text='), href[:90])
+        check('deuda: saludo cordial con el nombre prolijo', t.startswith('¡Buen') and 'Deudor Pepe!' in t and 'Te escribimos de YAPUR.NET' in t, t)
+        check('deuda: dice los meses y el total', 'tenés pendiente el pago del servicio' in t and ('$' in t) and '40.000' in t.replace('\xa0', ' '), t)
+        check('deuda: cómo pagar, con los alias y la oficina', 'alias yapur.net.mp o yapur.net.cbu' in t and 'Lavalle 157' in t, t)
+        check('deuda: cierra con amabilidad y deja avisar si ya pagó', 'Si ya abonaste, avisanos' in t and t.rstrip().endswith('¡Muchas gracias por elegirnos!'), t)
+        href, t = await texto(pg, 'sus')
+        check('suspendido: avisa que el servicio está suspendido y que se reactiva apenas pague', 'Suspendida Ana' in t and 'suspendido por falta de pago' in t and 'lo reactivamos enseguida' in t, t)
+        href, t = await texto(pg, 'pen')
+        check('por instalar: coordina la instalación sin hablar de plata', 'coordinar la instalación' in t and '$' not in t, t)
+        href, t = await texto(pg, 'baj')
+        check('baja: saludo amable, sin reclamos', 'Baja Marta' in t and 'Si hay algo en lo que podamos ayudarte' in t and '$' not in t, t)
+        href, t = await texto(pg, 'ok')
+        check('al día: saludo y ofrece ayuda, sin plata', 'saber cómo te viene funcionando el servicio' in t and '$' not in t and 'pendiente' not in t, t)
+        await pg.evaluate("openClient('sin')"); await pg.wait_for_selector('#modal, [role=dialog]'); await pg.wait_for_timeout(300)
+        check('sin teléfono cargado no hay botón', await pg.query_selector('[data-wa-msg]') is None)
+        await pg.evaluate("closeModal()")
+        # ---- tocar el botón abre WhatsApp Web siempre en la misma pestaña ----
+        await pg.evaluate("openClient('deu')"); await pg.wait_for_selector('[data-wa-msg]')
+        await pg.click('[data-wa-msg]'); await pg.wait_for_timeout(300)
+        ab = await pg.evaluate("window.__abiertas")
+        check('al tocarlo se abre WhatsApp Web en la pestaña «yapur-wa» (se reusa)', len(ab) == 1 and ab[0][1] == 'yapur-wa' and ab[0][0].startswith('https://web.whatsapp.com/send?phone=5493844123456'), ab)
+        await pg.evaluate("closeModal()")
+        # ---- Cobranzas: el recordatorio de morosos usa el mismo mensaje cordial ----
+        await pg.evaluate("document.querySelector('#tabs [data-tab=cobranzas]').click()"); await pg.wait_for_selector('#cb-sub [data-s=morosos]', timeout=8000)
+        await pg.click('#cb-sub [data-s=morosos]'); await pg.wait_for_timeout(800)
+        h = await pg.evaluate("(()=>{const a=[...document.querySelectorAll('a')].find(x=>/Recordar por WhatsApp/.test(x.textContent));return a&&a.href})()")
+        tt = urllib.parse.parse_qs(urllib.parse.urlparse(h or '').query).get('text', [''])[0]
+        check('el recordatorio de morosos en Cobranzas dice lo mismo (cordial, con alias)', 'Queremos recordarte, con mucho gusto' in tt and 'alias yapur.net.mp' in tt, [h, tt[:200]])
+        await pg.screenshot(path='/tmp/msg_cobranzas.png')
+        # ---- vista de la ficha para la captura ----
+        await pg.evaluate("openClient('deu')"); await pg.wait_for_selector('[data-wa-msg]'); await pg.wait_for_timeout(300)
+        await pg.screenshot(path='/tmp/msg_ficha.png')
+        await br.close()
+        # ---- en el celular ----
+        br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
+        pm = await entrar(br, 'mauro', 'claveSegura1', ua='Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36')
+        href, t = await texto(pm, 'deu')
+        check('en el celular el botón usa wa.me (abre la app de WhatsApp)', href.startswith('https://wa.me/5493844123456?text='), href[:80])
+        await br.close()
+        # ---- el técnico: nunca ve plata en el mensaje ----
+        br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
+        pt = await entrar(br, 'juan', 'juan1234')
+        t = ''
+        try: href, t = await texto(pt, 'deu')
+        except Exception as e: t = 'ERR ' + str(e)[:80]
+        check('al técnico, aunque el cliente deba, el mensaje es un saludo sin montos', t and '$' not in t and 'pendiente el pago' not in t and 'Te escribimos de YAPUR.NET' in t, t)
+        await br.close()
+    print('\nERRORES:', 'ninguno' if not ERR else ERR)
+    print(f'{sum(res)} ok, {len(res) - sum(res)} con fallas')
+    sys.exit(0 if all(res) and not ERR else 1)
+asyncio.run(main())
