@@ -1664,7 +1664,7 @@ function openClient(id){
   const ords=[...S.ordenes.values()].filter(o=>o.clientId===c.id).sort((a,b2)=>(b2.creado||'').localeCompare(a.creado||'')).slice(0,4);
   const html=`
     <div class="head-row"><div>${estChip(c)} ${billChip(c)}</div>
-      <div class="actions start">${c.tel&&can('telefono')?`<a class="btn small primary" target="_blank" rel="noopener" data-wa-msg href="${waChat(c.tel,msgCliente(c))}">Mensaje por WhatsApp</a>`:''}${can('editarClientes')||can('ubicacion')?`<button class="btn small" type="button" data-act="editar">${can('editarClientes')?'Editar':puedeCompletar(c)?'Cargar datos del abonado':'Editar datos técnicos'}</button>`:''}</div></div>
+      <div class="actions start">${c.tel&&can('telefono')?`<a class="btn small primary" target="_blank" rel="noopener" data-wa-msg href="${waChat(c.tel,msgCliente(c))}">Mensaje por WhatsApp</a>${S.tecId?'':`<a class="btn small" target="_blank" rel="noopener" data-wa-pres href="${waChat(c.tel,msgPresentacion(c))}">Presentarme</a>`}`:''}${can('editarClientes')||can('ubicacion')?`<button class="btn small" type="button" data-act="editar">${can('editarClientes')?'Editar':puedeCompletar(c)?'Cargar datos del abonado':'Editar datos técnicos'}</button>`:''}</div></div>
     <h2 style="overflow-wrap:anywhere">${esc(c.nombre)}${c.codigo?` <span class="muted mono small">#${esc(c.codigo)}</span>`:''}</h2>
     ${cl?`<div class="notice ${cl.cls}">${esc(cl.txt)}</div>`:''}
     ${b.sinCargo&&(can('cobrar')||can('caja')||can('precios'))?`<div class="notice info"><b>Servicio sin cargo${c.sinCargoMotivo&&isAdmin()?': '+esc(c.sinCargoMotivo):''}.</b> No genera deuda y nunca se corta por falta de pago.</div>`:''}
@@ -6291,7 +6291,7 @@ function orderCard(o,plegable){
     ${open&&GUIA_TIPOS.includes(o.tipo)&&!pasosAplican(c,o)?guiaOrdenHTML(c,o):''}
     ${open&&c?`<div class="actions start">${geoActions(c)}${hasGeo(c)||!can('ubicacion')?'':'<button class="btn small" type="button" data-oact="geo">Cargar ubicación</button>'}</div>
       ${c.tel&&can('telefono')?`<div><div class="small muted">Teléfono del cliente: <span class="mono">${esc(c.tel)}</span></div>
-        <div class="actions start" style="margin-top:6px"><a class="btn small" href="tel:${esc(String(c.tel).replace(/[^\d+]/g,''))}">Llamar</a><a class="btn small" href="${waUrl(c.tel,'')}" target="_blank" rel="noopener">WhatsApp</a><button class="btn small ghost" type="button" data-copy="${esc(c.tel)}" data-copy-label="Teléfono">Copiar</button></div></div>`:''}`:''}
+        <div class="actions start" style="margin-top:6px"><a class="btn small" href="tel:${esc(String(c.tel).replace(/[^\d+]/g,''))}">Llamar</a><a class="btn small" href="${waUrl(c.tel,'')}" target="_blank" rel="noopener">WhatsApp</a>${S.tecId?'':`<a class="btn small primary" target="_blank" rel="noopener" data-oact="presentar" href="${waChat(c.tel,msgPresentacion(c))}">Presentarme</a>`}<button class="btn small ghost" type="button" data-copy="${esc(c.tel)}" data-copy-label="Teléfono">Copiar</button></div></div>`:''}`:''}
     ${open?`<div class="actions start">${next&&can('operarOrdenes')?`<button class="btn primary" type="button" data-oact="next">${next[1]}</button>`:''}${next&&o.estado!=='en_curso'&&can('operarOrdenes')?'<button class="btn small" type="button" data-oact="fin">Ya la terminé</button>':''}${c&&c.tel&&can('telefono')&&can('operarOrdenes')&&!!S.tecId&&(o.tecnico===S.tecId||!o.tecnico)?`<a class="btn primary" target="_blank" rel="noopener" data-oact="avisar" href="${waUrl(c.tel,salidaMsg(o))}">Avisar que salgo</a>`:''}
       ${!o.tecnico&&S.tecId&&!can('ordenesTodas')&&can('operarOrdenes')?'<button class="btn" type="button" data-oact="take">Tomar esta orden</button>':''}
       ${c&&(can('editarClientes')||can('ubicacion'))?`<button class="btn small" type="button" data-oact="cliente">${puedeCompletar(c)?'Cargar datos del abonado':'Datos del abonado'}</button>`:''}
@@ -8625,6 +8625,12 @@ function morosoMsg(c,b,suspendido){
   if(suspendido)return `${msgSaludo(c)} Te escribimos de ${emp}. Tu servicio de internet está suspendido por falta de pago: ${meses.join(', ')} (total ${fmtMoney(b.deuda)}).${msgComoPagar()} Apenas se acredite el pago lo reactivamos enseguida. Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias!`;
   return `${msgSaludo(c)} Te escribimos de ${emp}. Queremos recordarte, con mucho gusto, que tenés pendiente el pago del servicio: ${meses.join(', ')} (total ${fmtMoney(b.deuda)}).${msgComoPagar()} Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias por elegirnos!`;
 }
+/* primer contacto: quien escribe (Mauro, Brenda…) se presenta con su nombre, deja el medio abierto para cualquier consulta y avisa que por acá se va a comunicar si necesita algo.
+   Es el equivalente del «Avisar que salgo» de los técnicos para la oficina y el administrador. Firma el usuario que está usando la app. */
+function msgPresentacion(c){
+  const emp=S.ajustes.empresa,yo=String(actorName()||'').trim(),sal=msgSaludo(c);
+  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Te escribimos de '+emp+'.'} Me comunico para presentarme y dejarte mi contacto: si necesitás algo o tenés algún inconveniente con tu servicio, escribime por acá y lo resolvemos enseguida. Por este mismo medio también voy a comunicarme con vos si necesito coordinar algo. ¡Muchas gracias!`;
+}
 /* el mensaje que corresponde a la situación del cliente: el que cobra ve el de deuda o suspensión; a quien no maneja plata (un técnico) nunca le sale un monto */
 function msgCliente(c){
   const emp=S.ajustes.empresa,sal=msgSaludo(c),b=can('cobrar')||can('caja')?billing(c):null;
@@ -9889,7 +9895,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='b8e6a27424';
+const BUILD='39fed4cc49';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

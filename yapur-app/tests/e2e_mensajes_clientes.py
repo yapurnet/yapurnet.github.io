@@ -45,6 +45,7 @@ async def main():
     st, j = api('POST', '/api/setup', {'codigo': CODE, 'usuario': 'mauro', 'clave': 'claveSegura1', 'nombre': 'Mauro'}); TA = j['token']
     api('PATCH', '/api/doc/ajustes/general', {'data': {'recibo': {'leyenda': 'YAPUR.NET', 'razon': 'YAPUR', 'cuit': '20325478307', 'dom': 'Lavalle 157', 'alias': ['yapur.net.mp', 'yapur.net.cbu']}}}, TA)
     api('PUT', '/api/doc/planes/p1', {'data': {'nombre': 'Hogar 50', 'precio': 20000}}, TA)
+    api('POST', '/api/users', {'usuario': 'brenda', 'nombre': 'Brenda', 'role': 'oficina', 'clave': 'brenda1234'}, TA)
     api('POST', '/api/users', {'usuario': 'juan', 'nombre': 'Juan Tecnico', 'role': 'tecnico', 'clave': 'juan1234'}, TA)
     base = {'loc': 'Añatuya', 'tel': '3844123456', 'creado': 1, 'mod': 1, 'planId': 'p1'}
     cl = {'deu': dict(nombre='DEUDOR PEPE', estado='activo', desde=ant, dir='Calle 1', **base),
@@ -78,6 +79,24 @@ async def main():
         await pg.evaluate("openClient('sin')"); await pg.wait_for_selector('#modal, [role=dialog]'); await pg.wait_for_timeout(300)
         check('sin teléfono cargado no hay botón', await pg.query_selector('[data-wa-msg]') is None)
         await pg.evaluate("closeModal()")
+        # ---- «Presentarme»: primer contacto firmado por quien está usando la app ----
+        await pg.evaluate("openClient('ok')"); await pg.wait_for_selector('[data-wa-pres]')
+        hp = await pg.get_attribute('[data-wa-pres]', 'href'); tp = urllib.parse.parse_qs(urllib.parse.urlparse(hp).query).get('text', [''])[0]
+        check('la ficha tiene «Presentarme», que va a WhatsApp Web', hp.startswith('https://web.whatsapp.com/send?phone=5493844123456&text='), hp[:80])
+        check('el primer contacto lo firma Mauro y dice de qué empresa es', 'Soy Mauro, de YAPUR.NET.' in tp and 'Al Dia Rosa' in tp, tp)
+        check('se presenta, deja el medio abierto y avisa que por ahí también va a coordinar', 'presentarme y dejarte mi contacto' in tp and 'escribime por acá' in tp and 'si necesito coordinar algo' in tp, tp)
+        check('el primer contacto no habla de plata, aunque el cliente deba', '$' not in tp, tp)
+        await pg.evaluate("closeModal()")
+        await pg.evaluate("openClient('deu')"); await pg.wait_for_selector('[data-wa-pres]')
+        tp2 = urllib.parse.parse_qs(urllib.parse.urlparse(await pg.get_attribute('[data-wa-pres]', 'href')).query).get('text', [''])[0]
+        check('con un cliente que debe, el primer contacto sigue sin montos', '$' not in tp2 and 'pendiente' not in tp2 and 'Soy Mauro' in tp2, tp2)
+        await pg.evaluate("closeModal()")
+        await pg.evaluate("localStorage.setItem('ordDet','1')"); await pg.evaluate("document.querySelector('#tabs [data-tab=ordenes]').click()"); await pg.wait_for_selector('#or-list'); await pg.wait_for_timeout(500)
+        if await pg.query_selector('[data-oact=presentar]') is None:
+            await pg.evaluate("OR.det=true;VIEWS.ordenes.update&&VIEWS.ordenes.update()"); await pg.wait_for_timeout(400)
+        n = await pg.evaluate("document.querySelectorAll('[data-oact=presentar]').length")
+        check('en las órdenes abiertas también está «Presentarme», junto a Llamar y WhatsApp', n >= 1, n)
+        await pg.evaluate("document.querySelector('[data-oact=presentar]').scrollIntoView({block:'center'})"); await pg.screenshot(path='/tmp/msg_orden.png')
         # ---- tocar el botón abre WhatsApp Web siempre en la misma pestaña ----
         await pg.evaluate("openClient('deu')"); await pg.wait_for_selector('[data-wa-msg]')
         await pg.click('[data-wa-msg]'); await pg.wait_for_timeout(300)
@@ -101,6 +120,13 @@ async def main():
         href, t = await texto(pm, 'deu')
         check('en el celular el botón usa wa.me (abre la app de WhatsApp)', href.startswith('https://wa.me/5493844123456?text='), href[:80])
         await br.close()
+        # ---- la oficina (Brenda) firma con su nombre ----
+        br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
+        pb = await entrar(br, 'brenda', 'brenda1234')
+        await pb.evaluate("openClient('ok')"); await pb.wait_for_selector('[data-wa-pres]')
+        tb = urllib.parse.parse_qs(urllib.parse.urlparse(await pb.get_attribute('[data-wa-pres]', 'href')).query).get('text', [''])[0]
+        check('si lo toca Brenda, firma Brenda', 'Soy Brenda, de YAPUR.NET.' in tb, tb)
+        await br.close()
         # ---- el técnico: nunca ve plata en el mensaje ----
         br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
         pt = await entrar(br, 'juan', 'juan1234')
@@ -108,6 +134,8 @@ async def main():
         try: href, t = await texto(pt, 'deu')
         except Exception as e: t = 'ERR ' + str(e)[:80]
         check('al técnico, aunque el cliente deba, el mensaje es un saludo sin montos', t and '$' not in t and 'pendiente el pago' not in t and 'Te escribimos de YAPUR.NET' in t, t)
+        await pt.evaluate("openClient('deu')"); await pt.wait_for_selector('[data-wa-msg]')
+        check('el técnico no tiene «Presentarme» (ya tiene su «Avisar que salgo»)', await pt.query_selector('[data-wa-pres]') is None)
         await br.close()
     print('\nERRORES:', 'ninguno' if not ERR else ERR)
     print(f'{sum(res)} ok, {len(res) - sum(res)} con fallas')

@@ -756,6 +756,12 @@ function morosoMsg(c,b,suspendido){
   if(suspendido)return `${msgSaludo(c)} Te escribimos de ${emp}. Tu servicio de internet está suspendido por falta de pago: ${meses.join(', ')} (total ${fmtMoney(b.deuda)}).${msgComoPagar()} Apenas se acredite el pago lo reactivamos enseguida. Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias!`;
   return `${msgSaludo(c)} Te escribimos de ${emp}. Queremos recordarte, con mucho gusto, que tenés pendiente el pago del servicio: ${meses.join(', ')} (total ${fmtMoney(b.deuda)}).${msgComoPagar()} Si ya abonaste, avisanos y lo revisamos. ¡Muchas gracias por elegirnos!`;
 }
+/* primer contacto: quien escribe (Mauro, Brenda…) se presenta con su nombre, deja el medio abierto para cualquier consulta y avisa que por acá se va a comunicar si necesita algo.
+   Es el equivalente del «Avisar que salgo» de los técnicos para la oficina y el administrador. Firma el usuario que está usando la app. */
+function msgPresentacion(c){
+  const emp=S.ajustes.empresa,yo=String(actorName()||'').trim(),sal=msgSaludo(c);
+  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Te escribimos de '+emp+'.'} Me comunico para presentarme y dejarte mi contacto: si necesitás algo o tenés algún inconveniente con tu servicio, escribime por acá y lo resolvemos enseguida. Por este mismo medio también voy a comunicarme con vos si necesito coordinar algo. ¡Muchas gracias!`;
+}
 /* el mensaje que corresponde a la situación del cliente: el que cobra ve el de deuda o suspensión; a quien no maneja plata (un técnico) nunca le sale un monto */
 function msgCliente(c){
   const emp=S.ajustes.empresa,sal=msgSaludo(c),b=can('cobrar')||can('caja')?billing(c):null;
