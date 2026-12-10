@@ -91,10 +91,10 @@ export async function firmarCms(contenido, privB64, certInfo) {
 
 /* ---------- SOAP ---------- */
 const URLS = {
-  prod: { wsaa: 'https://wsaa.afip.gov.ar/ws/services/LoginCms', wsfe: 'https://servicios1.afip.gov.ar/wsfev1/service.asmx' },
-  homo: { wsaa: 'https://wsaahomo.afip.gov.ar/ws/services/LoginCms', wsfe: 'https://wswhomo.afip.gov.ar/wsfev1/service.asmx' }
+  prod: { wsaa: 'https://wsaa.afip.gov.ar/ws/services/LoginCms', wsfe: 'https://servicios1.afip.gov.ar/wsfev1/service.asmx', padron: 'https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA5' },
+  homo: { wsaa: 'https://wsaahomo.afip.gov.ar/ws/services/LoginCms', wsfe: 'https://wswhomo.afip.gov.ar/wsfev1/service.asmx', padron: 'https://awshomo.afip.gov.ar/sr-padron/webservices/personaServiceA5' }
 };
-export const urlsDe = (amb, mock) => mock ? { wsaa: mock + '/wsaa', wsfe: mock + '/wsfe' } : (amb === 'prod' ? URLS.prod : URLS.homo);
+export const urlsDe = (amb, mock) => mock ? { wsaa: mock + '/wsaa', wsfe: mock + '/wsfe', padron: mock + '/padron' } : (amb === 'prod' ? URLS.prod : URLS.homo);
 const xesc = s => String(s == null ? '' : s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const xdes = s => String(s == null ? '' : s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 const tag = (xml, t) => { const m = new RegExp('<(?:\\w+:)?' + t + '(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?' + t + '>').exec(xml); return m ? xdes(m[1]).trim() : ''; };
@@ -182,4 +182,48 @@ export function qrUrl(f) {
   const j = { ver: 1, fecha: f.fecha, cuit: Number(f.cuit), ptoVta: f.pv, tipoCmp: f.tipo, nroCmp: f.nro, importe: f.total, moneda: 'PES', ctz: 1, tipoDocRec: f.docTipo, nroDocRec: Number(f.docNro), tipoCodAut: 'E', codAut: Number(f.cae) };
   return 'https://www.arca.gob.ar/fe/qr/?p=' + btoa(JSON.stringify(j));
 }
+/* ---------- padrón (ws_sr_constancia_inscripcion): el nombre de una persona a partir de su CUIT o CUIL ---------- */
+export const SERVICIO_PADRON = 'ws_sr_constancia_inscripcion';
+/* CUIL posibles de un DNI: el 20 (varón) y el 27 (mujer); cuando el dígito verificador da 10 se usa el 23, con 9 (varón) o 4 (mujer). Un mismo número puede ser de un varón y de una mujer. */
+export function cuilesDeDni(dni) {
+  const d = String(dni || '').replace(/\D/g, '').padStart(8, '0');
+  if (!/^\d{7,8}$/.test(String(dni || '').replace(/\D/g, '')) ) return [];
+  const dv = base => { const p = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]; let n = 0; for (let i = 0; i < 10; i++) n += Number(base[i]) * p[i]; const r = 11 - (n % 11); return r === 11 ? 0 : r; };
+  const out = [];
+  for (const [pre, sexo] of [['20', 'M'], ['27', 'F']]) {
+    const v = dv(pre + d);
+    out.push(v === 10 ? { cuil: '23' + d + (sexo === 'M' ? '9' : '4'), sexo } : { cuil: pre + d + v, sexo });
+  }
+  return out;
+}
+/* CUIT / CUIL válido (11 números y dígito verificador correcto) */
+export function cuitValido(c) {
+  const d = String(c || '').replace(/\D/g, '');
+  if (d.length !== 11) return false;
+  const p = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]; let n = 0; for (let i = 0; i < 10; i++) n += Number(d[i]) * p[i];
+  const r = 11 - (n % 11);
+  if (r === 10) return d.slice(0, 2) === '23' && (d[10] === '9' || d[10] === '4');   /* cuando el verificador da 10, ARCA usa el prefijo 23 con 9 (varón) o 4 (mujer) */
+  return (r === 11 ? 0 : r) === Number(d[10]);
+}
+/* «GOMEZ DE LA FUENTE JUAN» -> «Gomez de la Fuente Juan» */
+export const nombrePropio = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim().split(' ').map((w, i) => /^(s\.?r\.?l\.?|s\.?a\.?|s\.?a\.?s\.?|s\.?h\.?|s\.?c\.?a\.?)$/.test(w) ? w.toUpperCase() : i && /^(de|del|la|las|los|y|e|da|di)$/.test(w) ? w : w.replace(/(^|[-'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())).join(' ');
+/* «AV BELGRANO 500» -> «Av. Belgrano 500»; «RUTA 34 S/N» -> «Ruta 34 S/N» */
+export const direccionPropia = s => nombrePropio(s).replace(/\bS\/n\b/gi, 'S/N').replace(/^(Av|Avda|Bv|Bvd|Pje|Dpto|Dto)(?=\s)/, '$1.').replace(/\s(Dpto|Dto)(?=\s)/g, ' $1.');
+/* devuelve null si ARCA no tiene a esa persona; si no, { nombre, tipo, baja, domicilio } (domicilio es el fiscal que figura en ARCA, o null si no informa) */
+export async function consultarPadron(urls, t, cuitRep, id) {
+  const NSA = 'http://a5.soap.ws.server.puc.sr/';
+  let xml;
+  try {
+    xml = await soap(urls.padron, '', '<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:a5="' + NSA + '"><soapenv:Header/><soapenv:Body><a5:getPersona_v2><token>' + xesc(t.token) + '</token><sign>' + xesc(t.sign) + '</sign><cuitRepresentada>' + xesc(cuitRep) + '</cuitRepresentada><idPersona>' + xesc(id) + '</idPersona></a5:getPersona_v2></soapenv:Body></soapenv:Envelope>');
+  } catch (e) { if (/no existe persona/i.test(e.message || '')) return null; throw e; }
+  const dg = tag(xml, 'datosGenerales');
+  if (!dg) return null;
+  const ape = tag(dg, 'apellido'), nom = tag(dg, 'nombre'), razon = tag(dg, 'razonSocial'), tipo = tag(dg, 'tipoPersona');
+  const nombre = nombrePropio(razon && !ape ? razon : (ape + ' ' + nom).trim());
+  if (!nombre) return null;
+  const dm = tag(dg, 'domicilioFiscal') || tag(xml, 'domicilio'), dir = direccionPropia(tag(dm, 'direccion'));
+  const domicilio = dir ? { dir, loc: nombrePropio(tag(dm, 'localidad')), prov: nombrePropio(tag(dm, 'descripcionProvincia')) } : null;
+  return { nombre, tipo: tipo || (razon && !ape ? 'JURIDICA' : 'FISICA'), baja: !!tag(dg, 'fechaFallecimiento'), domicilio };
+}
+
 export const _t = { SEQ, rd, hijos };

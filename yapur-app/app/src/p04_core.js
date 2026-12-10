@@ -262,7 +262,8 @@ function fmtDoc(s){
 function cuitOk(s){
   const d=docDigits(s);if(d.length!==11)return false;
   const w=[5,4,3,2,7,6,5,4,3,2];let t=0;for(let i=0;i<10;i++)t+=w[i]*Number(d[i]);
-  let v=11-t%11;if(v===11)v=0;else if(v===10)v=9;
+  let v=11-t%11;if(v===10)return d.slice(0,2)==='23'&&(d[10]==='9'||d[10]==='4');   /* verificador 10: ARCA usa el prefijo 23 con 9 (varón) o 4 (mujer) */
+  if(v===11)v=0;
   return v===Number(d[10]);
 }
 /* Pasar a un cliente de un ciclo de cobro al otro. El ciclo solo fija los días en que se paga: cada mes se cobra completo, sin prorrateo ni descuentos.

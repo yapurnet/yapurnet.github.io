@@ -1870,13 +1870,42 @@ export class YapurDB extends DurableObject {
   }
   arcaUrls(c) { return ARCA.urlsDe(c.amb, String(this.env.ARCA_MOCK || '').trim()); }
   /* permiso de acceso de ARCA (vale 12 h): se guarda y se reutiliza; ARCA no deja pedir otro mientras éste sirva */
-  async arcaTicket(c) {
-    const k = 'arca_tk:' + (c.amb || 'homo'), r = this.q1('SELECT v FROM meta WHERE k=?', k);
+  async arcaTicket(c, servicio) {
+    const srv = servicio || 'wsfe', k = 'arca_tk:' + (srv === 'wsfe' ? '' : srv + ':') + (c.amb || 'homo'), r = this.q1('SELECT v FROM meta WHERE k=?', k);
     if (r) { try { const t = JSON.parse(r.v); if (t.vence > Date.now() + 10 * 60e3) return t; } catch (e) { /* se pide de nuevo */ } }
     if (!c.priv || !c.cert) throw httpErr(400, 'Falta cargar el certificado de ARCA en Ajustes.');
-    const t = await ARCA.loginWsaa(this.arcaUrls(c), c.priv, ARCA.leerCert(c.cert), 'wsfe');
+    const t = await ARCA.loginWsaa(this.arcaUrls(c), c.priv, ARCA.leerCert(c.cert), srv);
     this.sql.exec('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', k, JSON.stringify(t));
     return t;
+  }
+  /* El nombre completo y el domicilio de una persona a partir de su DNI (o CUIT/CUIL), del padrón de ARCA. Es para cargar clientes: solo la oficina y el administrador, con tope de consultas,
+     y de ARCA se toma únicamente el nombre y el domicilio fiscal (nada de situación impositiva). El domicilio es una sugerencia: la ficha lo deja corregir. */
+  async padronBuscar(u, doc) {
+    if (u.role !== 'admin' && !effPerms(u).editarClientes) throw httpErr(403, 'No tenés permiso.', 'permission_denied');
+    const ahora = Date.now(), usos = ((this.padronUsos = this.padronUsos || new Map()).get(u.id) || []).filter(x => x > ahora - 10 * 60e3);
+    if (usos.length >= 40) throw httpErr(429, 'Hiciste muchas búsquedas seguidas. Esperá unos minutos.');
+    const d = String(doc || '').replace(/\D/g, ''), esCuit = d.length === 11;
+    if (!esCuit && !(d.length === 7 || d.length === 8)) throw httpErr(400, 'Escribí un DNI de 7 u 8 números, o un CUIT/CUIL de 11.');
+    if (esCuit && !ARCA.cuitValido(d)) throw httpErr(400, 'El dígito verificador del CUIT/CUIL no coincide: revisá los números.');
+    const c = this.arcaCfg(), em = this.arcaEmisor();
+    if (!c.priv || !c.cert || em.cuit.length !== 11) throw httpErr(400, 'Para buscar el nombre por DNI falta cargar el certificado de ARCA en Ajustes (el mismo de la factura electrónica).');
+    usos.push(ahora); this.padronUsos.set(u.id, usos);
+    const amb = c.amb || 'homo', cand = esCuit ? [{ cuil: d }] : ARCA.cuilesDeDni(d);
+    let t;
+    try { t = await this.arcaTicket(c, ARCA.SERVICIO_PADRON); }
+    catch (e) {
+      if (e && e.status) throw e;
+      if (/no autorizado|notAuthorized|no posee autorizaci/i.test((e && e.message) || '')) throw httpErr(409, 'ARCA todavía no autorizó a YAPUR.NET a consultar el padrón: en ARCA, Administrador de Relaciones, hay que agregar el servicio «ws_sr_constancia_inscripcion» para el certificado.', 'padron_sin_permiso');
+      throw httpErr(502, (e && e.message) || 'No se pudo consultar a ARCA.');
+    }
+    const personas = [];
+    try {
+      for (const x of cand) {
+        const r = await ARCA.consultarPadron(this.arcaUrls(c), t, em.cuit, x.cuil);
+        if (r) personas.push({ doc: x.cuil.replace(/^(\d{2})(\d{8})(\d)$/, '$1-$2-$3'), nombre: r.nombre, tipo: r.tipo, baja: r.baja, domicilio: r.domicilio });
+      }
+    } catch (e) { throw httpErr(502, (e && e.message) || 'No se pudo consultar a ARCA.'); }
+    return { ok: true, ambiente: amb, personas };
   }
   async arcaProbar() {
     const c = this.arcaCfg(), em = this.arcaEmisor();
@@ -4431,6 +4460,7 @@ export class YapurDB extends DurableObject {
     if (p === '/api/arca/clave' && m === 'POST') { await this.needAdmin(request); return send(200, await this.arcaClave(readBody(raw, 2e3))); }
     if (p === '/api/arca/certificado' && m === 'POST') { await this.needAdmin(request); return send(200, this.arcaCert(readBody(raw, 3e4))); }
     if (p === '/api/arca/probar' && m === 'POST') { await this.needAdmin(request); try { return send(200, await this.arcaProbar()); } catch (e) { if (e && e.status) throw e; throw httpErr(502, (e && e.message) || 'No se pudo probar la conexión con ARCA.'); } }
+    if (p === '/api/padron' && m === 'GET') return send(200, await this.padronBuscar((await this.needAuth(request)).user, url.searchParams.get('doc')));
     if (p === '/api/arca/emitir' && m === 'POST') return send(200, await this.arcaEmitir((await this.needAuth(request)).user, readBody(raw, 3e3)));
     if (p === '/api/nodos/ingest' && m === 'POST') return send(200, await this.nodosIngest(request, raw));
     if (p === '/api/consumo/ingest' && m === 'POST') return send(200, await this.consumoIngest(request, raw));
