@@ -142,8 +142,10 @@ function openOrderForm({id,clientId}){
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">${old?'Guardar cambios':'Crear orden'}</button></div></form>`;
   openModal({title:old?'Editar orden':'Nueva orden de trabajo',html,onMount(el){
     const box=$('#of-client',el);
+    let cargarPersona=null;   /* carga a la persona nueva que se está escribiendo (la usa su botón y también «Crear orden», para no perder lo escrito) */
     const drawClient=()=>{
       const c=cid?S.clientes.get(cid):null;
+      cargarPersona=null;
       if(c){
         box.innerHTML=`<div class="geo"><div class="head-row"><div><div style="font-weight:700">${esc(c.nombre)}</div><div class="small muted">${esc(c.dir||'')}${c.loc?', '+esc(c.loc):''}</div></div>${old?'':'<button class="btn small ghost" type="button" id="of-chg">Cambiar</button>'}</div>
           ${hasGeo(c)?'<span class="chip ok">Con ubicación para llegar</span>':'<span class="chip warn">Sin ubicación: cargala desde la ficha del cliente</span>'}</div>`;
@@ -159,17 +161,22 @@ function openOrderForm({id,clientId}){
             <div class="actions start"><button class="btn primary small" type="button" id="of-nw-ok">Cargar y seguir con la orden</button></div><p class="small muted">Queda como cliente pendiente (no se le cobra) hasta que se termine la instalación.</p></div>`;
           box.appendChild(nb);
           $('#of-nw',nb).addEventListener('click',()=>{$('#of-nwf',nb).hidden=false;$('#of-nw-n',nb).focus();});
-          $('#of-nw-ok',nb).addEventListener('click',async()=>{
+          let cargando=false;
+          cargarPersona=async()=>{
+            if(cargando)return false;
             const nombre=$('#of-nw-n',nb).value.trim(),tel=$('#of-nw-t',nb).value.trim(),dir=$('#of-nw-d',nb).value.trim();
-            if(!nombre||!tel||!dir)return toast('Completá nombre, teléfono y dirección','bad');
+            if(!nombre||!tel||!dir){toast('Completá nombre, teléfono y dirección de la persona nueva','bad');return false;}
+            cargando=true;
             try{
               const nid=newId();
               await putItem('clientes',clientShard(nid),nid,{creado:Date.now(),mod:Date.now(),estado:'pendiente',nombre,tel,dir});
               for(let i=0;i<40&&!S.clientes.has(nid);i++)await new Promise(r=>setTimeout(r,100));   /* el cliente llega por la sincronización: esperar a que figure */
-              if(!S.clientes.has(nid))return toast('Se guardó, pero tarda en aparecer: buscalo por su nombre','warn');
-              cid=nid;const t=$('#of-tipo',el);if(t)t.value='instalacion';drawClient();
-            }catch(err){dbError(err);}
-          });
+              if(!S.clientes.has(nid)){toast('Se guardó, pero tarda en aparecer: buscalo por su nombre','warn');return false;}
+              cid=nid;const t=$('#of-tipo',el);if(t)t.value='instalacion';drawClient();return true;
+            }catch(err){dbError(err);return false;}
+            finally{cargando=false;}
+          };
+          $('#of-nw-ok',nb).addEventListener('click',()=>{cargarPersona();});
         }
       }
     };
@@ -177,7 +184,12 @@ function openOrderForm({id,clientId}){
     const fin=$('#of-fin',el);if(fin)fin.addEventListener('click',()=>openFinishOrder(old));
     $('#oform',el).addEventListener('submit',async e=>{
       e.preventDefault();
-      if(!cid)return toast('Elegí el cliente','bad');
+      if(!cid){
+        /* escribió los datos de la persona nueva y tocó «Crear orden» sin tocar «Cargar y seguir»: se la carga y la orden sigue sola */
+        const nf=$('#of-nwf',el);
+        if(cargarPersona&&nf&&!nf.hidden){if(!await cargarPersona())return;}
+        else return toast('Elegí el cliente, o tocá «No es cliente: cargar persona nueva»','bad');
+      }
       const tid=$('#of-tec',el).value,t=tecById(tid);
       const patch={clientId:cid,tipo:$('#of-tipo',el).value,tecnico:tid||null,tecNombre:t?t.nombre:null,fecha:$('#of-fecha',el).value||todayStr(),prioridad:$('#of-prio',el).value,notas:$('#of-notas',el).value.trim()};
       try{
