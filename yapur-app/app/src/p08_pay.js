@@ -322,6 +322,7 @@ function openCobro(clientId,con1,pre){
   const bm=(gm?grp:[c]).map(m=>({m,b:m===c?b:billing(m,true)})).map(x=>Object.assign(x,{open:x.b.periods.filter(p=>p.rest>0)}));
   const open=[].concat(...bm.map(x=>x.open)),priceTot=bm.reduce((s,x)=>s+(x.b.aplica?x.b.price:0),0);
   const mens=(gm?bm.some(x=>x.b.aplica):b.aplica)&&!campo,daRest=campo?0:deudaAntRest(c),da=c.deudaAnt&&c.deudaAnt.det?String(c.deudaAnt.det):'';
+  const svcs=campo?[]:extrasVis(c);   /* los servicios adicionales del cliente (Multimedia…): para cobrar el primer mes aparte; el técnico no los ve */
   const permitidos=conceptosCobro(c,campo),con0=con1==='deuda_anterior'&&daRest>0?'deuda_anterior':con1==='instalacion'&&permitidos.includes('instalacion')?'instalacion':mens?'mensualidad':(campo&&!porInstalar(c)?'reclamo':'instalacion');   /* «Cobrar el saldo» de una instalación abre «Instalación» aunque el cliente ya esté activo */
   const html=`<div><div style="font-weight:700;font-size:17px;overflow-wrap:anywhere">${esc(head.nombre)}${head.codigo?` <span class="muted mono small">#${esc(head.codigo)}</span>`:''}${gm?' <span class="chip info">Cuenta unificada</span>':''}</div>
     <div class="small muted">${gm?`${grp.length} servicios${mens?` · ${fmtMoney(priceTot)} por mes · Ciclo ${cicloOf(c)}`:''}`:esc(servicioTxt(c))+(mens?` · ${fmtMoney(b.price)} por mes · Ciclo ${cicloOf(c)} ${billChip(c)}`:(estLabel(c)?` · ${esc(estLabel(c))}`:''))}</div></div>
@@ -331,7 +332,7 @@ function openCobro(clientId,con1,pre){
     <div class="seg" id="cb-con">${Object.entries(CONCEPTOS).filter(([k])=>k==='mensualidad'?mens:k==='deuda_anterior'?daRest>0:permitidos.includes(k)).map(([k,v])=>`<button type="button" data-con="${k}" aria-pressed="${k===con0}">${v}</button>`).join('')}</div>
     ${campo?`<div class="hint">${porInstalar(c)?'Es una instalación nueva: se cobra «Instalación». ':'«Instalación» es para un abonado nuevo; si un cliente ya instalado se mudó, cobrá «Reinstalación (mudanza)». '}Queda registrado a tu nombre y suma a la caja del día.</div>`:''}
     <div id="cb-mens" class="list"${con0==='mensualidad'?'':' hidden'}>${!campo&&open.length&&instSaldo(c)>0?`<label class="per"><input type="checkbox" id="cb-sinst"> Cobrar también el saldo de la instalación (faltan ${fmtMoney(instSaldo(c))})</label>`:''}${open.length?bm.filter(x=>x.open.length).map(x=>(gm?`<div class="small" style="margin:8px 0 2px;overflow-wrap:anywhere"><b>${esc(x.m.nombre)}</b> <span class="muted">· ${esc(servicioTxt(x.m))}${x.m.dir?' · '+esc(x.m.dir):''}</span></div>`:'')+x.open.map(p=>`<label class="per"><input type="checkbox" data-cid="${esc(x.m.id)}" data-per="${p.per}" data-rest="${p.rest}"${p.per<=cur?' checked':''}><span class="grow"><b>${esc(monthLabel(p.per))}</b><br><span class="small muted">plazo hasta el ${esc(dm(p.due))} · corte ${esc(dm(p.cut))}${p.paid?' · ya pagó '+fmtMoney(p.paid):''}</span></span>${p.venc&&p.per<=cur?'<span class="chip bad">Vencido</span>':(p.per>cur?'<span class="chip">Adelantado</span>':'<span class="chip info">A vencer</span>')}<b class="tnum">${fmtMoney(p.rest)}</b></label>`).join('')).join(''):'<div class="notice info">No hay meses pendientes.</div>'}</div>
-    <div id="cb-otro"${con0==='mensualidad'?' hidden':''}>${gm?`<div class="hint">Este cobro se registra en el servicio ${esc(c.nombre)}.</div>`:''}${F('Detalle','cb-nota-o','<input id="cb-nota-o" autocomplete="off">')}</div>
+    <div id="cb-otro"${con0==='mensualidad'?' hidden':''}>${gm?`<div class="hint">Este cobro se registra en el servicio ${esc(c.nombre)}.</div>`:''}${svcs.length?`<div id="cb-svc" hidden><div class="hint">Servicio adicional (se cobra desde el primer día, aunque la mensualidad empiece después). Tocá el que cobrás:</div><div class="actions start" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">${svcs.map(s=>`<button class="btn small" type="button" data-svc="${esc(s.id)}">${esc(s.nombre)} · ${esc(fmtMoney(histPrice(s,cur)))}</button>`).join('')}</div></div>`:''}${F('Detalle','cb-nota-o','<input id="cb-nota-o" autocomplete="off">')}</div>
     <div class="grid2">${F('Medio de pago','cb-met',`<select id="cb-met">${Object.entries(METODOS).map(([k,v])=>opt(k,v,k==='efectivo')).join('')}</select>`)}${F('Fecha del cobro','cb-fecha',`<input id="cb-fecha" type="date" value="${todayStr()}"${campo?' disabled':''}>`)}</div>
     ${campo?compHTML('cb'):''}
     ${F('Monto recibido','cb-monto','<input id="cb-monto" type="text" inputmode="decimal" autocomplete="off">')}
@@ -377,8 +378,12 @@ function openCobro(clientId,con1,pre){
     $('#cb-con',el).addEventListener('click',e=>{const x=e.target.closest('[data-con]');if(!x)return;con=x.dataset.con;manual=false;
       $$('#cb-con button',el).forEach(b=>b.setAttribute('aria-pressed',String(b===x)));
       $('#cb-mens',el).hidden=con!=='mensualidad';$('#cb-otro',el).hidden=con==='mensualidad';
+      const sv=$('#cb-svc',el);if(sv)sv.hidden=con!=='otro';
       $('#cb-monto',el).value=con==='deuda_anterior'?daRest:'';$('#cb-nota-o',el).value=con==='deuda_anterior'?da:'';precio();sum();
       dv.habilitar(true);dv.reiniciar();});
+    const svB=$('#cb-svc',el);
+    if(svB)svB.addEventListener('click',e=>{const b2=e.target.closest('[data-svc]');const s=b2&&svcs.find(x=>x.id===b2.dataset.svc);if(!s)return;
+      $('#cb-nota-o',el).value=s.nombre+' ('+monthLabel(cur).toLowerCase()+')';$('#cb-monto',el).value=histPrice(s,cur);manual=true;sum();});
     $('#cb-mens',el).addEventListener('change',()=>{manual=false;sum();});
     $('#cb-monto',el).addEventListener('input',()=>{manual=true;sum();});
     if(con==='deuda_anterior'){$('#cb-monto',el).value=daRest;$('#cb-nota-o',el).value=da;}

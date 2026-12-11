@@ -12,7 +12,8 @@ const cur=todayStr().slice(0,7),prev=addMonths(cur,-1);
 
 // --- DNI, CUIT y CUIL ---
 t('fmtDoc: un CUIT escrito con espacios y guiones sale 27-23373806-4',fmtDoc('27- 23373806-4')==='27-23373806-4'&&fmtDoc('27233738064')==='27-23373806-4'&&fmtDoc(' 27.23373806.4 ')==='27-23373806-4',[fmtDoc('27- 23373806-4'),fmtDoc('27233738064')]);
-t('fmtDoc: un DNI (con o sin puntos) se deja como lo escribieron',fmtDoc('28354900')==='28354900'&&fmtDoc('23.373.806')==='23.373.806'&&fmtDoc('')===''&&fmtDoc(null)==='');
+t('fmtDoc: un DNI se guarda solo con números (sin puntos ni espacios)',fmtDoc('28354900')==='28354900'&&fmtDoc('23.373.806')==='23373806'&&fmtDoc('43.361.845')==='43361845'&&fmtDoc(' 28 354 900 ')==='28354900'&&fmtDoc('')===''&&fmtDoc(null)==='');
+t('fmtDoc: lo que no es un DNI ni un CUIT se deja como lo escribieron',fmtDoc('A123')==='A123'&&fmtDoc('123')==='123');
 t('fmtDoc: texto con letras no se toca',fmtDoc('CUIT 27233738064')==='CUIT 27233738064');
 t('cuitOk: el CUIT 27-23373806-4 es válido y uno con un dígito cambiado no',cuitOk('27-23373806-4')&&cuitOk('20111111112')&&!cuitOk('27-23373806-5')&&!cuitOk('28354900'));
 
@@ -91,7 +92,7 @@ S.perms.editarClientes=true;S.perms.cobrar=true;S.perms.caja=true;
 
 // --- importar: el CUIT queda con guiones ---
 const a=analyzeImport([['Nombre','D.N.I  / CUIT','Ciclo'],['Empresa Uno SRL','27233738064','1 al 10'],['Juan Perez','28.354.900','13 al 20']],{estado:'activo',desde:cur,ciclo:1});
-t('importar: un CUIT sin guiones se guarda 27-23373806-4 y un DNI queda igual',a.recs.length===2&&a.recs[0].dni==='27-23373806-4'&&a.recs[1].dni==='28.354.900',a.recs.map(r=>r.dni));
+t('importar: un CUIT sin guiones se guarda 27-23373806-4 y un DNI con puntos queda sin puntos',a.recs.length===2&&a.recs[0].dni==='27-23373806-4'&&a.recs[1].dni==='28354900',a.recs.map(r=>r.dni));
 // reporte del técnico: CUIT también
 const rp=parseReporte('NOMBRE: Empresa Dos\\nCUIT: 27-23373806-4\\nIP: 10.0.0.5');
 t('reporte del técnico: acepta CUIT y lo guarda con guiones',rp.dni==='27-23373806-4'&&parseReporte('DNI: 28.354.900').dni==='28354900',rp);
