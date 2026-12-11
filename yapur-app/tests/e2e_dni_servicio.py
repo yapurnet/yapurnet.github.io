@@ -1,0 +1,51 @@
+# 1) El DNI se guarda solo con números (sin los puntos que escriben los técnicos: 43.361.845); un CUIT sigue con guiones.
+# 2) Cobrar Multimedia aparte (el técnico lo anotó después de cerrar la orden): en «Cobrar» → «Otro» aparece el servicio del cliente con su precio, un toque completa detalle y monto, y sale el recibo.
+import asyncio, sys, os, datetime
+src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'e2e_caidas.py'), encoding='utf-8').read().split('async def main')[0]
+exec(src)
+async def main():
+    st, j = api('POST', '/api/setup', {'codigo': CODE, 'usuario': 'mauro', 'clave': 'claveSegura1', 'nombre': 'Mauro'}); TA = j['token']
+    hoy = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)).strftime('%Y-%m-%d'); cur = hoy[:7]
+    sig = (datetime.date(int(cur[:4]), int(cur[5:]), 1) + datetime.timedelta(days=32)).strftime('%Y-%m')
+    api('PUT', '/api/doc/planes/p1', {'data': {'nombre': 'Hogar 150', 'precio': 18000, 'bajada': 15}}, TA)
+    api('PATCH', '/api/doc/clientes/' + shard('v'), {'data': {'items': {'v': {'nombre': 'Veron Rodrigo Alejandro', 'estado': 'activo', 'planId': 'p1', 'dir': 'Gobernador Barraza', 'tel': '+5493844523120', 'dni': '43.361.845', 'ip': '10.20.46.38', 'extras': ['multimedia'], 'alta': hoy, 'desde': sig}}}}, TA)
+    api('PATCH', '/api/doc/clientes/' + shard('w'), {'data': {'items': {'w': {'nombre': 'Sin Servicios', 'estado': 'activo', 'planId': 'p1', 'dir': 'Calle 1', 'tel': '3844000001', 'dni': '27-23373806-4', 'alta': hoy, 'desde': sig}}}}, TA)
+    async with async_playwright() as p:
+        br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
+        ctx = await br.new_context(bypass_csp=True, viewport={'width': 390, 'height': 1500}, device_scale_factor=2); await ctx.route('**/fonts.g*/**', lambda r: r.abort())
+        pg = await login(ctx, 'mauro', 'claveSegura1')
+        await pg.wait_for_function("S.clientes.size >= 2", timeout=10000)
+        await pg.evaluate("openClient('v')"); await pg.wait_for_selector('#modalRoot dl.kv')
+        check('un DNI que quedó con puntos se muestra sin puntos', '43361845' in await pg.inner_text('#modalRoot') and '43.361.845' not in await pg.inner_text('#modalRoot'))
+        await pg.click('[data-act=editar]'); await pg.wait_for_selector('#cf-dni')
+        check('en el formulario también sale sin puntos', await pg.input_value('#cf-dni') == '43361845', await pg.input_value('#cf-dni'))
+        await pg.fill('#cf-dni', '12.345.678'); await pg.press('#cf-dni', 'Tab')
+        check('al escribir un DNI con puntos se limpia solo', await pg.input_value('#cf-dni') == '12345678', await pg.input_value('#cf-dni'))
+        await pg.fill('#cf-dni', '27233738064'); await pg.press('#cf-dni', 'Tab')
+        check('un CUIT sin guiones queda con guiones', await pg.input_value('#cf-dni') == '27-23373806-4', await pg.input_value('#cf-dni'))
+        await pg.fill('#cf-dni', '43.361.845'); await pg.press('#cf-dni', 'Tab')
+        await pg.click('form button[type=submit]'); await pg.wait_for_timeout(1500)
+        check('se guarda sin puntos', await pg.evaluate("S.clientes.get('v').dni") == '43361845', await pg.evaluate("S.clientes.get('v').dni"))
+        # cobrar Multimedia aparte
+        await pg.evaluate("closeModal&&closeModal()"); await pg.evaluate("openCobro('w')"); await pg.wait_for_selector('#cb-go')
+        await pg.click('#cb-con [data-con=otro]')
+        check('un cliente sin servicios no ve la lista de servicios', not await pg.is_visible('#cb-svc'))
+        await pg.evaluate("closeModal&&closeModal()"); await pg.evaluate("openCobro('v')"); await pg.wait_for_selector('#cb-go')
+        check('en «Mensualidad» no aparece (todavía no empieza)', not await pg.is_visible('#cb-svc'))
+        await pg.click('#cb-con [data-con=otro]'); await pg.wait_for_selector('#cb-svc', state='visible')
+        sv = await pg.inner_text('#cb-svc')
+        check('en «Otro» ofrece Multimedia con su precio', 'Multimedia' in sv and '15.000' in sv, sv)
+        await pg.click('[data-svc=multimedia]')
+        nota, monto = await pg.input_value('#cb-nota-o'), await pg.input_value('#cb-monto')
+        check('un toque completa el detalle y el monto', nota.startswith('Multimedia (') and monto == '15000', (nota, monto))
+        await pg.screenshot(path='/tmp/shots/m1_cobrar_multimedia.png')
+        await pg.click('#cb-go'); await pg.wait_for_selector('.rc', timeout=8000)
+        rc = await pg.inner_text('.rc')
+        check('sale el recibo de $15.000 con Multimedia', '15.000' in rc and 'Multimedia' in rc, rc[:300])
+        check('y se puede mandar por WhatsApp', await pg.locator('text=/WhatsApp/').count() > 0)
+        pagos = await pg.evaluate("[...S.pagos.values()].filter(p=>p.c==='v').map(p=>[p.concepto,p.monto,p.nota].join('|'))")
+        check('queda registrado como «Otro» de 15.000', len(pagos) == 1 and pagos[0].startswith('otro|15000|Multimedia'), pagos)
+        await br.close()
+    check('sin errores de la página', not ERR, ERR[:3])
+    print('%d ok, %d con fallas' % (sum(res), len(res) - sum(res))); sys.exit(0 if all(res) else 1)
+asyncio.run(main())

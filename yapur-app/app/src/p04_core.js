@@ -256,8 +256,9 @@ const cicloOf=c=>{const h=cuentaHead(c);return h&&Number(h.ciclo)===2?2:1;};
    Un DNI tiene 7 u 8 dígitos. Un CUIT o CUIL tiene 11 y se escribe 27-23373806-4: el último es un verificador que sirve para detectar errores de tipeo. */
 const docDigits=s=>String(s==null?'':s).replace(/\D/g,'');
 function fmtDoc(s){
-  const t=String(s==null?'':s).trim(),d=docDigits(t);
-  return d.length===11&&/^[\d\s.\-\/]+$/.test(t)?d.slice(0,2)+'-'+d.slice(2,10)+'-'+d.slice(10):t;
+  const t=String(s==null?'':s).trim(),d=docDigits(t),solo=/^[\d\s.\-\/]+$/.test(t);
+  /* un CUIT o CUIL (11 números) se guarda con guiones; un DNI (7 u 8 números) solo con números, sin los puntos (43.361.845 → 43361845) */
+  return d.length===11&&solo?d.slice(0,2)+'-'+d.slice(2,10)+'-'+d.slice(10):d.length>=7&&d.length<=8&&solo?d:t;
 }
 function cuitOk(s){
   const d=docDigits(s);if(d.length!==11)return false;
