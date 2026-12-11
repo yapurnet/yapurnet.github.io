@@ -9616,13 +9616,19 @@ VIEWS.nodos={
 const CONS={d:null,dias:30,q:'',orden:'bi'};
 const fmtB=b=>{b=Number(b)||0;if(b>=1e12)return (b/1e12).toFixed(2).replace('.',',')+' TB';if(b>=1e9)return (b/1e9).toFixed(b>=1e11?0:1).replace('.',',')+' GB';return Math.round(b/1e6)+' MB';};
 const consIp=ip=>{const m=/^(\d+\.\d+\.\d+)\./.exec(ip||'');return m?m[1]+'.x':'sin IP';};
-function consClienteDe(f){
-  if(f.ip)for(const c of S.clientes.values())if(c.ip===f.ip)return c;
-  return null;
+function consMapaIp(){   /* IP → ficha (la ficha puede traer varias IP); la primera que la tiene */
+  const m=new Map();
+  for(const c of S.clientes.values())for(const ip of ipsDe(c))if(!m.has(ip))m.set(ip,c);
+  return m;
+}
+function consClienteDe(f,mapa){
+  if(!f.ip)return null;
+  return (mapa||consMapaIp()).get(f.ip)||null;
 }
 function consFilas(d){
+  const mapa=consMapaIp();
   return d.clientes.map(f=>{
-    const c=consClienteDe(f),pl=c&&c.planId?S.planes.get(c.planId):null,prom=f.dias?f.bi/f.dias:0;
+    const c=consClienteDe(f,mapa),pl=c&&c.planId?S.planes.get(c.planId):null,prom=f.dias?f.bi/f.dias:0;
     return Object.assign({},f,{c,plan:pl?pl.nombre:'',mb:pl?Number(pl.bajada)||0:0,prom,subProm:f.dias?f.bo/f.dias:0});
   });
 }
@@ -9672,14 +9678,14 @@ function cnEdit(a,b){   /* distancia de edición, cortando si ya pasó de 2 */
   for(let i=1;i<=a.length;i++){const cur=[i];for(let j=1;j<=b.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=cur;}
   return prev[b.length];
 }
-function cnParecidas(nombre){   /* fichas SIN IP que se parecen al nombre de la conexión, las más parecidas primero */
+function cnParecidas(nombre,conIp){   /* fichas SIN IP (o, con conIp, las que ya tienen otra IP: el cliente cambió de IP, por ejemplo de antena a fibra) que se parecen al nombre de la conexión, las más parecidas primero */
   const tok=t=>norm(t).replace(/[^a-z ]/g,' ').split(/\s+/).filter(w=>w.length>=3);
   const tq=tok(cnNombreLimpio(nombre)),fq=tq.filter(a=>!CN_POCO.has(a)),out=[];
   if(!fq.length||(fq.length===1&&fq[0].length<5))return out;   /* un solo nombre corto («Jose») parece a cualquiera: no se sugiere */
   const igual=(a,b)=>a===b||(a.length>=4&&b.startsWith(a))||(b.length>=4&&a.startsWith(b))||(a.length>=5&&b.length>=5&&cnEdit(a,b)<=(a.length>=8?2:1));   /* Santi/Santiago, Velloso/Veloso */
   const piden=Math.min(2,fq.length);   /* con dos palabras fuertes o más tienen que coincidir dos: un apellido o un nombre solos dan falsas coincidencias */
   for(const c of S.clientes.values()){
-    if(c.ip||c.estado==='baja')continue;
+    if(!!c.ip!==!!conIp||c.estado==='baja')continue;
     const tc=tok(c.nombre);let fuertes=0,pts=0;
     for(const a of tq){
       if(!tc.some(b=>igual(a,b)))continue;
@@ -9687,7 +9693,7 @@ function cnParecidas(nombre){   /* fichas SIN IP que se parecen al nombre de la 
     }
     if(fuertes>=piden)out.push({c,pts});
   }
-  return out.sort((x,y)=>y.pts-x.pts).slice(0,3).map(x=>x.c);
+  return out.sort((x,y)=>y.pts-x.pts).slice(0,conIp?2:3).map(x=>x.c);
 }
 function cnSinCliente(f){return f.filter(x=>!x.c&&x.ip).sort((a,b)=>b.bi-a.bi);}
 function cnHtml(f){
@@ -9696,12 +9702,13 @@ function cnHtml(f){
   if(!ver.length&&!tapadas)return '';
   const edit=cnPuedeEditar(),conTrafico=ver.filter(x=>x.bi>=1e9).length;
   const fila=x=>{
-    const sug=edit?cnParecidas(x.n):[],poco=x.bi<1e9;
+    const sug=edit?cnParecidas(x.n):[],yaTiene=edit?cnParecidas(x.n,true):[],poco=x.bi<1e9;
     return `<div class="cn-sc" data-ip="${esc(x.ip)}" style="padding:10px 0;border-top:1px solid var(--line)">
       <div class="between"><div style="min-width:0"><b>${esc(cnNombreLimpio(x.n)||x.n)}</b><div class="small muted"><span class="mono">${esc(x.ip)}</span> · ${poco?'casi sin uso':'baja '+fmtB(x.bi/Math.max(1,x.dias))+' al día'}</div></div></div>
       ${edit?`<div class="actions start" style="margin-top:6px;flex-wrap:wrap;gap:6px">
         <button class="btn small primary" type="button" data-sc="crear">Crear cliente</button>
         ${sug.map(c=>`<button class="btn small" type="button" data-sc="pone" data-cid="${esc(c.id)}">Es «${esc(c.nombre)}»</button>`).join('')}
+        ${yaTiene.map(c=>`<button class="btn small" type="button" data-sc="mismo" data-cid="${esc(c.id)}">Ya es cliente: «${esc(c.nombre)}» (${esc(ipsDe(c).join(', '))})${cnPago(c)}</button>`).join('')}
         <button class="btn small ghost" type="button" data-sc="otra">Es otra ficha…</button>
         <button class="btn small ghost" type="button" data-sc="ocultar">No es un cliente</button></div>`:''}</div>`;
   };
@@ -9722,10 +9729,48 @@ async function cnPonerIp(c,ip,nombreRouter){
     toast('IP puesta a '+c.nombre);
   }catch(err){dbError(err);}
 }
-function cnAbrirOtra(x){
-  openModal({title:'¿De qué ficha es «'+(cnNombreLimpio(x.n)||x.n)+'»?',html:`<p class="hint">IP ${esc(x.ip)}. Buscá la ficha por nombre: solo aparecen las que todavía no tienen IP.</p><div id="cn-pick"></div><div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button></div>`,
+/* cómo está de pagos (solo para quien cobra; el técnico no ve pagos) */
+function cnPagoChip(c){
+  if(!can('cobrar')||soloCampo())return '';
+  try{const d=deudaDe(c);return d.total>0?`<span class="chip bad">Debe ${esc(fmtMoney(d.total))}</span>`:'<span class="chip ok">Al día</span>';}catch(e){return '';}
+}
+const cnPago=c=>{if(!can('cobrar')||soloCampo())return '';try{return deudaDe(c).total>0?' · debe':' · al día';}catch(e){return '';}};
+/* la ficha ya existe con otra IP: sumarle esta (el cliente tiene las dos) */
+async function cnSumarIp(c,ip){
+  if(!cnPuedeEditar())return toast('Tu perfil no puede editar clientes','bad');
+  const oc=ipOcupada(ip,c.id);if(oc)return toast('Esa IP ya está en '+oc.c.nombre,'bad');
+  const ips=ipsDe(c);if(ips.includes(ip))return;
+  try{
+    const patch={ip:ips.concat(ip).join(', ')};
+    await saveClient(c,patch);
+    S.clientes.set(c.id,Object.assign({},c,patch,{mod:Date.now()}));dataChanged('clientes');
+    toast(c.nombre+' ahora tiene '+patch.ip);
+  }catch(err){dbError(err);}
+}
+/* una conexión del router que se parece a una ficha que ya tiene IP: se ve la ficha (plan, domicilio, si pagó) y se decide sin volver a cargar nada */
+function cnAbrirMismo(x,c){
+  const pl=c.planId?S.planes.get(c.planId):null,ips=ipsDe(c),nom=cnNombreLimpio(x.n)||x.n;
+  const dato=[pl?pl.nombre:'',c.dir||'',c.tel||'',c.estado==='suspendido'?'Suspendido':''].filter(Boolean).map(esc).join(' · ');
+  openModal({title:'Ya es cliente: '+c.nombre,html:`<div class="stack">
+    <p class="hint">La conexión «${esc(nom)}» (<span class="mono">${esc(x.ip)}</span>) se parece a esta ficha, que ya tiene otra IP.</p>
+    <div class="card flat"><div class="between"><b>${esc(c.nombre)}</b>${cnPagoChip(c)}</div>
+      ${dato?`<div class="small muted">${dato}</div>`:''}
+      <div class="small">IP de la ficha: <span class="mono">${esc(ips.join(', ')||'—')}</span></div></div>
+    <div class="actions start" style="flex-wrap:wrap;gap:6px">
+      <button class="btn primary" type="button" id="cn-mm-suma">Es el mismo: sumar ${esc(x.ip)}</button>
+      <button class="btn" type="button" id="cn-mm-cambia">Cambiarle la IP por ${esc(x.ip)}</button>
+      <button class="btn ghost" type="button" id="cn-mm-ficha">Abrir la ficha</button>
+      <button class="btn ghost" type="button" data-close>Cancelar</button></div></div>`,
     onMount(el){
-      const p=mountClientPicker($('#cn-pick',el),{placeholder:'Buscar la ficha por nombre',filter:c=>!c.ip&&c.estado!=='baja',onPick:c=>{closeModal();cnPonerIp(c,x.ip,x.n);}});
+      $('#cn-mm-suma',el).addEventListener('click',()=>{closeModal();cnSumarIp(c,x.ip);});
+      $('#cn-mm-cambia',el).addEventListener('click',()=>{closeModal();cnPonerIp(c,x.ip,x.n);});
+      $('#cn-mm-ficha',el).addEventListener('click',()=>{closeModal();openClient(c.id);});
+    }});
+}
+function cnAbrirOtra(x){
+  openModal({title:'¿De qué ficha es «'+(cnNombreLimpio(x.n)||x.n)+'»?',html:`<p class="hint">IP ${esc(x.ip)}. Buscá la ficha por nombre: aparecen también las que ya tienen otra IP.</p><div id="cn-pick"></div><div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button></div>`,
+    onMount(el){
+      const p=mountClientPicker($('#cn-pick',el),{placeholder:'Buscar la ficha por nombre',filter:c=>c.estado!=='baja',onPick:c=>{closeModal();if(c.ip)cnAbrirMismo(x,c);else cnPonerIp(c,x.ip,x.n);}});
       setTimeout(()=>p.focus(),50);
     }});
 }
@@ -9832,6 +9877,7 @@ VIEWS.consumo={
       if(!x)return;
       if(acc==='crear'){openClientForm(null,{nombre:cnNombreLimpio(x.n),ip:x.ip,tec:cnTecDe(x.ip)||null,notas:'Cargado desde el router: «'+x.n+'» ('+x.ip+').'});}
       else if(acc==='pone'){const c=S.clientes.get(b.dataset.cid);if(c)cnPonerIp(c,x.ip,x.n);}
+      else if(acc==='mismo'){const c=S.clientes.get(b.dataset.cid);if(c)cnAbrirMismo(x,c);}
       else if(acc==='otra')cnAbrirOtra(x);
       else if(acc==='ocultar'){cnOcultar(x.ip,true);this.pintar();toast('Oculta en este equipo');}
     });
@@ -9948,7 +9994,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='60bf687e5d';
+const BUILD='80ec509ec5';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
