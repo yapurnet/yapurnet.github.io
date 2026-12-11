@@ -198,14 +198,19 @@ function arcaPedir(recibo,ps){
   const dni=String(cli.dni||'').replace(/\D/g,'');
   openModal({title:'Emitir factura ARCA',html:`<p class="small muted">Se factura el recibo <b>${esc(recibo)}</b> por <b>${esc(fePesos(total))}</b> (el IVA ya está incluido en el precio). Una vez emitida no se modifica: si hay un error, se anula con una nota de crédito.</p>
     ${F('Nombre o razón social','fe-nom','<input id="fe-nom" maxlength="100" value="'+esc(cli.nombre||'')+'">')}
-    ${F('DNI o CUIT del cliente','fe-doc','<input id="fe-doc" inputmode="numeric" maxlength="13" value="'+esc(dni)+'">','Si queda vacío sale a «Consumidor final». Con CUIT se puede hacer Factura A; con el CUIL de una persona, elegí «Consumidor final» y sale Factura B con su DNI.')}
+    ${F('DNI o CUIT del cliente','fe-doc','<input id="fe-doc" inputmode="numeric" maxlength="13" value="'+esc(dni)+'">','Si queda vacío sale a «Consumidor final». Con CUIT: a un Responsable Inscripto le sale Factura A; si elegís Consumidor final, Exento o No categorizado, sale Factura B (con el CUIL de una persona, B con su DNI).')}
     <div id="fe-cuit" hidden>${F('Condición del cliente frente al IVA','fe-iva','<select id="fe-iva"><option value="5">Consumidor final</option><option value="1">Responsable Inscripto</option><option value="6">Monotributista</option><option value="4">IVA Sujeto Exento</option><option value="7">No categorizado</option></select>')}
       <div id="fe-tipo-box">${F('Tipo de factura','fe-tipo','<select id="fe-tipo"><option value="1">Factura A (IVA discriminado)</option><option value="6">Factura B</option></select>')}</div></div>
     ${F('Domicilio del cliente (opcional)','fe-dom','<input id="fe-dom" maxlength="120" value="'+esc(cli.dir||'')+'">')}
     <div class="notice ${S.ajustes.arcaProd?'info':'warn'}" style="margin-top:8px">${S.ajustes.arcaProd?'Es una factura real: ARCA la registra.':'Ambiente de pruebas: la factura no tiene validez.'}</div>
     <div class="actions"><button class="btn primary" type="button" id="fe-go">Emitir factura</button><button class="btn ghost" type="button" data-close>Cancelar</button></div>`,
     onMount(el){
-      const doc=$('#fe-doc',el),box=$('#fe-cuit',el),iva=$('#fe-iva',el),tb=$('#fe-tipo-box',el),tipoSel=()=>{const ab=['1','6'].includes(iva.value);tb.hidden=!ab;if(!ab)$('#fe-tipo',el).value='6';};
+      const doc=$('#fe-doc',el),box=$('#fe-cuit',el),iva=$('#fe-iva',el),tb=$('#fe-tipo-box',el);let ivaAnt='';const tipoSel=()=>{
+        /* la A para el responsable inscripto (la B la rechaza ARCA), la A o la B para el monotributista, y la B para el resto */
+        const v=iva.value,ab=['1','6'].includes(v),ts=$('#fe-tipo',el);tb.hidden=!ab;
+        if(!ab)ts.value='6';else if(v!==ivaAnt)ts.value='1';
+        ts.options[1].disabled=v==='1';ivaAnt=v;
+      };
       let ult='';
       /* con un número de 11 dígitos aparece la condición frente al IVA: para una persona (CUIL 20/23/24/27) arranca en «Consumidor final»; para una empresa, en «Responsable Inscripto» */
       const sync=()=>{const d=doc.value.replace(/\D/g,'');box.hidden=d.length!==11;if(d.length===11&&d!==ult){iva.value=['20','23','24','27'].includes(d.slice(0,2))?'5':'1';tipoSel();}ult=d;};
@@ -271,7 +276,7 @@ VIEWS.ventas={
 function ventaNueva(recargar){
   openModal({title:'Nueva venta',html:`<p class="small muted">Se emite una factura real por el punto de venta de la otra actividad. Una vez emitida no se modifica: si hay un error se anula con una nota de crédito.</p>
     ${F('Descripción','vt-det','<input id="vt-det" maxlength="100" value="VENTA">')}
-    ${F('DNI o CUIT del cliente','vt-doc','<input id="vt-doc" inputmode="numeric" maxlength="13">','Si queda vacío sale a «Consumidor final». Con CUIT se puede hacer Factura A.')}
+    ${F('DNI o CUIT del cliente','vt-doc','<input id="vt-doc" inputmode="numeric" maxlength="13">','Si queda vacío sale a «Consumidor final». Con CUIT: a un Responsable Inscripto le sale Factura A; con Consumidor final, Exento o No categorizado sale Factura B.')}
     ${F('Nombre o razón social','vt-nom','<input id="vt-nom" maxlength="100" placeholder="Consumidor final">','ARCA no completa el nombre desde acá: escribilo si querés que figure.')}
     <div id="vt-cuit" hidden>${F('Condición del cliente frente al IVA','vt-iva','<select id="vt-iva"><option value="5">Consumidor final</option><option value="1">Responsable Inscripto</option><option value="6">Monotributista</option><option value="4">IVA Sujeto Exento</option><option value="7">No categorizado</option></select>')}
       <div id="vt-tipo-box">${F('Tipo de factura','vt-tipo','<select id="vt-tipo"><option value="1">Factura A (IVA discriminado)</option><option value="6">Factura B</option></select>')}</div></div>
@@ -281,8 +286,8 @@ function ventaNueva(recargar){
     <div class="actions"><button class="btn primary" type="button" id="vt-go">Emitir factura</button><button class="btn ghost" type="button" data-close>Cancelar</button></div>`,
     onMount(el){
       const doc=$('#vt-doc',el),iva=$('#vt-iva',el),pago=$('#vt-pago',el);
-      let ult='';
-      const sync=()=>{const d=doc.value.replace(/\D/g,'');$('#vt-cuit',el).hidden=d.length!==11;if(d.length===11&&d!==ult)iva.value=['20','23','24','27'].includes(d.slice(0,2))?'5':'1';ult=d;const ab=['1','6'].includes(iva.value);$('#vt-tipo-box',el).hidden=!ab;if(!ab)$('#vt-tipo',el).value='6';$('#vt-tj',el).hidden=!['debito','credito'].includes(pago.value);};
+      let ult='',ivaAnt='';
+      const sync=()=>{const d=doc.value.replace(/\D/g,'');$('#vt-cuit',el).hidden=d.length!==11;if(d.length===11&&d!==ult)iva.value=['20','23','24','27'].includes(d.slice(0,2))?'5':'1';ult=d;const v=iva.value,ab=['1','6'].includes(v),ts=$('#vt-tipo',el);$('#vt-tipo-box',el).hidden=!ab;if(!ab)ts.value='6';else if(v!==ivaAnt)ts.value='1';ts.options[1].disabled=v==='1';ivaAnt=v;$('#vt-tj',el).hidden=!['debito','credito'].includes(pago.value);};
       [doc,iva,pago].forEach(x=>x.addEventListener('input',sync));sync();
       $('#vt-go',el).addEventListener('click',async ev=>{
         const b=ev.currentTarget,dn=doc.value.replace(/\D/g,''),monto=num($('#vt-monto',el).value);

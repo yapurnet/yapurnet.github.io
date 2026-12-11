@@ -173,7 +173,11 @@ export async function emitir(urls, t, cuit, c) {
   const er = errores(xml);
   const resultado = tag(xml, 'Resultado');
   const obs = tags(xml, 'Obs').map(x => tag(x, 'Code') + ': ' + tag(x, 'Msg')).join(' · ');
-  if (resultado !== 'A') throw Object.assign(new Error('ARCA no autorizó la factura: ' + (er || obs || 'sin detalle')), { rechazo: true });
+  if (resultado !== 'A') {
+    /* se agrega lo que se mandó (letra, tipo de documento y condición frente al IVA) para poder ver el motivo sin adivinar */
+    const que = ({ 1: 'Factura A', 6: 'Factura B', 3: 'NC A', 8: 'NC B', 2: 'ND A', 7: 'ND B', 11: 'Factura C', 13: 'NC C' })[c.tipo] || ('tipo ' + c.tipo);
+    throw Object.assign(new Error('ARCA no autorizó la factura: ' + (er || obs || 'sin detalle') + ' [' + que + ' · doc ' + c.docTipo + ' · IVA ' + (c.condIva || 5) + ']'), { rechazo: true });
+  }
   return { nro, cae: tag(xml, 'CAE'), vto: tag(xml, 'CAEFchVto'), neto: im.neto, iva: im.iva, total: im.total, obs };
 }
 

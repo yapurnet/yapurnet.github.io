@@ -85,7 +85,7 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
     M.est.modo = 'rechazo';
     await call('PATCH', '/api/doc/pagos/' + mes + '-s01', { data: { items: { p6: { c: 'cA', concepto: 'otro', monto: 800, fecha: hoy, hora: '13:00', recibo: 'R-5', metodo: 'efectivo' } } } }, A);
     r = await em(0, { recibo: 'R-5' }, O);
-    t('si ARCA rechaza, el error se explica y el recibo queda sin factura', r.s === 422 && /Documento inválido/.test(JSON.stringify(r.j)), r);
+    t('si ARCA rechaza, el error se explica y el recibo queda sin factura', r.s === 422 && /Documento inválido/.test(JSON.stringify(r.j)) && /Factura B · doc 96 · IVA 5/.test(JSON.stringify(r.j)), r);
     M.est.modo = 'ok';
     r = await em(0, { recibo: 'R-5' }, O);
     t('después se puede volver a intentar', r.s === 200 && r.j.fe.nro === 3, r);
@@ -104,10 +104,23 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
     t('con el CUIL de una persona se factura a consumidor final: Factura B con su DNI', r.s === 200 && r.j.fe.tipo === 6 && r.j.fe.docTipo === 96 && r.j.fe.docNro === '30175373' && r.j.fe.condIva === 5, r);
     const pcf = log.fe.filter(x => x.name === 'FECAESolicitar').pop().b;
     t('ARCA recibe DNI 30175373 como documento y condición 5 (consumidor final)', pcf.includes('<ar:DocTipo>96</ar:DocTipo>') && pcf.includes('<ar:DocNro>30175373</ar:DocNro>') && pcf.includes('<ar:CondicionIVAReceptorId>5<'), pcf);
-    r = await em(0, { recibo: 'R-11', docNro: '30676296448', condIva: 5 }, O);
-    t('un CUIT de empresa no puede ser consumidor final', r.s === 400 && /consumidor final/.test(JSON.stringify(r.j)), r);
     r = await em(0, { recibo: 'R-11', docNro: '27301753736', condIva: 5 }, O);
-    t('ni un CUIL con el dígito verificador mal', r.s === 400, r);
+    t('un CUIL con el dígito verificador mal no se factura', r.s === 400, r);
+    r = await em(0, { recibo: 'R-11', docNro: '30676296448', condIva: 5 }, O);
+    const pe = log.fe.filter(x => x.name === 'FECAESolicitar').pop().b;
+    t('un CUIT de empresa también puede ser consumidor final: Factura B con el CUIT', r.s === 200 && r.j.fe.tipo === 6 && r.j.fe.docTipo === 80 && r.j.fe.condIva === 5 && pe.includes('<ar:CbteTipo>6<') && pe.includes('<ar:DocTipo>80<') && pe.includes('<ar:CondicionIVAReceptorId>5<'), pe);
+    /* la letra va con la condición del cliente: ARCA rechaza la B para un responsable inscripto (10243) */
+    await call('PATCH', '/api/doc/pagos/' + mes + '-s01', { data: { items: {
+      p12: { c: 'cA', concepto: 'otro', monto: 1000, fecha: hoy, hora: '15:20', recibo: 'R-12', metodo: 'efectivo' },
+      p13: { c: 'cA', concepto: 'otro', monto: 1000, fecha: hoy, hora: '15:30', recibo: 'R-13', metodo: 'efectivo' },
+    } } }, A);
+    r = await em(0, { recibo: 'R-12', docNro: '30676296448', condIva: 1, tipo: 6 }, O);
+    t('a un responsable inscripto le sale siempre la A, aunque llegue pedida la B', r.s === 200 && r.j.fe.tipo === 1 && r.j.fe.condIva === 1, r);
+    r = await em(0, { recibo: 'R-13', docNro: '20325478307', condIva: 6, tipo: 6 }, O);
+    t('a un monotributista se le puede hacer la B si se pide', r.s === 200 && r.j.fe.tipo === 6 && r.j.fe.condIva === 6, r);
+    await call('PATCH', '/api/doc/pagos/' + mes + '-s01', { data: { items: { p14: { c: 'cA', concepto: 'otro', monto: 1000, fecha: hoy, hora: '15:40', recibo: 'R-14', metodo: 'efectivo' } } } }, A);
+    r = await em(0, { recibo: 'R-14', docNro: '30676296448', condIva: 4 }, O);
+    t('una empresa IVA exento sale con Factura B', r.s === 200 && r.j.fe.tipo === 6 && r.j.fe.condIva === 4, r);
     /* los clientes no pueden fabricar facturas */
     r = await call('PATCH', '/api/doc/pagos/' + mes + '-s01', { data: { items: { p9: { c: 'cA', concepto: 'otro', monto: 100, fecha: hoy, hora: '14:00', recibo: 'R-9', metodo: 'efectivo', fe: { cae: '70000000000001', nro: 99 } } } } }, A);
     t('nadie puede cargar una factura a mano en un pago nuevo', r.s === 403, r.s);

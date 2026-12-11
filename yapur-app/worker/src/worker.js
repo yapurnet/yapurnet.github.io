@@ -1971,13 +1971,15 @@ export class YapurDB extends DurableObject {
       else if (docTipo === 80) {
         /* una persona con CUIL/CUIT puede ser consumidor final: sale Factura B con su DNI (el que lleva adentro el CUIL) */
         if (Number(b.condIva) === 5) {
+          /* consumidor final identificado: una persona sale con su DNI (el que lleva el CUIL); cualquier otro CUIT (una empresa, por ejemplo) sale con el CUIT; siempre Factura B */
           const dni = ARCA.dniDeCuil(docNro);
-          if (!dni) throw httpErr(400, 'Con ese CUIT no se puede facturar a consumidor final (solo personas): elegí otra condición frente al IVA.');
-          docTipo = 96; docNro = dni; condIva = 5;
+          if (dni) { docTipo = 96; docNro = dni; } else if (!ARCA.cuitValido(docNro)) throw httpErr(400, 'El CUIT no es válido: revisalo.');
+          condIva = 5;
         } else condIva = [1, 4, 6, 7].includes(Number(b.condIva)) ? Number(b.condIva) : 1;
       }
       const nombre = nc ? orig.nombre : String(b.nombre || cli.nombre || 'Consumidor final').trim().slice(0, 100);
-      const tipo = nc ? (orig.tipo === 1 ? 3 : 8) : (Number(b.tipo) === 1 && docTipo === 80 && [1, 6].includes(condIva) ? 1 : 6);
+      /* A un responsable inscripto solo le corresponde la A (la B la rechaza ARCA: 10243); al monotributista, la A o la B; a los demás, la B */
+      const tipo = nc ? (orig.tipo === 1 ? 3 : 8) : (docTipo === 80 && (condIva === 1 || (condIva === 6 && Number(b.tipo) === 1)) ? 1 : 6);
       const hoy = arTime(Date.now()).fecha;
       const mens = base.find(x => x.concepto === 'mensualidad' && /^\d{4}-\d{2}$/.test(x.per || ''));
       const mes = mens ? mens.per : hoy.slice(0, 7);
@@ -2480,13 +2482,14 @@ export class YapurDB extends DurableObject {
       else if (docTipo === 80) {
         /* una persona con CUIL/CUIT puede ser consumidor final: sale Factura B con su DNI (el que lleva adentro el CUIL) */
         if (Number(b.condIva) === 5) {
+          /* consumidor final identificado: una persona sale con su DNI (el que lleva el CUIL); cualquier otro CUIT (una empresa, por ejemplo) sale con el CUIT; siempre Factura B */
           const dni = ARCA.dniDeCuil(docNro);
-          if (!dni) throw httpErr(400, 'Con ese CUIT no se puede facturar a consumidor final (solo personas): elegí otra condición frente al IVA.');
-          docTipo = 96; docNro = dni; condIva = 5;
+          if (dni) { docTipo = 96; docNro = dni; } else if (!ARCA.cuitValido(docNro)) throw httpErr(400, 'El CUIT no es válido: revisalo.');
+          condIva = 5;
         } else condIva = [1, 4, 6, 7].includes(Number(b.condIva)) ? Number(b.condIva) : 1;
       }
       const nombre = nc ? orig.fe.nombre : String(b.nombre || 'Consumidor final').replace(/[<>]/g, '').trim().slice(0, 100) || 'Consumidor final';
-      const tipo = nc ? (orig.fe.tipo === 1 ? 3 : 8) : (Number(b.tipo) === 1 && docTipo === 80 && [1, 6].includes(condIva) ? 1 : 6);
+      const tipo = nc ? (orig.fe.tipo === 1 ? 3 : 8) : (docTipo === 80 && (condIva === 1 || (condIva === 6 && Number(b.tipo) === 1)) ? 1 : 6);
       const CV = { contado: 'Contado', transferencia: 'Transferencia Bancaria', debito: 'Tarjeta de Débito', credito: 'Tarjeta de Crédito' };
       const m = nc ? orig.fe.pago.m : (CV[b.pago] ? b.pago : 'contado');
       const pago = nc ? orig.fe.pago : { m, tarj: m === 'debito' || m === 'credito' ? String(b.tarj || '').replace(/[<>]/g, '').trim().slice(0, 30) : '', u4: m === 'debito' || m === 'credito' ? String(b.u4 || '').replace(/\D/g, '').slice(-4) : '' };
