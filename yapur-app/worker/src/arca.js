@@ -197,6 +197,13 @@ export function cuilesDeDni(dni) {
   return out;
 }
 /* CUIT / CUIL válido (11 números y dígito verificador correcto) */
+/* El DNI que lleva adentro el CUIL/CUIT de una persona (prefijo 20, 23, 24 o 27): 2 de prefijo + 8 del DNI + 1 verificador. null si no es de una persona o no es válido. */
+export function dniDeCuil(s) {
+  s = String(s || '').replace(/\D/g, '');
+  if (s.length !== 11 || !['20', '23', '24', '27'].includes(s.slice(0, 2)) || !cuitValido(s)) return null;
+  const d = String(Number(s.slice(2, 10)));
+  return d.length >= 7 && d.length <= 8 ? d : null;
+}
 export function cuitValido(c) {
   const d = String(c || '').replace(/\D/g, '');
   if (d.length !== 11) return false;

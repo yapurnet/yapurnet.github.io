@@ -95,6 +95,19 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
     t('y queda asociada a la factura original', ncReq.includes('<ar:CbteAsoc><ar:Tipo>6</ar:Tipo><ar:PtoVta>3</ar:PtoVta><ar:Nro>1</ar:Nro>'), ncReq);
     r = await em(0, { recibo: 'R-1', nc: true }, O);
     t('no se hace dos veces la nota de crédito', r.s === 409, r.s);
+    /* una persona con CUIL/CUIT puede ser consumidor final: Factura B con su DNI */
+    await call('PATCH', '/api/doc/pagos/' + mes + '-s01', { data: { items: {
+      p10: { c: 'cA', concepto: 'otro', monto: 3000, fecha: hoy, hora: '15:00', recibo: 'R-10', metodo: 'efectivo' },
+      p11: { c: 'cA', concepto: 'otro', monto: 3000, fecha: hoy, hora: '15:10', recibo: 'R-11', metodo: 'efectivo' },
+    } } }, A);
+    r = await em(0, { recibo: 'R-10', docNro: '27301753735', condIva: 5, tipo: 1 }, O);
+    t('con el CUIL de una persona se factura a consumidor final: Factura B con su DNI', r.s === 200 && r.j.fe.tipo === 6 && r.j.fe.docTipo === 96 && r.j.fe.docNro === '30175373' && r.j.fe.condIva === 5, r);
+    const pcf = log.fe.filter(x => x.name === 'FECAESolicitar').pop().b;
+    t('ARCA recibe DNI 30175373 como documento y condición 5 (consumidor final)', pcf.includes('<ar:DocTipo>96</ar:DocTipo>') && pcf.includes('<ar:DocNro>30175373</ar:DocNro>') && pcf.includes('<ar:CondicionIVAReceptorId>5<'), pcf);
+    r = await em(0, { recibo: 'R-11', docNro: '30676296448', condIva: 5 }, O);
+    t('un CUIT de empresa no puede ser consumidor final', r.s === 400 && /consumidor final/.test(JSON.stringify(r.j)), r);
+    r = await em(0, { recibo: 'R-11', docNro: '27301753736', condIva: 5 }, O);
+    t('ni un CUIL con el dígito verificador mal', r.s === 400, r);
     /* los clientes no pueden fabricar facturas */
     r = await call('PATCH', '/api/doc/pagos/' + mes + '-s01', { data: { items: { p9: { c: 'cA', concepto: 'otro', monto: 100, fecha: hoy, hora: '14:00', recibo: 'R-9', metodo: 'efectivo', fe: { cae: '70000000000001', nro: 99 } } } } }, A);
     t('nadie puede cargar una factura a mano en un pago nuevo', r.s === 403, r.s);
