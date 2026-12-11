@@ -1968,7 +1968,14 @@ export class YapurDB extends DurableObject {
       let docNro = String(b.docNro != null ? b.docNro : (cli.dni || '')).replace(/\D/g, ''), docTipo = 99, condIva = 5;
       if (docNro.length === 11) docTipo = 80; else if (docNro.length >= 7 && docNro.length <= 8) docTipo = 96; else docNro = '0';
       if (nc) { docTipo = orig.docTipo; docNro = String(orig.docNro); condIva = orig.condIva; }
-      else if (docTipo === 80) condIva = [1, 4, 6, 7].includes(Number(b.condIva)) ? Number(b.condIva) : 1;
+      else if (docTipo === 80) {
+        /* una persona con CUIL/CUIT puede ser consumidor final: sale Factura B con su DNI (el que lleva adentro el CUIL) */
+        if (Number(b.condIva) === 5) {
+          const dni = ARCA.dniDeCuil(docNro);
+          if (!dni) throw httpErr(400, 'Con ese CUIT no se puede facturar a consumidor final (solo personas): elegí otra condición frente al IVA.');
+          docTipo = 96; docNro = dni; condIva = 5;
+        } else condIva = [1, 4, 6, 7].includes(Number(b.condIva)) ? Number(b.condIva) : 1;
+      }
       const nombre = nc ? orig.nombre : String(b.nombre || cli.nombre || 'Consumidor final').trim().slice(0, 100);
       const tipo = nc ? (orig.tipo === 1 ? 3 : 8) : (Number(b.tipo) === 1 && docTipo === 80 && [1, 6].includes(condIva) ? 1 : 6);
       const hoy = arTime(Date.now()).fecha;
@@ -2470,7 +2477,14 @@ export class YapurDB extends DurableObject {
       let docNro = String(b.docNro || '').replace(/\D/g, ''), docTipo = 99, condIva = 5;
       if (docNro.length === 11) docTipo = 80; else if (docNro.length >= 7 && docNro.length <= 8) docTipo = 96; else docNro = '0';
       if (nc) { docTipo = orig.fe.docTipo; docNro = String(orig.fe.docNro); condIva = orig.fe.condIva; }
-      else if (docTipo === 80) condIva = [1, 4, 6, 7].includes(Number(b.condIva)) ? Number(b.condIva) : 1;
+      else if (docTipo === 80) {
+        /* una persona con CUIL/CUIT puede ser consumidor final: sale Factura B con su DNI (el que lleva adentro el CUIL) */
+        if (Number(b.condIva) === 5) {
+          const dni = ARCA.dniDeCuil(docNro);
+          if (!dni) throw httpErr(400, 'Con ese CUIT no se puede facturar a consumidor final (solo personas): elegí otra condición frente al IVA.');
+          docTipo = 96; docNro = dni; condIva = 5;
+        } else condIva = [1, 4, 6, 7].includes(Number(b.condIva)) ? Number(b.condIva) : 1;
+      }
       const nombre = nc ? orig.fe.nombre : String(b.nombre || 'Consumidor final').replace(/[<>]/g, '').trim().slice(0, 100) || 'Consumidor final';
       const tipo = nc ? (orig.fe.tipo === 1 ? 3 : 8) : (Number(b.tipo) === 1 && docTipo === 80 && [1, 6].includes(condIva) ? 1 : 6);
       const CV = { contado: 'Contado', transferencia: 'Transferencia Bancaria', debito: 'Tarjeta de Débito', credito: 'Tarjeta de Crédito' };
