@@ -1654,6 +1654,19 @@ function clienteLineaHTML(c){
   const row=e=>`<li class="tl-${e.tipo}"><span class="tl-f">${esc(dmy(e.f))}</span><span class="tl-t">${esc(e.txt)}${e.extra?` <span class="chip">${esc(e.extra)}</span>`:''}</span></li>`;
   return `<details class="linea"><summary><b>Historial del cliente</b> <span class="small muted">${ev.length} ${ev.length===1?'movimiento':'movimientos'}</span></summary><ul class="tl">${ev.slice(0,60).map(row).join('')}</ul>${ev.length>60?`<div class="hint">Se muestran los 60 más nuevos.</div>`:''}</details>`;
 }
+/* pasa a Activo a un cliente «Por instalar» que ya está instalado: igual que cuando se cierra su instalación (alta hoy, empieza a pagar el mes que viene) */
+async function activarInstalado(id){
+  const c=S.clientes.get(id);if(!c||c.estado!=='pendiente')return;
+  if(!can('editarClientes'))return toast('Tu perfil no puede cambiar el estado de los clientes','bad');
+  const hoy=todayStr(),sig=addMonths(curMonth(),1),desde=typeof c.desde==='string'&&/^\d{4}-\d{2}$/.test(c.desde)&&c.desde>sig?c.desde:sig;
+  if(!await askConfirm(`${c.nombre} pasa a Activo y empieza a pagar desde ${monthLabel(desde)}. El mes en que se instaló no se le cobra.`,'Activar'))return;
+  try{
+    const patch={estado:'activo',corteMora:null,alta:hoy,desde,hist:(Array.isArray(c.hist)?c.hist:[]).concat([{f:hoy,t:'activacion'}]).slice(-80)};
+    await saveClient(c,patch);
+    S.clientes.set(c.id,Object.assign({},c,patch,{mod:Date.now()}));dataChanged('clientes');
+    toast(c.nombre+' pasó a Activo');closeModal();openClient(c.id);
+  }catch(err){dbError(err);}
+}
 function openClient(id){
   const c=S.clientes.get(id);if(!c||!clientVisible(c)){toast('No se encontró el cliente','bad');return;}
   const pl=planVis(c),b=billing(c);
@@ -1663,11 +1676,15 @@ function openClient(id){
   const cl=can('cobrar')||can('caja')?cutLine(c):null;
   const owes=b.aplica&&b.periods.some(p=>p.per<=todayStr().slice(0,7)&&p.rest>0);
   const ords=[...S.ordenes.values()].filter(o=>o.clientId===c.id).sort((a,b2)=>(b2.creado||'').localeCompare(a.creado||'')).slice(0,4);
+  /* «Por instalar» pero ya instalado: la orden de instalación está hecha, o ya tiene IP, equipo y caja cargados */
+  const instHecha=[...S.ordenes.values()].some(o=>o.clientId===c.id&&o.tipo==='instalacion'&&o.estado==='hecha');
+  const sugActivar=can('editarClientes')&&c.estado==='pendiente'&&(instHecha||!!(c.ip&&c.equipo&&c.nap));
   const html=`
     <div class="head-row"><div>${estChip(c)} ${billChip(c)}</div>
       <div class="actions start">${c.tel&&can('telefono')?`<a class="btn small primary" target="_blank" rel="noopener" data-wa-msg href="${waChat(c.tel,msgCliente(c))}">Mensaje por WhatsApp</a>${S.tecId?'':`<a class="btn small" target="_blank" rel="noopener" data-wa-pres href="${waChat(c.tel,msgPresentacion(c))}">Presentarme</a>`}`:''}${can('editarClientes')||can('ubicacion')?`<button class="btn small" type="button" data-act="editar">${can('editarClientes')?'Editar':puedeCompletar(c)?'Cargar datos del abonado':'Editar datos técnicos'}</button>`:''}</div></div>
     <h2 style="overflow-wrap:anywhere">${esc(c.nombre)}${c.codigo?` <span class="muted mono small">#${esc(c.codigo)}</span>`:''}</h2>
     ${cl?`<div class="notice ${cl.cls}">${esc(cl.txt)}</div>`:''}
+    ${sugActivar?`<div class="notice warn"><b>Figura «Por instalar», pero ya parece instalado.</b> ${instHecha?'Su orden de instalación está hecha y nadie lo pasó a Activo (el sistema lo hace solo desde el 9/12; los que se cerraron antes quedaron así).':'Tiene IP, equipo y caja cargados. Pasa a Activo solo cuando el técnico cierra su orden de instalación; si ya está funcionando, activalo desde acá.'}<div class="actions start" style="margin-top:8px"><button class="btn small primary" type="button" data-act="activar-inst">Activar y cobrar desde ${esc(monthLabel(addMonths(curMonth(),1)))}</button></div></div>`:''}
     ${b.sinCargo&&(can('cobrar')||can('caja')||can('precios'))?`<div class="notice info"><b>Servicio sin cargo${c.sinCargoMotivo&&isAdmin()?': '+esc(c.sinCargoMotivo):''}.</b> No genera deuda y nunca se corta por falta de pago.</div>`:''}
     ${bajaBlock(c)}
     ${deudaAntBlock(c)}
@@ -1698,6 +1715,7 @@ function openClient(id){
       else if(a.dataset.act==='nap')openRed(c.nap);
       else if(a.dataset.act==='mover-nap')openMoverNap(c.id,c.nap);
       else if(a.dataset.act==='cobrar')openCobro(c.id);
+      else if(a.dataset.act==='activar-inst')activarInstalado(c.id);
       else if(a.dataset.act==='cobrar-saldo')openCobro(c.id,'instalacion');
       else if(a.dataset.act==='cobrar-da')openCobro(c.id,'deuda_anterior');
       else if(a.dataset.act==='pagar-deuda')openPagarDeuda(c.id);
@@ -9994,7 +10012,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='80ec509ec5';
+const BUILD='041bc76252';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
