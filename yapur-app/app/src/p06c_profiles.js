@@ -1,7 +1,7 @@
 /* ===== ajustes y usuarios del equipo (solo administrador) ===== */
 async function saveAjustes(patch){
   const next=Object.assign({},S.ajustes,patch);
-  await S.db.doc('ajustes/general').set({empresa:next.empresa,diaVenc:next.diaVenc||10,ciclos:next.ciclos||null,feriados:Array.isArray(next.feriados)?next.feriados:null,servicios:Array.isArray(next.servicios)?next.servicios:null,promesaMax:Number(next.promesaMax)||10,recibo:next.recibo&&typeof next.recibo==='object'?next.recibo:null,precioInstalacion:precioFijo('instalacion',next),precioReinstalacion:precioFijo('reinstalacion',next),waAuto:next.waAuto!==false});
+  await S.db.doc('ajustes/general').set({empresa:next.empresa,diaVenc:next.diaVenc||10,ciclos:next.ciclos||null,feriados:Array.isArray(next.feriados)?next.feriados:null,servicios:Array.isArray(next.servicios)?next.servicios:null,promesaMax:Number(next.promesaMax)||10,recibo:next.recibo&&typeof next.recibo==='object'?next.recibo:null,precioInstalacion:precioFijo('instalacion',next),precioReinstalacion:precioFijo('reinstalacion',next),waAuto:next.waAuto!==false,redOcultas:next.redOcultas&&typeof next.redOcultas==='object'&&Object.keys(next.redOcultas).length?next.redOcultas:null});
 }
 function permsBoxHTML(base,cur){
   const defs=PERM_DEF[base];let g='',html='';

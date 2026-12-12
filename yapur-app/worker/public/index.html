@@ -4749,7 +4749,7 @@ VIEWS.planes={
 /* ===== ajustes y usuarios del equipo (solo administrador) ===== */
 async function saveAjustes(patch){
   const next=Object.assign({},S.ajustes,patch);
-  await S.db.doc('ajustes/general').set({empresa:next.empresa,diaVenc:next.diaVenc||10,ciclos:next.ciclos||null,feriados:Array.isArray(next.feriados)?next.feriados:null,servicios:Array.isArray(next.servicios)?next.servicios:null,promesaMax:Number(next.promesaMax)||10,recibo:next.recibo&&typeof next.recibo==='object'?next.recibo:null,precioInstalacion:precioFijo('instalacion',next),precioReinstalacion:precioFijo('reinstalacion',next),waAuto:next.waAuto!==false});
+  await S.db.doc('ajustes/general').set({empresa:next.empresa,diaVenc:next.diaVenc||10,ciclos:next.ciclos||null,feriados:Array.isArray(next.feriados)?next.feriados:null,servicios:Array.isArray(next.servicios)?next.servicios:null,promesaMax:Number(next.promesaMax)||10,recibo:next.recibo&&typeof next.recibo==='object'?next.recibo:null,precioInstalacion:precioFijo('instalacion',next),precioReinstalacion:precioFijo('reinstalacion',next),waAuto:next.waAuto!==false,redOcultas:next.redOcultas&&typeof next.redOcultas==='object'&&Object.keys(next.redOcultas).length?next.redOcultas:null});
 }
 function permsBoxHTML(base,cur){
   const defs=PERM_DEF[base];let g='',html='';
@@ -9687,6 +9687,8 @@ function consArea(serie,col,alto,unidad){   /* área de los totales por día (GB
    o decir de qué ficha es (la ficha se queda con la IP). Lo que no es un cliente (un enlace de la red) se puede ocultar en este equipo. */
 const CN_IGN_KEY='yapur_cn_ocultas';
 const cnOcultas=()=>{try{const l=JSON.parse(localStorage.getItem(CN_IGN_KEY)||'[]');return new Set(Array.isArray(l)?l:[]);}catch(e){return new Set();}};
+/* conexiones que NO son clientes (un servidor, un enlace…): las anota el administrador para todos los equipos, con qué son (ajustes.redOcultas = {ip:{n,nota}}) */
+const cnRed=()=>S.ajustes&&S.ajustes.redOcultas&&typeof S.ajustes.redOcultas==='object'?S.ajustes.redOcultas:{};
 const cnOcultar=(ip,si)=>{try{const s=cnOcultas();si?s.add(ip):s.delete(ip);localStorage.setItem(CN_IGN_KEY,JSON.stringify([...s]));}catch(e){}};
 const cnPuedeEditar=()=>can('editarClientes');
 /* «Municipalidad Dante-378» / «MUNICIPALIDAD DANTE» → «Municipalidad Dante» */
@@ -9695,7 +9697,7 @@ function cnNombreLimpio(n){
   if(t&&t===t.toUpperCase())t=t.toLowerCase().replace(/(^|\s)(\S)/g,(m,a,b)=>a+b.toUpperCase());
   return t;
 }
-const cnTecDe=ip=>/^192\.168\.100\./.test(ip)?'wireless':/^10\.20\./.test(ip)?'fibra':'';
+const cnTecDe=ip=>/^192\.168\.10[0-3]\./.test(ip)?'wireless':/^10\.20\./.test(ip)?'fibra':'';
 const CN_POCO=new Set(['esuco','municipalidad','municipal','posta','casa','libre','nuevo','oficina','dpto','depto','del','las','los','con','sin']);
 function cnEdit(a,b){   /* distancia de edición, cortando si ya pasó de 2 */
   if(Math.abs(a.length-b.length)>2)return 3;
@@ -9721,10 +9723,36 @@ function cnParecidas(nombre,conIp){   /* fichas SIN IP (o, con conIp, las que ya
   return out.sort((x,y)=>y.pts-x.pts).slice(0,conIp?2:3).map(x=>x.c);
 }
 function cnSinCliente(f){return f.filter(x=>!x.c&&x.ip).sort((a,b)=>b.bi-a.bi);}
+/* colas viejas: IP que una ficha tuvo antes de migrar (antena ↔ fibra) y que ya no usa; la cola sigue en el router hasta que alguien la borre */
+function cnMapaViejas(){
+  const m=new Map();
+  for(const c of S.clientes.values()){
+    if(c.estado==='baja'||!Array.isArray(c.migraciones))continue;
+    const act=new Set(ipsDe(c));
+    for(const g of c.migraciones)for(const ip of String(g&&g.ipAnt||'').split(/[\s,;\/]+/).filter(Boolean))if(!act.has(ip)&&!m.has(ip))m.set(ip,c);
+  }
+  return m;
+}
 function cnHtml(f){
-  const lista=cnSinCliente(f);if(!lista.length)return '';
-  const ocu=cnOcultas(),ver=lista.filter(x=>!ocu.has(x.ip)),tapadas=lista.length-ver.length;
-  if(!ver.length&&!tapadas)return '';
+  const todas=cnSinCliente(f),mv=cnMapaViejas();
+  return cnHtmlSin(todas.filter(x=>!mv.has(x.ip)))+cnHtmlViejas(todas.filter(x=>mv.has(x.ip)),mv);
+}
+function cnHtmlViejas(lista,mv){
+  if(!lista.length)return '';
+  const fila=x=>{const c=mv.get(x.ip);
+    return `<div class="cn-sc" data-ip="${esc(x.ip)}" style="padding:10px 0;border-top:1px solid var(--line)">
+      <div class="between"><div style="min-width:0"><b>${esc(cnNombreLimpio(x.n)||x.n)}</b><div class="small muted"><span class="mono">${esc(x.ip)}</span> · ${x.bi<1e9?'casi sin uso':'baja '+fmtB(x.bi/Math.max(1,x.dias))+' al día (promedio de la semana)'}</div>
+      <div class="small">Ahora: <b>${esc(c.nombre)}</b> (<span class="mono">${esc(ipsDe(c).join(', ')||'—')}</span>)</div></div>
+      <button class="btn small ghost" type="button" data-sc="ficha" data-cid="${esc(c.id)}">Ver ficha</button></div></div>`;};
+  return `<div class="card" id="cn-cv-card"><details><summary style="cursor:pointer"><b>${lista.length} ${lista.length===1?'cola vieja de un cliente que ya migró':'colas viejas de clientes que ya migraron'}</b></summary>
+    <p class="small muted" style="margin:6px 0 0">Esa gente ya tiene su IP nueva en la ficha; estas colas quedaron en el router. Cuando quieras, borralas ahí (la app no toca el router).</p>
+    <div>${lista.map(fila).join('')}</div></details></div>`;
+}
+function cnHtmlSin(lista){
+  if(!lista.length)return '';
+  const ocu=cnOcultas(),red=cnRed(),delaRed=lista.filter(x=>x.ip in red),resto=lista.filter(x=>!(x.ip in red));
+  const ver=resto.filter(x=>!ocu.has(x.ip)),tapadas=resto.length-ver.length;
+  if(!ver.length&&!tapadas&&!delaRed.length)return '';
   const edit=cnPuedeEditar(),conTrafico=ver.filter(x=>x.bi>=1e9).length;
   const fila=x=>{
     const sug=edit?cnParecidas(x.n):[],yaTiene=edit?cnParecidas(x.n,true):[],poco=x.bi<1e9;
@@ -9737,10 +9765,30 @@ function cnHtml(f){
         <button class="btn small ghost" type="button" data-sc="otra">Es otra ficha…</button>
         <button class="btn small ghost" type="button" data-sc="ocultar">No es un cliente</button></div>`:''}</div>`;
   };
-  return `<div class="card" id="cn-sc-card"><details${ver.length&&ver.length<=12?' open':''}><summary style="cursor:pointer"><b>${ver.length} ${ver.length===1?'conexión del router sin cliente':'conexiones del router sin cliente'}</b> <span class="small muted">${conTrafico} con tráfico</span></summary>
+  const redHtml=delaRed.length?`<div style="${ver.length||tapadas?'margin-top:10px;padding-top:6px;border-top:1px solid var(--line)':''}"><div class="small muted"><b>Equipos de la red (no son clientes)</b></div>${delaRed.map(x=>{const r=red[x.ip]||{};return `<div class="cn-sc between" data-ip="${esc(x.ip)}" style="padding:6px 0"><div class="small" style="min-width:0"><b>${esc(r.n||cnNombreLimpio(x.n)||x.n)}</b> · <span class="mono">${esc(x.ip)}</span>${r.nota?' · '+esc(r.nota):''}</div>${isAdmin()?'<button class="btn small ghost" type="button" data-sc="red-quitar">Volver a mostrar</button>':''}</div>`;}).join('')}</div>`:'';
+  return `<div class="card" id="cn-sc-card">${ver.length||tapadas?`<details${ver.length&&ver.length<=12?' open':''}><summary style="cursor:pointer"><b>${ver.length} ${ver.length===1?'conexión del router sin cliente':'conexiones del router sin cliente'}</b> <span class="small muted">${conTrafico} con tráfico</span></summary>
     <p class="small muted" style="margin:6px 0 0">Consumen internet pero no hay ninguna ficha con su IP. Cargalas como clientes o decí de qué ficha son.</p>
     <div>${ver.map(fila).join('')}</div>
-    ${tapadas?`<p class="small muted" style="margin:8px 0 0">${tapadas} ${tapadas===1?'oculta':'ocultas'} en este equipo. <a href="#" data-sc="mostrar">Mostrarlas</a></p>`:''}</details></div>`;
+    ${tapadas?`<p class="small muted" style="margin:8px 0 0">${tapadas} ${tapadas===1?'oculta':'ocultas'} en este equipo. <a href="#" data-sc="mostrar">Mostrarlas</a></p>`:''}
+</details>`:''}${redHtml}</div>`;
+}
+/* «No es un cliente»: el administrador lo anota para todos (y puede decir qué es, por ejemplo «Servidor Multimedia»); quien no es administrador lo oculta solo en su equipo */
+function cnAbrirRed(x){
+  const nom=(cnNombreLimpio(x.n)||x.n).slice(0,60);
+  openModal({title:'No es un cliente',html:`<div class="stack">
+    <p class="hint">«${esc(nom)}» (<span class="mono">${esc(x.ip)}</span>) deja de figurar como conexión sin cliente en todos los equipos. Podés volver a mostrarla cuando quieras.</p>
+    <div class="field"><label for="cn-red-nota">¿Qué es? (opcional)</label><input id="cn-red-nota" maxlength="80" autocomplete="off" placeholder="Servidor Multimedia, enlace, router…"></div>
+    <div class="actions start"><button class="btn primary" type="button" id="cn-red-ok">Guardar</button><button class="btn ghost" type="button" data-close>Cancelar</button></div></div>`,
+    onMount(el){$('#cn-red-ok',el).addEventListener('click',()=>{const nota=$('#cn-red-nota',el).value.trim().slice(0,80);closeModal();cnRedGuardar(x.ip,{n:nom,nota});});}});
+}
+async function cnRedGuardar(ip,v){
+  try{
+    const r=Object.assign({},cnRed());if(v)r[ip]=v;else delete r[ip];
+    await saveAjustes({redOcultas:Object.keys(r).length?r:null});
+    S.ajustes=Object.assign({},S.ajustes,{redOcultas:Object.keys(r).length?r:null});
+    if(VIEWS.consumo&&VIEWS.consumo.pintar)VIEWS.consumo.pintar();
+    toast(v?'Listo: ya no figura como cliente en ningún equipo':'Vuelve a figurar en la lista');
+  }catch(err){dbError(err);}
 }
 async function cnPonerIp(c,ip,nombreRouter){
   if(!cnPuedeEditar())return toast('Tu perfil no puede editar clientes','bad');
@@ -9772,21 +9820,36 @@ async function cnSumarIp(c,ip){
     toast(c.nombre+' ahora tiene '+patch.ip);
   }catch(err){dbError(err);}
 }
+/* la conexión es la cola vieja de un cliente que ya migró: se anota en su historial de migraciones (IP de antes y de ahora) y esa cola deja de figurar como «sin cliente» */
+async function cnAnotarMigracion(c,x,t){
+  if(!cnPuedeEditar())return toast('Tu perfil no puede editar clientes','bad');
+  try{
+    const mig={f:todayStr(),ts:Date.now(),de:t.de,a:t.a,ipAnt:x.ip,ip:ipsDe(c).join(', ').slice(0,80),obs:'Anotada desde las conexiones del router sin cliente'};
+    const patch={migraciones:(Array.isArray(c.migraciones)?c.migraciones:[]).concat([mig])};if(!c.tec)patch.tec=t.a;
+    await saveClient(c,patch);
+    S.clientes.set(c.id,Object.assign({},c,patch,{mod:Date.now()}));dataChanged('clientes');
+    toast('Listo: la cola '+x.ip+' quedó como la vieja de '+c.nombre);
+  }catch(err){dbError(err);}
+}
 /* una conexión del router que se parece a una ficha que ya tiene IP: se ve la ficha (plan, domicilio, si pagó) y se decide sin volver a cargar nada */
 function cnAbrirMismo(x,c){
   const pl=c.planId?S.planes.get(c.planId):null,ips=ipsDe(c),nom=cnNombreLimpio(x.n)||x.n;
   const dato=[pl?pl.nombre:'',c.dir||'',c.tel||'',c.estado==='suspendido'?'Suspendido':''].filter(Boolean).map(esc).join(' · ');
+  /* la IP de la conexión es de otra tecnología que la de la ficha (antena ↔ fibra): es la cola que dejó al migrar */
+  const tV=cnTecDe(x.ip),tN=cnTecDe(ips[0]||''),tMig=tV&&tN&&tV!==tN?{de:tV,a:tN}:null;
   openModal({title:'Ya es cliente: '+c.nombre,html:`<div class="stack">
     <p class="hint">La conexión «${esc(nom)}» (<span class="mono">${esc(x.ip)}</span>) se parece a esta ficha, que ya tiene otra IP.</p>
     <div class="card flat"><div class="between"><b>${esc(c.nombre)}</b>${cnPagoChip(c)}</div>
       ${dato?`<div class="small muted">${dato}</div>`:''}
       <div class="small">IP de la ficha: <span class="mono">${esc(ips.join(', ')||'—')}</span></div></div>
     <div class="actions start" style="flex-wrap:wrap;gap:6px">
-      <button class="btn primary" type="button" id="cn-mm-suma">Es el mismo: sumar ${esc(x.ip)}</button>
+      ${tMig?`<button class="btn primary" type="button" id="cn-mm-mig">Ya pasó a ${tMig.a==='fibra'?'fibra':'antena'}: es su cola vieja</button>`:''}
+      <button class="btn${tMig?'':' primary'}" type="button" id="cn-mm-suma">Es el mismo: sumar ${esc(x.ip)}</button>
       <button class="btn" type="button" id="cn-mm-cambia">Cambiarle la IP por ${esc(x.ip)}</button>
       <button class="btn ghost" type="button" id="cn-mm-ficha">Abrir la ficha</button>
       <button class="btn ghost" type="button" data-close>Cancelar</button></div></div>`,
     onMount(el){
+      const mg=$('#cn-mm-mig',el);if(mg)mg.addEventListener('click',()=>{closeModal();cnAnotarMigracion(c,x,tMig);});
       $('#cn-mm-suma',el).addEventListener('click',()=>{closeModal();cnSumarIp(c,x.ip);});
       $('#cn-mm-cambia',el).addEventListener('click',()=>{closeModal();cnPonerIp(c,x.ip,x.n);});
       $('#cn-mm-ficha',el).addEventListener('click',()=>{closeModal();openClient(c.id);});
@@ -9894,8 +9957,7 @@ VIEWS.consumo={
     box.innerHTML=consHtml(CONS.d);
     const q=$('#cn-q',box);if(q){q.addEventListener('input',()=>{CONS.q=q.value;this.pintar();});if(foco){q.focus();q.setSelectionRange(pos,pos);}}
     const o=$('#cn-ord',box);if(o)o.addEventListener('change',()=>{CONS.orden=o.value;this.pintar();});
-    const sc=$('#cn-sc-card',box);
-    if(sc)sc.addEventListener('click',e=>{
+    $$('#cn-sc-card,#cn-cv-card',box).forEach(sc=>sc.addEventListener('click',e=>{
       const b=e.target.closest('[data-sc]');if(!b)return;e.preventDefault();
       const row=b.closest('.cn-sc'),ip=row&&row.dataset.ip,x=ip&&CONS.d.clientes.find(y=>y.ip===ip),acc=b.dataset.sc;
       if(acc==='mostrar'){try{localStorage.removeItem(CN_IGN_KEY);}catch(err){}this.pintar();return;}
@@ -9904,8 +9966,10 @@ VIEWS.consumo={
       else if(acc==='pone'){const c=S.clientes.get(b.dataset.cid);if(c)cnPonerIp(c,x.ip,x.n);}
       else if(acc==='mismo'){const c=S.clientes.get(b.dataset.cid);if(c)cnAbrirMismo(x,c);}
       else if(acc==='otra')cnAbrirOtra(x);
-      else if(acc==='ocultar'){cnOcultar(x.ip,true);this.pintar();toast('Oculta en este equipo');}
-    });
+      else if(acc==='ficha'){const c=S.clientes.get(b.dataset.cid);if(c)openClient(c.id);}
+      else if(acc==='ocultar'){if(isAdmin())cnAbrirRed(x);else{cnOcultar(x.ip,true);this.pintar();toast('Oculta en este equipo');}}
+      else if(acc==='red-quitar')cnRedGuardar(x.ip,null);
+    }));
     $$('.cn-row',box).forEach(r=>r.addEventListener('click',()=>{const f=CONS.d.clientes.find(x=>x.k===r.dataset.k);if(f){const fl=consFilas(CONS.d).find(x=>x.k===f.k)||{};consDetalle(f.k,(consClienteDe(f)||{}).nombre||f.n,fl.mb);}}));
   }
 };
@@ -10019,7 +10083,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='17f2de60e7';
+const BUILD='6f6209dbab';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
