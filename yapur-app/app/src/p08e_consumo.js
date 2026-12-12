@@ -94,6 +94,8 @@ function cnMapaViejas(){
     const act=new Set(ipsDe(c));
     for(const g of c.migraciones)for(const ip of String(g&&g.ipAnt||'').split(/[\s,;\/]+/).filter(Boolean))if(!act.has(ip)&&!m.has(ip))m.set(ip,c);
   }
+  /* cambió de nodo sin cambiar de tecnología (antena → antena): lo anota el administrador en los ajustes compartidos, con el id de la ficha */
+  for(const [ip,r] of Object.entries(cnRed())){const c=r&&r.cid?S.clientes.get(r.cid):null;if(c&&c.estado!=='baja'&&!m.has(ip)&&!ipsDe(c).includes(ip))m.set(ip,c);}
   return m;
 }
 function cnHtml(f){
@@ -106,9 +108,9 @@ function cnHtmlViejas(lista,mv){
     return `<div class="cn-sc" data-ip="${esc(x.ip)}" style="padding:10px 0;border-top:1px solid var(--line)">
       <div class="between"><div style="min-width:0"><b>${esc(cnNombreLimpio(x.n)||x.n)}</b><div class="small muted"><span class="mono">${esc(x.ip)}</span> · ${x.bi<1e9?'casi sin uso':'baja '+fmtB(x.bi/Math.max(1,x.dias))+' al día (promedio de la semana)'}</div>
       <div class="small">Ahora: <b>${esc(c.nombre)}</b> (<span class="mono">${esc(ipsDe(c).join(', ')||'—')}</span>)</div></div>
-      <button class="btn small ghost" type="button" data-sc="ficha" data-cid="${esc(c.id)}">Ver ficha</button></div></div>`;};
-  return `<div class="card" id="cn-cv-card"><details><summary style="cursor:pointer"><b>${lista.length} ${lista.length===1?'cola vieja de un cliente que ya migró':'colas viejas de clientes que ya migraron'}</b></summary>
-    <p class="small muted" style="margin:6px 0 0">Esa gente ya tiene su IP nueva en la ficha; estas colas quedaron en el router. Cuando quieras, borralas ahí (la app no toca el router).</p>
+      <div class="actions start" style="gap:6px;flex-wrap:wrap"><button class="btn small ghost" type="button" data-sc="ficha" data-cid="${esc(c.id)}">Ver ficha</button>${isAdmin()&&x.ip in cnRed()?'<button class="btn small ghost" type="button" data-sc="red-quitar">Volver a mostrar</button>':''}</div></div></div>`;};
+  return `<div class="card" id="cn-cv-card"><details><summary style="cursor:pointer"><b>${lista.length} ${lista.length===1?'cola vieja de un cliente que ya migró o cambió de nodo':'colas viejas de clientes que ya migraron o cambiaron de nodo'}</b></summary>
+    <p class="small muted" style="margin:6px 0 0">Esa gente ya tiene su IP nueva en la ficha (pasó a fibra o a otro nodo); estas colas quedaron en el router. Cuando quieras, borralas ahí (la app no toca el router).</p>
     <div>${lista.map(fila).join('')}</div></details></div>`;
 }
 function cnHtmlSin(lista){
@@ -144,13 +146,13 @@ function cnAbrirRed(x){
     <div class="actions start"><button class="btn primary" type="button" id="cn-red-ok">Guardar</button><button class="btn ghost" type="button" data-close>Cancelar</button></div></div>`,
     onMount(el){$('#cn-red-ok',el).addEventListener('click',()=>{const nota=$('#cn-red-nota',el).value.trim().slice(0,80);closeModal();cnRedGuardar(x.ip,{n:nom,nota});});}});
 }
-async function cnRedGuardar(ip,v){
+async function cnRedGuardar(ip,v,msg){
   try{
     const r=Object.assign({},cnRed());if(v)r[ip]=v;else delete r[ip];
     await saveAjustes({redOcultas:Object.keys(r).length?r:null});
     S.ajustes=Object.assign({},S.ajustes,{redOcultas:Object.keys(r).length?r:null});
     if(VIEWS.consumo&&VIEWS.consumo.pintar)VIEWS.consumo.pintar();
-    toast(v?'Listo: ya no figura como cliente en ningún equipo':'Vuelve a figurar en la lista');
+    toast(v?(msg||'Listo: ya no figura como cliente en ningún equipo'):'Vuelve a figurar en la lista');
   }catch(err){dbError(err);}
 }
 async function cnPonerIp(c,ip,nombreRouter){
@@ -200,6 +202,8 @@ function cnAbrirMismo(x,c){
   const dato=[pl?pl.nombre:'',c.dir||'',c.tel||'',c.estado==='suspendido'?'Suspendido':''].filter(Boolean).map(esc).join(' · ');
   /* la IP de la conexión es de otra tecnología que la de la ficha (antena ↔ fibra): es la cola que dejó al migrar */
   const tV=cnTecDe(x.ip),tN=cnTecDe(ips[0]||''),tMig=tV&&tN&&tV!==tN?{de:tV,a:tN}:null;
+  /* misma tecnología y la ficha ya tiene otra IP: puede ser que se mudó o cambió de nodo y esta IP quedó libre (solo el administrador, se guarda en los ajustes) */
+  const nodo=!tMig&&isAdmin()&&ips.length>0&&!ips.includes(x.ip),poco=x.bi<1e9;
   openModal({title:'Ya es cliente: '+c.nombre,html:`<div class="stack">
     <p class="hint">La conexión «${esc(nom)}» (<span class="mono">${esc(x.ip)}</span>) se parece a esta ficha, que ya tiene otra IP.</p>
     <div class="card flat"><div class="between"><b>${esc(c.nombre)}</b>${cnPagoChip(c)}</div>
@@ -207,12 +211,15 @@ function cnAbrirMismo(x,c){
       <div class="small">IP de la ficha: <span class="mono">${esc(ips.join(', ')||'—')}</span></div></div>
     <div class="actions start" style="flex-wrap:wrap;gap:6px">
       ${tMig?`<button class="btn primary" type="button" id="cn-mm-mig">Ya pasó a ${tMig.a==='fibra'?'fibra':'antena'}: es su cola vieja</button>`:''}
-      <button class="btn${tMig?'':' primary'}" type="button" id="cn-mm-suma">Es el mismo: sumar ${esc(x.ip)}</button>
+      ${nodo&&poco?'<button class="btn primary" type="button" id="cn-mm-vieja">Cambió de nodo: es su cola vieja</button>':''}
+      <button class="btn${tMig||(nodo&&poco)?'':' primary'}" type="button" id="cn-mm-suma">Es el mismo: sumar ${esc(x.ip)}</button>
+      ${nodo&&!poco?'<button class="btn" type="button" id="cn-mm-vieja">Cambió de nodo: es su cola vieja</button>':''}
       <button class="btn" type="button" id="cn-mm-cambia">Cambiarle la IP por ${esc(x.ip)}</button>
       <button class="btn ghost" type="button" id="cn-mm-ficha">Abrir la ficha</button>
       <button class="btn ghost" type="button" data-close>Cancelar</button></div></div>`,
     onMount(el){
       const mg=$('#cn-mm-mig',el);if(mg)mg.addEventListener('click',()=>{closeModal();cnAnotarMigracion(c,x,tMig);});
+      const vj=$('#cn-mm-vieja',el);if(vj)vj.addEventListener('click',()=>{closeModal();cnRedGuardar(x.ip,{n:nom.slice(0,60),nota:'Cola vieja de '+c.nombre.slice(0,50),cid:c.id},'Listo: la cola '+x.ip+' quedó como la vieja de '+c.nombre);});
       $('#cn-mm-suma',el).addEventListener('click',()=>{closeModal();cnSumarIp(c,x.ip);});
       $('#cn-mm-cambia',el).addEventListener('click',()=>{closeModal();cnPonerIp(c,x.ip,x.n);});
       $('#cn-mm-ficha',el).addEventListener('click',()=>{closeModal();openClient(c.id);});

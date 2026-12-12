@@ -73,10 +73,10 @@ async def main():
         check('se guardó en el servidor para todos los equipos', await pg.evaluate("S.ajustes.redOcultas && S.ajustes.redOcultas['172.16.10.2'] && S.ajustes.redOcultas['172.16.10.2'].nota") == 'Servidor Multimedia')
         await pg.screenshot(path='/tmp/shots/s5_equipos_red.png')
         # clientes que ya tienen ficha con OTRA IP (pasaron de antena a fibra): la cola vieja del router no es un cliente nuevo
-        for k, v in {'g': {'nombre': 'Landriel Daniel', 'ip': '10.20.47.47'}, 'h': {'nombre': 'Castillo Roberto Alfredo', 'ip': '10.20.47.44'}, 'k': {'nombre': 'Mauro Chazarreta', 'ip': '10.20.41.37', 'tec': 'fibra'}}.items():
+        for k, v in {'g': {'nombre': 'Landriel Daniel', 'ip': '10.20.47.47'}, 'h': {'nombre': 'Castillo Roberto Alfredo', 'ip': '10.20.47.44'}, 'k': {'nombre': 'Mauro Chazarreta', 'ip': '10.20.41.37', 'tec': 'fibra'}, 'l': {'nombre': 'Farias Carolina del Valle', 'ip': '192.168.101.100', 'tec': 'wireless'}}.items():
             api('PATCH', '/api/doc/clientes/' + shard(k), {'data': {'items': {k: {**v, 'estado': 'activo', 'dir': 'Alvear 419', 'tel': '3844000000'}}}}, TA)
         q2 = []
-        for ip, n, gb in (('192.168.100.148', 'Landriel Daniel_Libre', 40e9), ('192.168.100.67', 'Castillo Roberto-88 libre', 30e9), ('192.168.100.156', 'Mauro Chazarreta', 18e9)):
+        for ip, n, gb in (('192.168.100.148', 'Landriel Daniel_Libre', 40e9), ('192.168.100.67', 'Castillo Roberto-88 libre', 30e9), ('192.168.100.156', 'Mauro Chazarreta', 18e9), ('192.168.100.47', 'Farias Carolina nuevo', 0)):
             for i in range(1, 6): q2.append({'ip': ip, 'n': n, 'd': dia(i), 'bi': gb / 5, 'bo': gb / 50, 'pk': 5})
         api('POST', '/api/consumo/ingest', {'q': q2}, TK)
         await pg.reload(); await pg.wait_for_selector('#tabs [data-tab=consumo]'); await pg.click('#tabs [data-tab=consumo]'); await pg.wait_for_selector('#cn-sc-card')
@@ -111,6 +111,22 @@ async def main():
         await pg.wait_for_timeout(4500); await pg.locator('#cn-cv-card').scroll_into_view_if_needed(); await pg.locator('#cn-cv-card').screenshot(path='/tmp/shots/s4_cola_vieja.png')
         st, j = api('GET', '/api/doc/clientes/' + shard('k'), None, TA); srv = j.get('items', j.get('data', {}).get('items', {})).get('k', {}) if isinstance(j, dict) else {}
         check('queda guardada en el servidor', len(srv.get('migraciones') or []) == 1 and srv['migraciones'][0].get('ipAnt') == '192.168.100.156', srv.get('migraciones'))
+        # se mudó a otro nodo (antena → antena): la IP vieja quedó libre; no hay migración de tecnología, la anota el administrador en los ajustes
+        fa = pg.locator('.cn-sc[data-ip="192.168.100.47"]')
+        await fa.locator('[data-sc=mismo]').click(); await pg.wait_for_selector('#cn-mm-suma')
+        check('misma tecnología: no ofrece «Ya pasó a fibra» pero sí «Cambió de nodo: es su cola vieja»', await pg.locator('#cn-mm-mig').count() == 0 and 'Cambió de nodo' in await pg.inner_text('#cn-mm-vieja'), await pg.inner_text('#modalRoot'))
+        await pg.screenshot(path='/tmp/shots/s6_modal_cambio_nodo.png')
+        await pg.click('#cn-mm-vieja'); await pg.wait_for_timeout(900)
+        check('la conexión sale de «sin cliente»', await pg.locator('#cn-sc-card .cn-sc[data-ip="192.168.100.47"]').count() == 0)
+        await pg.evaluate("document.querySelector('#cn-cv-card details').open=true")
+        cv = await pg.inner_text('#cn-cv-card')
+        check('pasa a «colas viejas» con la ficha y su IP de ahora', '192.168.100.47' in cv and 'Farias Carolina del Valle' in cv and '192.168.101.100' in cv, cv)
+        check('se guardó en los ajustes con el id de la ficha', await pg.evaluate("(S.ajustes.redOcultas||{})['192.168.100.47'] && S.ajustes.redOcultas['192.168.100.47'].cid") == 'l')
+        check('la ficha de ella no se tocó', await pg.evaluate("S.clientes.get('l').ip") == '192.168.101.100' and not await pg.evaluate("S.clientes.get('l').migraciones"))
+        await pg.reload(); await pg.wait_for_selector('#tabs [data-tab=consumo]'); await pg.click('#tabs [data-tab=consumo]'); await pg.wait_for_selector('#cn-cv-card')
+        await pg.evaluate("document.querySelector('#cn-cv-card details').open=true")
+        check('sigue como cola vieja después de recargar', await pg.locator('#cn-sc-card .cn-sc[data-ip="192.168.100.47"]').count() == 0 and '192.168.100.47' in await pg.inner_text('#cn-cv-card'), await pg.inner_text('#cn-cv-card'))
+        await pg.wait_for_timeout(300); await pg.locator('#cn-cv-card').screenshot(path='/tmp/shots/s6_colas_viejas.png')
         await pg.locator('.cn-sc[data-ip="192.168.100.67"] [data-sc=otra]').click()
         await pg.wait_for_selector('.cp-in'); await pg.fill('.cp-in', 'castillo'); await pg.wait_for_selector('[data-pick]')
         await pg.click('[data-pick]'); await pg.wait_for_selector('#cn-mm-cambia')
@@ -118,12 +134,13 @@ async def main():
         await pg.click('#cn-mm-cambia'); await pg.wait_for_selector('[data-act=yes]'); await pg.click('[data-act=yes]'); await pg.wait_for_timeout(800)
         check('«Cambiarle la IP» deja la IP nueva (con confirmación)', await pg.evaluate("S.clientes.get('h').ip") == '192.168.100.67', await pg.evaluate("S.clientes.get('h').ip"))
         await pg.reload(); await pg.wait_for_selector('#tabs [data-tab=consumo]'); await pg.click('#tabs [data-tab=consumo]'); await pg.wait_for_selector('#cn-sc-card')
+        await pg.evaluate("document.querySelector('#cn-sc-card details').open=true")
         txt = await pg.inner_text('#cn-sc-card')
         check('sigue como equipo de la red después de recargar', 'Servidor Multimedia' in txt and '4 conexiones' in await resumen(), txt)
         check('no vuelve a la lista de sin cliente', await pg.locator('.cn-sc[data-ip="172.16.10.2"] [data-sc=mismo]').count() == 0)
         await pg.click('[data-sc=red-quitar]'); await pg.wait_for_timeout(900)
         check('«Volver a mostrar» la trae de vuelta a «sin cliente»', await pg.locator('.cn-sc[data-ip="172.16.10.2"] [data-sc=ocultar]').count() == 1 and 'Equipos de la red' not in await pg.inner_text('#cn-sc-card'), await pg.inner_text('#cn-sc-card'))
-        check('y se borró del servidor', await pg.evaluate("!S.ajustes.redOcultas") )
+        check('y se borró del servidor (queda solo la cola vieja de Farias)', await pg.evaluate("Object.keys(S.ajustes.redOcultas||{}).join()") == '192.168.100.47')
         await pg.screenshot(path='/tmp/shots/s2_final.png')
         # 5) sin permiso de editar: se ve la lista pero no los botones
         await pg.evaluate("S.perms.editarClientes=false"); await pg.evaluate("VIEWS.consumo.pintar()")
