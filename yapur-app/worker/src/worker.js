@@ -4557,7 +4557,13 @@ export class YapurDB extends DurableObject {
       if (m === 'DELETE') return send(200, this.deleteDoc(a.user, coll, id));
     }
 
-    if (p === '/api/users' && m === 'GET') { await this.needAdmin(request); return send(200, { users: [...this.USERS.values()].map(pubUser) }); }
+    /* «Último ingreso» es cuando el usuario puso la clave; como la sesión queda abierta (vence a los 180 días sin usarse), quien trabaja todos los días puede tener un ingreso de hace un mes.
+       Por eso la lista también trae «visto»: la última vez que la app habló con el servidor con alguna de sus sesiones (se anota cada 5 minutos como mucho; incluye el aviso de ubicación del celular, aunque no haya abierto la app) */
+    if (p === '/api/users' && m === 'GET') {
+      await this.needAdmin(request);
+      const visto = new Map(this.q('SELECT uid, MAX(last) AS m FROM sessions GROUP BY uid').map(r => [r.uid, r.m]));
+      return send(200, { users: [...this.USERS.values()].map(u => Object.assign(pubUser(u), { visto: visto.get(u.id) || null })) });
+    }
     if (p === '/api/users' && m === 'POST') {
       await this.needAdmin(request);
       const b = await readBody(raw, 1e5), usuario = normUser(b.usuario), role = b.role;
