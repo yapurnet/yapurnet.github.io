@@ -61,6 +61,10 @@ async function call(method, p, body, token) {
     t('un cliente sin IP de fibra (antena) se propone por el nombre', nom('TPLGFFFF6666').join() === 'Maldonado Manuel Ramon', C.TPLGFFFF6666);
     t('una ONU con nombre que no se parece a nadie y un PON sin clientes pendientes no tiene propuesta', C.TPLGGGGG7777 === undefined, C.TPLGGGGG7777);
     t('por descarte: PON 5 → 1 ONU y 2 clientes; PON 7 → 2 y 1; PON 1 → 1 y 1; PON 3 → 1 y 0', J.desc && J.desc['5'].onus === 1 && J.desc['5'].clientes === 2 && J.desc['7'].onus === 2 && J.desc['7'].clientes === 1 && J.desc['1'].onus === 1 && J.desc['1'].clientes === 1 && J.desc['3'].onus === 1 && J.desc['3'].clientes === 0, J.desc);
+    const SO = J.sinOnu || {};
+    t('lista del descarte: PON 5 trae las dos Chaparro (ordenadas por el final de la IP) y no a los que ya tienen ONU ni a los de baja', (SO['5'] || []).map(x => x.n).join() === 'Chaparro Romina,Chaparro Claudia', SO['5']);
+    t('…y cada uno trae su IP, su dirección y el final de la IP', SO['5'][0].ip === '10.20.45.8' && SO['5'][0].ipn === 8 && /Calle f/.test(SO['5'][0].dir), SO['5'][0]);
+    t('solo vienen los PON que tienen ONU suelta (el PON 4 no)', SO['4'] === undefined && SO['1'].length === 1 && SO['7'].length === 1, Object.keys(SO));
     r = await call('GET', '/api/olt?vec=1', undefined, T);
     t('el técnico no recibe propuestas ni ONU sin cliente', r.s === 403 || (r.j && r.j.cand === undefined && r.j.sin.length === 0), r.j && Object.keys(r.j));
     r = await call('GET', '/api/olt', undefined, A);

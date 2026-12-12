@@ -2472,7 +2472,11 @@ export class YapurDB extends DurableObject {
     }
     const desc = {};
     for (const [pon, n] of onuPon) desc[pon] = { onus: n, clientes: porPon.get(pon) || 0 };
-    return { cand, desc };
+    /* lista del descarte: los clientes sin ONU de cada PON que tiene alguna ONU suelta (por el final de la IP, que sigue el orden en que se instalaron) */
+    const sinOnu = {};
+    for (const c of pool) if (c.pon && onuPon.has(c.pon)) (sinOnu[c.pon] = sinOnu[c.pon] || []).push({ cid: c.id, n: c.nombre.slice(0, 60), ip: c.ip, ipn: c.n, dir: c.dir.slice(0, 60) });
+    for (const l of Object.values(sinOnu)) l.sort((a, b) => (a.ipn || 1e3) - (b.ipn || 1e3) || a.n.localeCompare(b.n));
+    return { cand, desc, sinOnu };
   }
   oltVer(u, vec) {
     if (u.role !== 'admin' && !effPerms(u).red) throw httpErr(403, 'Tu usuario no puede ver la señal de las ONU.', 'permission_denied');
@@ -2490,9 +2494,9 @@ export class YapurDB extends DurableObject {
     const nom = new Map(this.q("SELECT k, name FROM onus").map(o => [o.k, o.name]));
     /* Para las ONU que no son de ningún cliente: quiénes están cerca en el mismo PON (el OLT da los números de ONU en el orden en que se van conectando,
        así que las vecinas ayudan a ubicar de quién es). Solo si la pantalla lo pide (?vec=1) y nunca para el técnico. */
-    let vecinas, cand, desc;
+    let vecinas, cand, desc, sinOnu;
     if (vec && u.role !== 'tecnico') {
-      ({ cand, desc } = this.oltCandidatos(sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, port: o.port, name: nom.get(o.k) || '' })), lista, porId));
+      ({ cand, desc, sinOnu } = this.oltCandidatos(sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, port: o.port, name: nom.get(o.k) || '' })), lista, porId));
       vecinas = {};
       const porPon = new Map();
       for (const o of lista) { const m = /^(\d+)\/(\d+)$/.exec(o.port || ''); if (m && o.cid) { const l = porPon.get(m[1]) || []; l.push([+m[2], o.cn, o.cd]); porPon.set(m[1], l); } }
@@ -2502,7 +2506,7 @@ export class YapurDB extends DurableObject {
         if (cerca.length) vecinas[o.port] = cerca;
       }
     }
-    return { lector: this.oltLectorEstado(), vec: vecinas, cand, desc, umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
+    return { lector: this.oltLectorEstado(), vec: vecinas, cand, desc, sinOnu, umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
       sin: u.role === 'tecnico' ? [] : sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, rx: viejaH(o) ? null : o.rx, port: o.port, name: nom.get(o.k) || '', sinLectura: viejaH(o) || undefined })).sort((x, y) => (x.name || '~').localeCompare(y.name || '~')) };
   }
 
