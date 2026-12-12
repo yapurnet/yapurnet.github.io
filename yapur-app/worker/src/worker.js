@@ -2429,6 +2429,51 @@ export class YapurDB extends DurableObject {
   }
   /* a qué cliente pertenece una ONU leída (por la serie, el comodato, un vínculo hecho a mano o una medida cargada a mano) */
   oltDeOnu(o, mapa, porId) { return (o.k.startsWith('CLI') && porId.get(o.k.slice(3))) || mapa.get(o.k) || (o.k.length >= 8 ? [...mapa].find(([k]) => k.endsWith(o.k.slice(-8)) || o.k.endsWith(k.slice(-8)))?.[1] : null) || null; }
+  /* Para cada ONU sin cliente: qué clientes pueden ser, DESCARTANDO a los que ya tienen su ONU (serie en la ficha, ONU del comodato, vínculo hecho a mano o ya cruzados con una ONU que hoy lee la OLT).
+     Cuenta el parecido del nombre que tiene la ONU en la OLT con el de la ficha, que el cliente sea del mismo PON (su IP 10.20.4P.x, o el nodo de la ficha), que el final de su IP sea el número de la ONU
+     en ese PON (10.20.43.46 ↔ puerto 3/46: suele coincidir, no siempre) y que sea el único cliente del PON sin ONU. Devuelve hasta 3 por ONU y, por PON, cuántas ONU y cuántos clientes quedan sin pareja. */
+  oltCandidatos(suelta, lista, porId) {
+    const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), vinc = this.oltVinc(), conOnu = new Set(lista.filter(o => o.cid).map(o => o.cid));
+    const ponDe = c => {
+      const m = /10\.20\.4([1-8])\.(\d+)/.exec(String(c.ip || ''));
+      if (m) return { pon: +m[1], n: +m[2], ip: m[0] };
+      const nd = /^PON[_ -]?(\d+)/i.exec(String(c.nodo || ''));
+      return { pon: nd ? +nd[1] : 0, n: 0, ip: String(c.ip || '').split(/[\s,;\/]+/)[0] || '' };
+    };
+    const pool = [];
+    for (const c of porId.values()) {
+      if (conOnu.has(c.id) || vinc[c.id] || norm(c.equipo).length >= 6 || (Array.isArray(c.comodato) ? c.comodato : []).some(e => isPlain(e) && /onu/i.test(String(e.t || '')) && norm(e.s).length >= 6)) continue;
+      pool.push({ id: c.id, nombre: String(c.nombre || ''), dir: [c.dir, c.loc].filter(Boolean).join(', '), t: this.oltToks(c.nombre, true), ...ponDe(c) });
+    }
+    const porPon = new Map(), onuPon = new Map();
+    for (const c of pool) if (c.pon) porPon.set(c.pon, (porPon.get(c.pon) || 0) + 1);
+    const info = suelta.map(o => { const m = /^(\d+)\/(\d+)$/.exec(o.port || ''); return { o, pon: m ? +m[1] : 0, id: m ? +m[2] : 0 }; });
+    for (const x of info) if (x.pon) onuPon.set(x.pon, (onuPon.get(x.pon) || 0) + 1);
+    const palabras = (ot, ct) => { const usadas = new Set(); let n = 0; for (const a of ot) { const j = ct.findIndex((b, i) => !usadas.has(i) && this.oltPalabra(a, b)); if (j >= 0) { usadas.add(j); n++; } } return n; };
+    const cand = {};
+    for (const x of info) {
+      const ot = this.oltToks(x.o.name, true), res = [];
+      for (const c of pool) {
+        const h = ot.length && c.t.length ? palabras(ot, c.t) : 0, nombre = h ? 0.6 * h / ot.length + 0.4 * h / c.t.length : 0;
+        const mismo = !!x.pon && c.pon === x.pon, otro = !!x.pon && !!c.pon && c.pon !== x.pon, ipOk = mismo && c.n > 0 && c.n === x.id;
+        if (otro && nombre < 0.8) continue;                       /* su IP es de otro PON: solo si el nombre es casi igual (puede que la ficha tenga la IP vieja) */
+        const unico = mismo && porPon.get(x.pon) === 1 && onuPon.get(x.pon) === 1;
+        if (!(nombre >= 0.4 || ipOk || unico)) continue;
+        const sc = nombre + (ipOk ? 0.35 : 0) + (mismo ? 0.15 : 0) + (unico ? 0.3 : 0) - (otro ? 0.2 : 0), m = [];
+        if (nombre >= 0.95) m.push('mismo nombre'); else if (nombre >= 0.4) m.push('nombre parecido');
+        if (ipOk) m.push('su IP termina en ' + c.n + ', el número de la ONU');
+        if (unico) m.push('el único del PON ' + x.pon + ' sin ONU');
+        else if (mismo && !ipOk && !nombre) m.push('del PON ' + x.pon);
+        if (otro) m.push('su IP es del PON ' + c.pon);
+        res.push({ sc, cid: c.id, n: c.nombre.slice(0, 60), ip: c.ip, dir: c.dir.slice(0, 60), m: m.join(' · ') });
+      }
+      res.sort((a, b) => b.sc - a.sc || a.n.localeCompare(b.n));
+      if (res.length) cand[x.o.k] = res.slice(0, 3).map(({ sc, ...r }) => r);
+    }
+    const desc = {};
+    for (const [pon, n] of onuPon) desc[pon] = { onus: n, clientes: porPon.get(pon) || 0 };
+    return { cand, desc };
+  }
   oltVer(u, vec) {
     if (u.role !== 'admin' && !effPerms(u).red) throw httpErr(403, 'Tu usuario no puede ver la señal de las ONU.', 'permission_denied');
     const cfg = this.oltCfg(), norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), { mapa, porId } = this.oltIndice();
@@ -2445,8 +2490,9 @@ export class YapurDB extends DurableObject {
     const nom = new Map(this.q("SELECT k, name FROM onus").map(o => [o.k, o.name]));
     /* Para las ONU que no son de ningún cliente: quiénes están cerca en el mismo PON (el OLT da los números de ONU en el orden en que se van conectando,
        así que las vecinas ayudan a ubicar de quién es). Solo si la pantalla lo pide (?vec=1) y nunca para el técnico. */
-    let vecinas;
+    let vecinas, cand, desc;
     if (vec && u.role !== 'tecnico') {
+      ({ cand, desc } = this.oltCandidatos(sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, port: o.port, name: nom.get(o.k) || '' })), lista, porId));
       vecinas = {};
       const porPon = new Map();
       for (const o of lista) { const m = /^(\d+)\/(\d+)$/.exec(o.port || ''); if (m && o.cid) { const l = porPon.get(m[1]) || []; l.push([+m[2], o.cn, o.cd]); porPon.set(m[1], l); } }
@@ -2456,7 +2502,7 @@ export class YapurDB extends DurableObject {
         if (cerca.length) vecinas[o.port] = cerca;
       }
     }
-    return { lector: this.oltLectorEstado(), vec: vecinas, umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
+    return { lector: this.oltLectorEstado(), vec: vecinas, cand, desc, umbral: cfg.umbral, visto: cfg.visto, tok: cfg.tok, total: lista.length, malas: mala.length, lista: mala, sinCliente: sin.length,
       sin: u.role === 'tecnico' ? [] : sin.filter(o => !o.k.startsWith('CLI')).map(o => ({ k: o.k, rx: viejaH(o) ? null : o.rx, port: o.port, name: nom.get(o.k) || '', sinLectura: viejaH(o) || undefined })).sort((x, y) => (x.name || '~').localeCompare(y.name || '~')) };
   }
 
