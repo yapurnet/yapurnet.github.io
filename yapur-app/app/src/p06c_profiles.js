@@ -16,6 +16,7 @@ function permsBoxHTML(base,cur){
 }
 /* ----- usuarios: cada persona entra con su usuario y su clave (las claves viven en el servidor) ----- */
 const ACC={users:[],loaded:false,loading:false,sig:''};
+const fmtVisto=ts=>{const d=new Date(ts),h=new Date();const hoy=d.toDateString()===h.toDateString();return (hoy?'hoy ':pad(d.getDate())+'/'+pad(d.getMonth()+1)+' ')+pad(d.getHours())+':'+pad(d.getMinutes());};
 const fmtLogin=ts=>{if(!ts)return 'Todavía no entró';const d=new Date(ts);return 'Último ingreso: '+pad(d.getDate())+'/'+pad(d.getMonth()+1)+' '+pad(d.getHours())+':'+pad(d.getMinutes());};
 function genClave(){const a='abcdefghjkmnpqrstuvwxyz23456789',b=new Uint8Array(8);crypto.getRandomValues(b);return Array.from(b,x=>a[x%a.length]).join('');}
 const serverUrl=()=>location.origin;
@@ -29,7 +30,7 @@ function renderUsers(){
   if(!ACC.loaded){l.innerHTML='<div class="hint">Cargando…</div>';return;}
   l.innerHTML=ACC.users.map(u=>{
     const mine=NET.me&&u.id===NET.me.id;
-    return `<div class="item" style="cursor:default"><div><div class="t">${esc(u.nombre)}${mine?' <span class="muted small">(vos)</span>':''}</div><div class="s"><span class="mono">${esc(u.usuario)}</span> · ${esc(ROLE_NAME[u.role]||u.role)}${u.tel?' · <span class="mono">'+esc(u.tel)+'</span>':''}<br>${esc(fmtLogin(u.last_login))}</div></div>
+    return `<div class="item" style="cursor:default"><div><div class="t">${esc(u.nombre)}${mine?' <span class="muted small">(vos)</span>':''}</div><div class="s"><span class="mono">${esc(u.usuario)}</span> · ${esc(ROLE_NAME[u.role]||u.role)}${u.tel?' · <span class="mono">'+esc(u.tel)+'</span>':''}<br>${esc(fmtLogin(u.last_login))}${u.visto?'<br>Última conexión de la app: '+esc(fmtVisto(u.visto)):''}</div></div>
       <div class="side"><span class="chip ${u.activo?'ok':'bad'}">${u.activo?'Activo':'Desactivado'}</span></div>
       <div class="tags"><button class="btn small" type="button" data-u="${esc(u.id)}" data-u-act="edit">Editar</button><button class="btn small" type="button" data-u="${esc(u.id)}" data-u-act="clave">Cambiar clave</button>
       ${mine?'':(u.activo?`<button class="btn small danger" type="button" data-u="${esc(u.id)}" data-u-act="off">Desactivar</button>`:`<button class="btn small" type="button" data-u="${esc(u.id)}" data-u-act="on">Activar</button>`)}</div></div>`;
