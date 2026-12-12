@@ -216,6 +216,17 @@ async function call(method, p, body, token) {
     t('la ficha trae el consumo por día', r.s === 200 && r.j.dias.length === 1 && r.j.dias[0].bi === 8e9, r);
     r = await call('GET', '/api/consumo', undefined, T);
     t('el técnico no ve el consumo', r.s === 403, r);
+    /* el resumen se guarda en memoria (cada pedido recorría toda la tabla): repetirlo da lo mismo, y un envío nuevo del lector lo renueva */
+    const c1 = await call('GET', '/api/consumo?dias=30', undefined, A), c2 = await call('GET', '/api/consumo?dias=30', undefined, A);
+    t('repetir el resumen de consumo da lo mismo (sale de la memoria) y trae la serie por día y desde cuándo hay datos', c1.s === 200 && c2.s === 200 && JSON.stringify(c1.j.clientes) === JSON.stringify(c2.j.clientes) && c2.j.serie.length === 1 && c2.j.serie[0].d === hoyC && c2.j.serie[0].bi === 8e9 && c2.j.serie[0].bo === 2e9 && c2.j.desde === hoyC && c2.j.ahora >= c1.j.ahora, c2.j);
+    const c7a = await call('GET', '/api/consumo?dias=7', undefined, A);
+    t('el de 7 días es otro resumen (no se mezcla con el de 30) y marca el consumo de hoy', c7a.s === 200 && c7a.j.dias === 7 && c7a.j.clientes.length === 1 && c7a.j.clientes[0].u7[6] === 8e9, c7a.j);
+    await call('POST', '/api/consumo/ingest', { q: [{ ip: '10.20.45.77', n: 'Cliente nuevo', d: hoyC, bi: 2e9, bo: 5e8, pk: 7 }, { ip: '10.20.45.48', n: 'Raúl Santillan', d: hoyC, bi: 1e9, bo: 0, pk: 3 }] }, TK);
+    const c3 = await call('GET', '/api/consumo?dias=30', undefined, A), c37 = await call('GET', '/api/consumo?dias=7', undefined, A);
+    const x48 = c3.j.clientes.find(x => x.ip === '10.20.45.48'), x77 = c3.j.clientes.find(x => x.ip === '10.20.45.77');
+    t('un envío nuevo del lector renueva el resumen guardado (30 y 7 días) y la serie por día suma a todos', c3.s === 200 && c3.j.clientes.length === 2 && x48 && x48.bi === 9e9 && x77 && x77.bi === 2e9 && c3.j.serie.length === 1 && c3.j.serie[0].bi === 11e9 && c3.j.serie[0].bo === 25e8 && c37.j.clientes.length === 2, { c3: c3.j, c37: c37.j });
+    r = await call('GET', '/api/consumo/cliente?ip=10.20.45.48', undefined, A);
+    t('la ficha del cliente también ve el envío nuevo', r.s === 200 && r.j.dias[0].bi === 9e9, r);
     /* ONU del comodato (por la MAC) y sugerencias / vinculación automática de clientes nuevos */
     const relleno = Array.from({ length: 60 }, (_, i) => ({ sn: 'TPLGREL' + String(i).padStart(5, '0'), port: '1/' + (i + 1) }));
     await call('PATCH', '/api/doc/clientes/c002', { data: { items: {

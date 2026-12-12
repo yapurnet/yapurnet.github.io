@@ -2300,24 +2300,37 @@ export class YapurDB extends DurableObject {
       }
       if (Math.floor(Date.now() / 36e5) % 24 === 3) this.sql.exec('DELETE FROM cons_dia WHERE d<?', arTime(Date.now() - 120 * 864e5).fecha);
     });
+    this.consC = null; this.consDesde = null;   // llegaron datos nuevos: el resumen guardado en memoria ya no vale
     return { ok: true, filas: n };
   }
   consumoPermiso(u) { if (u.role === 'tecnico' || (u.role !== 'admin' && !effPerms(u).red)) throw httpErr(403, 'Tu usuario no puede ver el consumo.', 'permission_denied'); }
+  /* El resumen de consumo recorre toda la tabla cons_dia (sin índice por día): cada pedido leía unas 54.000 filas y el 12/12/2026 gastó 83 % del cupo diario de
+     lecturas del plan gratis (3,9 de 4,7 millones). Los datos solo cambian cuando llega un envío del lector (una vez por hora), así que el resultado se guarda
+     en memoria por cantidad de días y se descarta en consumoIngest; además se hace una sola pasada (la serie por día sale de las mismas filas). */
   consumoVer(u, dias) {
     this.consumoPermiso(u);
     dias = Math.max(1, Math.min(60, parseInt(dias, 10) || 30));
-    const hoy = arTime(Date.now()).fecha, desde = arTime(Date.now() - (dias - 1) * 864e5).fecha, cli = new Map(this.q('SELECT k, n, ip FROM cons_cli').map(r => [r.k, r]));
-    const por = new Map(), ult = [];
+    const hoy = arTime(Date.now()).fecha;
+    if (!this.consC || this.consC.hoy !== hoy) this.consC = { hoy, por: new Map() };
+    const hit = this.consC.por.get(dias);
+    if (hit) return { ...hit, ahora: Date.now() };
+    const desde = arTime(Date.now() - (dias - 1) * 864e5).fecha, cli = new Map(this.q('SELECT k, n, ip FROM cons_cli').map(r => [r.k, r]));
+    const por = new Map(), ult = [], ser = new Map();
     for (let i = 6; i >= 0; i--) ult.push(arTime(Date.now() - i * 864e5).fecha);
     for (const r of this.q('SELECT k, d, bi, bo, pk FROM cons_dia WHERE d>=?', desde)) {
       let f = por.get(r.k); if (!f) { const c = cli.get(r.k) || {}; f = { k: r.k, n: c.n || r.k, ip: c.ip || '', bi: 0, bo: 0, dias: 0, pk: 0, hoy: 0, u7: ult.map(() => 0) }; por.set(r.k, f); }
       f.bi += r.bi; f.bo += r.bo; f.dias++; if (r.pk > f.pk) f.pk = Math.round(r.pk * 10) / 10;
       if (r.d === hoy) f.hoy = r.bi;
       const j = ult.indexOf(r.d); if (j >= 0) f.u7[j] = r.bi;
+      let sd = ser.get(r.d); if (!sd) ser.set(r.d, sd = { d: r.d, bi: 0, bo: 0 });
+      sd.bi += r.bi; sd.bo += r.bo;
     }
-    const clientes = [...por.values()];
-    const serie = this.q('SELECT d, SUM(bi) bi, SUM(bo) bo FROM cons_dia WHERE d>=? GROUP BY d ORDER BY d', desde).map(r => ({ d: r.d, bi: r.bi, bo: r.bo }));
-    return { ahora: Date.now(), dias, hoy, clientes, serie, desde: (this.q1('SELECT MIN(d) d FROM cons_dia') || {}).d || null };
+    const clientes = [...por.values()], serie = [...ser.values()].sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : 0));
+    if (!this.consDesde) this.consDesde = { v: (this.q1('SELECT MIN(d) d FROM cons_dia') || {}).d || null };   // la fecha del dato más viejo: se pide una sola vez hasta el próximo envío
+    const out = { ahora: Date.now(), dias, hoy, clientes, serie, desde: this.consDesde.v };
+    if (this.consC.por.size >= 8) this.consC.por.clear();   // tope de memoria: nadie pide 60 variantes distintas
+    this.consC.por.set(dias, out);
+    return out;
   }
   consumoCliente(u, ip, nom) {
     this.consumoPermiso(u);
