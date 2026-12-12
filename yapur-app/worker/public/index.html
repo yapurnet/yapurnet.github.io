@@ -6354,7 +6354,7 @@ function orderCard(o,plegable){
     ${open&&GUIA_TIPOS.includes(o.tipo)&&!pasosAplican(c,o)?guiaOrdenHTML(c,o):''}
     ${open&&c?`<div class="actions start">${geoActions(c)}${hasGeo(c)||!can('ubicacion')?'':'<button class="btn small" type="button" data-oact="geo">Cargar ubicación</button>'}</div>
       ${c.tel&&can('telefono')?`<div><div class="small muted">Teléfono del cliente: <span class="mono">${esc(c.tel)}</span></div>
-        <div class="actions start" style="margin-top:6px"><a class="btn small" href="tel:${esc(String(c.tel).replace(/[^\d+]/g,''))}">Llamar</a><a class="btn small" href="${waUrl(c.tel,'')}" target="_blank" rel="noopener">WhatsApp</a>${S.tecId?'':`<a class="btn small primary" target="_blank" rel="noopener" data-oact="presentar" href="${waChat(c.tel,msgPresentacion(c))}">Presentarme</a>`}<button class="btn small ghost" type="button" data-copy="${esc(c.tel)}" data-copy-label="Teléfono">Copiar</button></div></div>`:''}`:''}
+        <div class="actions start" style="margin-top:6px"><a class="btn small" href="tel:${esc(String(c.tel).replace(/[^\d+]/g,''))}">Llamar</a><a class="btn small" href="${waUrl(c.tel,'')}" target="_blank" rel="noopener">WhatsApp</a>${S.tecId?'':`<a class="btn small primary" target="_blank" rel="noopener" data-oact="presentar" href="${waChat(c.tel,msgPresentacion(c))}">Presentarme</a>`}${o.tipo==='visita'||o.tipo==='falla'?`<a class="btn small${S.tecId?' primary':''}" target="_blank" rel="noopener" data-oact="pedir-visita" href="${waChat(c.tel,msgVisita(c,o.tipo))}">Pedir visita</a>`:''}<button class="btn small ghost" type="button" data-copy="${esc(c.tel)}" data-copy-label="Teléfono">Copiar</button></div></div>`:''}`:''}
     ${open?`<div class="actions start">${next&&can('operarOrdenes')?`<button class="btn primary" type="button" data-oact="next">${next[1]}</button>`:''}${next&&o.estado!=='en_curso'&&can('operarOrdenes')?'<button class="btn small" type="button" data-oact="fin">Ya la terminé</button>':''}${c&&c.tel&&can('telefono')&&can('operarOrdenes')&&!!S.tecId&&(o.tecnico===S.tecId||!o.tecnico)?`<a class="btn primary" target="_blank" rel="noopener" data-oact="avisar" href="${waUrl(c.tel,salidaMsg(o))}">Avisar que salgo</a>`:''}
       ${!o.tecnico&&S.tecId&&!can('ordenesTodas')&&can('operarOrdenes')?'<button class="btn" type="button" data-oact="take">Tomar esta orden</button>':''}
       ${c&&(can('editarClientes')||can('ubicacion'))?`<button class="btn small" type="button" data-oact="cliente">${puedeCompletar(c)?'Cargar datos del abonado':'Datos del abonado'}</button>`:''}
@@ -8701,6 +8701,13 @@ function msgPresentacion(c){
   /* mismo tono que el «Avisar que salgo» de los técnicos: de usted, cordial y con el nombre de quien escribe */
   return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Le escribimos de '+emp+'.'} Le escribo para presentarme y ponerme a su disposición: si necesita algo o tiene cualquier inconveniente con su servicio, escríbame por este medio y lo resolvemos enseguida. Por acá también le avisaré si necesito coordinar algo con usted. ¡Muchas gracias por confiar en ${emp}! Un cordial saludo.`;
 }
+/* pedir permiso para pasar por el domicilio (mantenimiento o visita técnica): de usted, cordial y breve, con la pregunta de cuándo le queda cómodo.
+   Firma con el primer nombre de quien escribe («Soy Lucas»): lo manda el técnico o la oficina desde la orden, y siempre se puede corregir en WhatsApp antes de enviarlo */
+function msgVisita(c,tipo){
+  const emp=S.ajustes.empresa,yo=String(actorName()||'').trim().split(/\s+/)[0],sal=msgSaludo(c);
+  const motivo=tipo==='falla'?'para revisar su servicio de internet y solucionarle el inconveniente':'para hacerle un mantenimiento a su servicio de internet y dejarlo funcionando lo mejor posible';
+  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Le escribimos de '+emp+'.'} Quería consultarle si podríamos pasar unos minutos por su domicilio ${motivo}. ¿Qué día y en qué horario le queda más cómodo? Nos adaptamos a usted. ¡Muchas gracias y que tenga un lindo día!`;
+}
 /* el mensaje que corresponde a la situación del cliente: el que cobra ve el de deuda o suspensión; a quien no maneja plata (un técnico) nunca le sale un monto */
 function msgCliente(c){
   const emp=S.ajustes.empresa,sal=msgSaludo(c),b=can('cobrar')||can('caja')?billing(c):null;
@@ -10090,7 +10097,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='4a43f1995e';
+const BUILD='ad65de1118';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

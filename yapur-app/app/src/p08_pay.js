@@ -769,6 +769,13 @@ function msgPresentacion(c){
   /* mismo tono que el «Avisar que salgo» de los técnicos: de usted, cordial y con el nombre de quien escribe */
   return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Le escribimos de '+emp+'.'} Le escribo para presentarme y ponerme a su disposición: si necesita algo o tiene cualquier inconveniente con su servicio, escríbame por este medio y lo resolvemos enseguida. Por acá también le avisaré si necesito coordinar algo con usted. ¡Muchas gracias por confiar en ${emp}! Un cordial saludo.`;
 }
+/* pedir permiso para pasar por el domicilio (mantenimiento o visita técnica): de usted, cordial y breve, con la pregunta de cuándo le queda cómodo.
+   Firma con el primer nombre de quien escribe («Soy Lucas»): lo manda el técnico o la oficina desde la orden, y siempre se puede corregir en WhatsApp antes de enviarlo */
+function msgVisita(c,tipo){
+  const emp=S.ajustes.empresa,yo=String(actorName()||'').trim().split(/\s+/)[0],sal=msgSaludo(c);
+  const motivo=tipo==='falla'?'para revisar su servicio de internet y solucionarle el inconveniente':'para hacerle un mantenimiento a su servicio de internet y dejarlo funcionando lo mejor posible';
+  return `${sal} ${yo?'Soy '+yo+', de '+emp+'.':'Le escribimos de '+emp+'.'} Quería consultarle si podríamos pasar unos minutos por su domicilio ${motivo}. ¿Qué día y en qué horario le queda más cómodo? Nos adaptamos a usted. ¡Muchas gracias y que tenga un lindo día!`;
+}
 /* el mensaje que corresponde a la situación del cliente: el que cobra ve el de deuda o suspensión; a quien no maneja plata (un técnico) nunca le sale un monto */
 function msgCliente(c){
   const emp=S.ajustes.empresa,sal=msgSaludo(c),b=can('cobrar')||can('caja')?billing(c):null;

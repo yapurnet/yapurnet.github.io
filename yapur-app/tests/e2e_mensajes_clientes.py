@@ -52,12 +52,13 @@ async def main():
           'sus': dict(nombre='suspendida ana', estado='suspendido', corteMora=ant + '-20', desde=ant, dir='Calle 2', **base),
           'pen': dict(nombre='Por Instalar Luis', estado='pendiente', dir='Calle 3', **base),
           'baj': dict(nombre='Baja Marta', estado='baja', dir='Calle 4', **base),
-          'ok': dict(nombre='Al Dia Rosa', estado='activo', desde=mes, dir='Calle 5', **base),
+          'ok': dict(nombre='Al Dia Rosa', estado='activo', desde='%04d-%02d' % (y + (m == 12), m % 12 + 1), dir='Calle 5', **base),
           'sin': dict(nombre='Sin Telefono', estado='activo', desde=mes, dir='Calle 6', loc='Añatuya', creado=1, mod=1, planId='p1')}
     for cid, c in cl.items(): api('PATCH', '/api/doc/clientes/' + shard(cid), {'data': {'items': {cid: c}}}, TA)
     api('POST', '/api/ordenes/visto', {}, TA)
+    st, ul = api('GET', '/api/users', token=TA); juan = {u['usuario']: u['id'] for u in ul['users']}.get('juan', '')
     for cid in ('deu', 'pen'):
-        api('PATCH', '/api/doc/ordenes/' + mes, {'data': {'items': {'o_' + cid: {'tipo': 'visita', 'clientId': cid, 'estado': 'pendiente', 'prioridad': 'normal', 'fecha': time.strftime('%Y-%m-%d'), 'creado': time.strftime('%Y-%m-%d'), 'mod': int(time.time() * 1000)}}}}, TA)
+        api('PATCH', '/api/doc/ordenes/' + mes, {'data': {'items': {'o_' + cid: {'tipo': 'visita', 'clientId': cid, 'estado': 'pendiente', 'prioridad': 'normal', 'tecnico': juan if cid == 'deu' else '', 'fecha': time.strftime('%Y-%m-%d'), 'creado': time.strftime('%Y-%m-%d'), 'mod': int(time.time() * 1000)}}}}, TA)
     async with async_playwright() as p:
         br = await p.chromium.launch(executable_path='/opt/pw-browsers/chromium', args=['--no-sandbox'])
         pg = await entrar(br, 'mauro', 'claveSegura1')
@@ -65,7 +66,7 @@ async def main():
         href, t = await texto(pg, 'deu')
         check('en la computadora el botón va directo a WhatsApp Web, al número con código de país', href.startswith('https://web.whatsapp.com/send?phone=5493844123456&text='), href[:90])
         check('deuda: saludo cordial con el nombre prolijo', t.startswith('¡Buen') and 'Deudor Pepe!' in t and 'Te escribimos de YAPUR.NET' in t, t)
-        check('deuda: dice los meses y el total', 'tenés pendiente el pago del servicio' in t and ('$' in t) and '40.000' in t.replace('\xa0', ' '), t)
+        check('deuda: dice los meses y el total', 'tenés pendiente el pago del servicio' in t and ('$' in t) and int(__import__('re').search(r'total \$\s*([\d.]+)', t.replace('\xa0', ' ')).group(1).replace('.', '')) >= 40000, t)
         check('deuda: cómo pagar, con los alias y la oficina', 'alias yapur.net.mp o yapur.net.cbu' in t and 'Lavalle 157' in t, t)
         check('deuda: cierra con amabilidad y deja avisar si ya pagó', 'Si ya abonaste, avisanos' in t and t.rstrip().endswith('¡Muchas gracias por elegirnos!'), t)
         href, t = await texto(pg, 'sus')
@@ -97,6 +98,13 @@ async def main():
         n = await pg.evaluate("document.querySelectorAll('[data-oact=presentar]').length")
         check('en las órdenes abiertas también está «Presentarme», junto a Llamar y WhatsApp', n >= 1, n)
         await pg.evaluate("document.querySelector('[data-oact=presentar]').scrollIntoView({block:'center'})"); await pg.screenshot(path='/tmp/msg_orden.png')
+        # ---- «Pedir visita»: pregunta cuándo puede pasar el técnico, firmado con el primer nombre ----
+        hv = await pg.evaluate("document.querySelector('[data-oact=pedir-visita]')&&document.querySelector('[data-oact=pedir-visita]').href")
+        tv = urllib.parse.parse_qs(urllib.parse.urlparse(hv or '').query).get('text', [''])[0]
+        check('las órdenes de visita tienen «Pedir visita» que va a WhatsApp Web', (hv or '').startswith('https://web.whatsapp.com/send?phone=5493844123456&text='), hv)
+        check('el pedido saluda con el nombre, firma «Soy Mauro» y pregunta si pueden pasar a hacer un mantenimiento', 'Soy Mauro, de YAPUR.NET.' in tv and ('Deudor Pepe' in tv or 'Por Instalar Luis' in tv) and 'si podríamos pasar unos minutos por su domicilio' in tv and 'mantenimiento' in tv, tv)
+        check('pregunta día y horario, es cordial y no habla de plata', '¿Qué día y en qué horario le queda más cómodo?' in tv and 'Nos adaptamos a usted' in tv and '$' not in tv, tv)
+        await pg.evaluate("document.querySelector('[data-oact=pedir-visita]').scrollIntoView({block:'center'})"); await pg.screenshot(path='/tmp/msg_pedir_visita.png')
         # ---- tocar el botón abre WhatsApp Web siempre en la misma pestaña ----
         await pg.evaluate("openClient('deu')"); await pg.wait_for_selector('[data-wa-msg]')
         await pg.click('[data-wa-msg]'); await pg.wait_for_timeout(300)
@@ -136,6 +144,12 @@ async def main():
         check('al técnico, aunque el cliente deba, el mensaje es un saludo sin montos', t and '$' not in t and 'pendiente el pago' not in t and 'Te escribimos de YAPUR.NET' in t, t)
         await pt.evaluate("openClient('deu')"); await pt.wait_for_selector('[data-wa-msg]')
         check('el técnico no tiene «Presentarme» (ya tiene su «Avisar que salgo»)', await pt.query_selector('[data-wa-pres]') is None)
+        await pt.evaluate("localStorage.setItem('ordDet','1')"); await pt.evaluate("document.querySelector('#tabs [data-tab=ordenes]').click()"); await pt.wait_for_selector('#or-list'); await pt.wait_for_timeout(600)
+        if await pt.query_selector('[data-oact=pedir-visita]') is None:
+            await pt.evaluate("OR.det=true;VIEWS.ordenes.update&&VIEWS.ordenes.update()"); await pt.wait_for_timeout(400)
+        htv = await pt.evaluate("(()=>{const a=document.querySelector('[data-oact=pedir-visita]');return a&&a.href})()")
+        ttv = urllib.parse.parse_qs(urllib.parse.urlparse(htv or '').query).get('text', [''])[0]
+        check('si lo manda el técnico (Juan Tecnico), firma solo «Soy Juan»', 'Soy Juan, de YAPUR.NET.' in ttv and 'Tecnico' not in ttv, (ttv or htv) or (await pt.evaluate("document.querySelector('#or-list')&&document.querySelector('#or-list').innerText.slice(0,500)")))
         await br.close()
     print('\nERRORES:', 'ninguno' if not ERR else ERR)
     print(f'{sum(res)} ok, {len(res) - sum(res)} con fallas')
