@@ -9431,7 +9431,7 @@ const SENAL={d:null,t:0};
 async function senalCargar(forzar,vec){
   if(!forzar&&SENAL.d&&Date.now()-SENAL.t<60e3&&(!vec||SENAL.vec))return SENAL.d;
   SENAL.d=await NET.api('GET','/api/olt'+(vec?'?vec=1':''));SENAL.t=Date.now();
-  if(SENAL.d.cand)SENAL.cand=SENAL.d.cand;if(SENAL.d.desc)SENAL.desc=SENAL.d.desc;
+  if(SENAL.d.cand)SENAL.cand=SENAL.d.cand;if(SENAL.d.desc)SENAL.desc=SENAL.d.desc;if(SENAL.d.sinOnu)SENAL.sinOnu=SENAL.d.sinOnu;
   if(SENAL.d.vec)SENAL.vec=SENAL.d.vec;   /* las vecinas de las ONU sin cliente solo vienen cuando la pantalla de Señal las pide: se guardan aparte para que el aviso de cada 15 min no las borre */
   senalBadge();return SENAL.d;
 }
@@ -9442,9 +9442,14 @@ function senalVecinas(port){
   return `<div class="small muted" style="margin-top:4px">Vecinas en el PON ${esc(pon)}: ${l.map(x=>`ONU ${x[0]} · ${esc(x[1])}${x[2]?' ('+esc(x[2])+')':''}`).join(' — ')}</div>`;
 }
 /* clientes que pueden ser el dueño de una ONU sin cliente, descartando a los que ya tienen su ONU (los calcula el servidor): se vincula tocándolo y confirmando */
-function senalCand(k){
-  const l=(SENAL.cand||{})[k];if(!l||!l.length)return '';
-  return `<div class="sn-cand" style="margin-top:8px"><div class="small muted">Puede ser (clientes que todavía no tienen ONU):</div>${l.map(x=>`<button class="btn small" type="button" data-cand="${esc(x.cid)}" data-k="${esc(k)}" style="display:block;width:100%;text-align:left;margin-top:4px;white-space:normal"><b>${esc(x.n)}</b>${x.ip?' · <span class="mono">'+esc(x.ip)+'</span>':''}<span class="muted small" style="display:block">${esc(x.m)}${x.dir?' · '+esc(x.dir):''}</span></button>`).join('')}</div>`;
+function senalCand(o){
+  const k=o.k,l=(SENAL.cand||{})[k]||[],m=/^(\d+)\/(\d+)$/.exec(o.port||''),pon=m?m[1]:'',id=m?+m[2]:0;
+  const btn=(x,det)=>`<button class="btn small" type="button" data-cand="${esc(x.cid)}" data-k="${esc(k)}" style="display:block;width:100%;text-align:left;margin-top:4px;white-space:normal"><b>${esc(x.n)}</b>${x.ip?' · <span class="mono">'+esc(x.ip)+'</span>':''}<span class="muted small" style="display:block">${esc(det)}</span></button>`;
+  /* si no hay una propuesta clara, igual se ven TODOS los clientes de ese PON que todavía no tienen ONU, los de IP más cerca del número de la ONU primero (el número de ONU y el final de la IP suelen seguir el orden de instalación) */
+  const vistos=new Set(l.map(x=>x.cid)),resto=((SENAL.sinOnu||{})[pon]||[]).filter(x=>!vistos.has(x.cid)).sort((a,b)=>(a.ipn?Math.abs(a.ipn-id):1e3)-(b.ipn?Math.abs(b.ipn-id):1e3)||a.n.localeCompare(b.n));
+  if(!l.length&&!resto.length)return '';
+  return `<div class="sn-cand" style="margin-top:8px">${l.length?`<div class="small muted">Puede ser (clientes que todavía no tienen ONU):</div>${l.map(x=>btn(x,x.m+(x.dir?' · '+x.dir:''))).join('')}`:''}
+    ${resto.length?`<details${l.length?'':' open'} style="margin-top:6px"><summary class="small"><b>${l.length?'Otros ':''}${resto.length} ${resto.length===1?'cliente':'clientes'} del PON ${esc(pon)} sin ONU</b> <span class="muted">(primero los de IP más cerca de ${id})</span></summary>${resto.map(x=>btn(x,'del PON '+pon+(x.dir?' · '+x.dir:''))).join('')}</details>`:''}</div>`;
 }
 function senalCandClic(cont,alVincular){
   cont.addEventListener('click',async ev=>{
@@ -9483,7 +9488,7 @@ function senalOnuSuelta(o,alVincular){
     <p><b>${esc(nombre)}</b>${o.rx!=null?` <span class="chip ${o.rx<(SENAL.d&&SENAL.d.umbral)?'bad':''}">${o.rx} dBm</span>`:''}</p>
     <p class="small muted">${o.port?`PON ${esc(pon)} · ONU ${esc(id)} · `:''}Serie <span class="mono">${esc(o.k)}</span>${o.est?' · '+esc(o.est):''}</p>
     ${o.name?'':'<p class="small muted">En la OLT no tiene ningún nombre cargado: buscala por la serie, o entrá al PON y mirá ese número de ONU.</p>'}
-    ${senalCand(o.k)}${senalVecinas(o.port)||'<p class="small muted">No hay otras ONU con cliente cerca en este PON.</p>'}
+    ${senalCand(o)}${senalVecinas(o.port)||'<p class="small muted">No hay otras ONU con cliente cerca en este PON.</p>'}
     <p class="small muted">Buscá el cliente por su nombre o su IP y tocalo: la ONU queda vinculada y su potencia aparece en su ficha.</p>
     <input class="sn-q" placeholder="Buscar cliente por nombre o IP…" autocomplete="off"><div class="sn-res"></div></div>`,
     onMount:body=>{senalBuscador($('.sn-q',body),$('.sn-res',body),o.k,()=>{closeModal();alVincular();});senalCandClic(body,()=>{closeModal();alVincular();});}});
@@ -9549,7 +9554,7 @@ VIEWS.senal={
       h+=d.lista.length?`<h3>Con mala señal (${d.lista.length})</h3><div class="list">${d.lista.map(o=>`<div class="card sn-row" data-cid="${esc(o.cid||'')}" data-k="${esc(o.k)}"><div class="between"><b>${esc(o.cn||'ONU sin cliente')}</b><span class="chip bad">${o.rx} dBm</span></div><div class="small muted">${o.cd?esc(o.cd)+' · ':''}${o.port?'Puerto '+esc(o.port)+' · ':''}<span class="mono">${esc(o.k)}</span>${o.est?' · '+esc(o.est):''}</div>${!o.cid&&!tec?senalVecinas(o.port)+'<div class="small" style="margin-top:4px"><b>Tocá para ver de quién puede ser y vincularla</b></div>':''}</div>`).join('')}</div>`
         :'<div class="card"><p>✔ Ninguna ONU está por debajo del límite.</p></div>';
     }
-    if(!tec&&d.sin&&d.sin.length)h+=`<div class="card"><details><summary><b>ONU sin cliente (${d.sin.length})</b></summary><p class="small muted">Si aparece el cliente en «Puede ser», tocalo y confirmá. Si no, buscalo por su nombre o su IP y tocalo: la ONU queda vinculada y su potencia aparece en su ficha.</p>${senalDescarte()}<div class="list" id="sn-sin">${d.sin.map(o=>`<div class="sn-sin" data-k="${esc(o.k)}"><div class="between"><b>${esc(o.name||'(sin nombre en la OLT)')}</b>${o.rx!=null?`<span class="chip ${o.rx<d.umbral?'bad':''}">${o.rx} dBm</span>`:''}</div><div class="small muted">Puerto ${esc(o.port||'?')} · <span class="mono">${esc(o.k)}</span>${o.sinLectura?` · sin lectura hace ${senalSeg(o.sinLectura*3600)} (apagada o retirada)`:''}</div>${senalCand(o.k)}${senalVecinas(o.port)}<input class="sn-q" placeholder="Buscar cliente por nombre o IP…" autocomplete="off"><div class="sn-res"></div></div>`).join('')}</div></details></div>`;
+    if(!tec&&d.sin&&d.sin.length)h+=`<div class="card"><details><summary><b>ONU sin cliente (${d.sin.length})</b></summary><p class="small muted">Si aparece el cliente en «Puede ser», tocalo y confirmá. Si no, buscalo por su nombre o su IP y tocalo: la ONU queda vinculada y su potencia aparece en su ficha.</p>${senalDescarte()}<div class="list" id="sn-sin">${d.sin.map(o=>`<div class="sn-sin" data-k="${esc(o.k)}"><div class="between"><b>${esc(o.name||'(sin nombre en la OLT)')}</b>${o.rx!=null?`<span class="chip ${o.rx<d.umbral?'bad':''}">${o.rx} dBm</span>`:''}</div><div class="small muted">Puerto ${esc(o.port||'?')} · <span class="mono">${esc(o.k)}</span>${o.sinLectura?` · sin lectura hace ${senalSeg(o.sinLectura*3600)} (apagada o retirada)`:''}</div>${senalCand(o)}${senalVecinas(o.port)}<input class="sn-q" placeholder="Buscar cliente por nombre o IP…" autocomplete="off"><div class="sn-res"></div></div>`).join('')}</div></details></div>`;
     h+='<div id="sn-caidas"></div>';
     if(isAdmin())h+=`<div class="card"><h3>Configuración (administrador)</h3>
       ${F('Límite de alerta (dBm)','sn-um',`<input id="sn-um" inputmode="decimal" value="${d.umbral}">`,'Se avisa cuando la potencia recibida es peor (más negativa) que este valor.')}
@@ -10120,7 +10125,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='a72c2c6a89';
+const BUILD='6d597cae1a';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
