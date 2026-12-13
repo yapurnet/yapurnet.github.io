@@ -40,6 +40,24 @@ check('el que nunca había contestado y por fin contesta se avisa en línea', ca
 for x in cam1: est[x[0]]['rep'] = 1
 check('el otro cliente sí cae a la 3.ª ronda, con la hora de la primera que faltó', [x for x in cam3 if x[0] == 'a'] == [['a', 0, 11000]])
 
+# ---- cuidado del cupo: un cliente que parpadea no se avisa sin parar ----
+HORA = 3600e3
+def con_ch(est, id_, ch): e = {k: dict(v) for k, v in est.items()}; e[id_] = dict(e.get(id_) or {'f': 0, 't0': None, 'vio': True, 'rep': 1}); e[id_]['ch'] = ch; return e
+base = {'a': {'f': 0, 't0': None, 'vio': True, 'rep': 1}, 'b': {'f': 0, 't0': None, 'vio': True, 'rep': 1}, 'n': {'f': 0, 't0': None, 'vio': True, 'rep': 1}}
+ahora = 10 * HORA
+cae_a = {'10.0.0.1': False, '10.0.0.2': True, '10.0.0.3': True}
+e = con_ch(base, 'a', [ahora - 50 * 60e3, ahora - 40 * 60e3, ahora - 30 * 60e3, ahora - 5 * 60e3]); e['a']['f'] = 2; e['a']['t0'] = ahora - 120e3
+cam, _ = M.decidir(e, L, cae_a, ahora)
+check('parpadeo: 4 avisos en una hora y el último hace 5 minutos: no se vuelve a avisar', cam == [])
+cam, _ = M.decidir(e, L, cae_a, ahora + 11 * 60e3)
+check('parpadeo: pasados 15 minutos del último aviso sí se avisa (con la hora de la primera que faltó)', cam == [['a', 0, ahora - 120e3]])
+e = con_ch(base, 'a', [ahora - 50 * 60e3, ahora - 40 * 60e3, ahora - 30 * 60e3]); e['a']['f'] = 2; e['a']['t0'] = ahora - 120e3
+cam, _ = M.decidir(e, L, cae_a, ahora)
+check('parpadeo: con solo 3 avisos en la hora se sigue avisando normal', cam == [['a', 0, ahora - 120e3]])
+e = con_ch(base, 'a', [ahora - 3 * HORA, ahora - 2.5 * HORA, ahora - 2 * HORA, ahora - 1.5 * HORA]); e['a']['f'] = 2; e['a']['t0'] = ahora - 120e3
+cam, nuevo = M.decidir(e, L, cae_a, ahora)
+check('parpadeo: los avisos de hace más de una hora no cuentan (y se olvidan)', cam == [['a', 0, ahora - 120e3]] and nuevo['a']['ch'] == [])
+
 # ---- main: archivos, avisos y la protección contra fallas propias ----
 tmp = tempfile.mkdtemp()
 M.ARCH_LISTA = os.path.join(tmp, 'lista.json'); M.ARCH_ESTADO = os.path.join(tmp, 'estado.json'); M.AQUI = tmp
@@ -74,6 +92,23 @@ check('main: y se reintenta en la ronda siguiente', len(enviados) == 1 and envia
 corre(); check('main: avisado, no se repite', enviados == [])
 tabla.clear(); corre()
 check('main: vuelve y se avisa', enviados == [[['c05', 1]]])
+# la app pide esperar (429): se guardan los cambios, se espera 10 minutos y se reintenta
+import urllib.error
+llamadas = []
+def http_429(metodo, ruta, cuerpo=None):
+    if ruta == '/ips': return {'c': [[i, ip] for i, ip in LISTA]}
+    llamadas.append(cuerpo['c']); raise urllib.error.HTTPError('http://x', 429, 'cupo', {}, None)
+M.http = http_429
+tabla.clear(); tabla['10.1.0.7'] = False
+corre(); corre(); llamadas.clear(); corre()   # 3.ª ronda sin respuesta: debería avisar y la app contesta 429
+est = M.json_de(M.ARCH_ESTADO, {})
+check('429: no se da por avisado y queda anotada la pausa de unos 10 minutos', len(llamadas) == 1 and est['c']['c07']['rep'] == 1 and 500 < est['pausa'] - time.time() <= 600)
+llamadas.clear(); corre(); corre()
+check('429: durante la pausa no se vuelve a llamar a la app (ni siquiera el latido)', llamadas == [])
+est = M.json_de(M.ARCH_ESTADO, {}); est['pausa'] = time.time() - 1; M.guardar(M.ARCH_ESTADO, est)
+M.http = http_falso; falla_app[0] = False; corre()
+check('429: pasada la pausa se reintenta y el cambio llega (no se perdió)', enviados == [[['c07', 0, enviados[0][0][2]]]] and M.json_de(M.ARCH_ESTADO, {})['c']['c07']['rep'] == 0)
+tabla.clear(); corre(); M.http = http_falso
 # la lista de IP: se guarda, se reutiliza y sirve si la app no contesta
 check('lista: queda guardada para no pedirla cada minuto', M.json_de(M.ARCH_LISTA, {}).get('c') == [list(x) for x in LISTA])
 M.http = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('sin conexión'))

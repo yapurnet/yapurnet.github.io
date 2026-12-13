@@ -766,6 +766,7 @@ const REP_BYTES = 3e6;               // tamaño máximo (aprox.) de cada envío
 const REP_ESPERA_MAX = 30 * 60e3;    // si el otro servidor no responde, se reintenta cada vez más lento: como mucho cada 30 minutos
 const REP_VERIF_MS = 6 * 3600e3;     // cada 6 horas como mucho se comparan las cantidades de los dos servidores para detectar diferencias
 const REP_OK_ESPERA = /^\/api\/(login|logout|ticket|replica\/)/;   // lo único que un servidor en espera acepta además de leer
+const CLI_TOPE_ESC = 12000;          // filas que el monitor de clientes puede escribir por día (12 % del tope de 100.000); pasado esto, los avisos esperan al día siguiente (el programa los guarda y reintenta)
 const PING_SALTOS = 5;               // en reposo el router se saltea 5 de sus corridas de 10 s: consulta una vez por minuto
 
 /* ================= ubicación de los técnicos en horario laboral ================= */
@@ -2222,6 +2223,20 @@ export class YapurDB extends DurableObject {
     });
     return { ok: true, nodos: n };
   }
+  /* quién está en línea y quién sin respuesta, para las tarjetas de la lista de Clientes. Solo ids (sin nombres ni IP). Se arma una vez y queda en memoria hasta que cambia algo
+     (así abrir la lista seguido no lee la base); «visto» = cuándo avisó por última vez el programa que mide, para que la app no muestre un dato viejo como si fuera de ahora */
+  clientesEnMemoria() {
+    if (!this.CLI_ON) {
+      const on = [], off = [];
+      for (const f of this.q("SELECT k, on_, desde FROM est WHERE k>='C:' AND k<'C;'")) { if (f.on_ === 0) off.push([f.k.slice(2), f.desde]); else on.push(f.k.slice(2)); }
+      this.CLI_ON = { on, off };
+    }
+    return this.CLI_ON;
+  }
+  clientesOnline() {
+    const m = this.clientesEnMemoria(), v = this.q1("SELECT v FROM meta WHERE k='clivisto'");
+    return { ahora: Date.now(), visto: v ? Number(v.v) || null : null, on: m.on, off: m.off };
+  }
   /* el mismo token del lector de la OLT (app_token.txt) sirve para los programas que miden: se compara su hash y se frena al que prueba muchos */
   async oltTokenOk(request) {
     const ip = this.clientIp(request), key = 'olt|' + ip;
@@ -2246,11 +2261,16 @@ export class YapurDB extends DurableObject {
       }
     }
     /* los clientes dados de baja (o sin IP) dejan de figurar; su historial se borra solo a los 60 días */
-    for (const f of this.q("SELECT k FROM est WHERE k>='C:' AND k<'C;'")) if (!claves.has(f.k)) this.sql.exec('DELETE FROM est WHERE k=?', f.k);
+    const m = this.clientesEnMemoria();   /* se compara con la lista que ya está en memoria: casi nunca hay que leer la base */
+    for (const id of [...m.on, ...m.off.map(x => x[0])]) if (!claves.has('C:' + id)) { this.sql.exec('DELETE FROM est WHERE k=?', 'C:' + id); this.CLI_ON = null; }
     return { c: lista.slice(0, 1500) };
   }
   async clientesEstado(request, raw) {
     await this.oltTokenOk(request);
+    /* cuidado del cupo gratis (el 12/12/2026 una consulta gastó el 83 % de las lecturas del día): con el freno del cupo en nivel 2 o más, o pasado el tope diario de este monitor, no se escribe nada;
+       el programa guarda los cambios, espera 10 minutos y reintenta, así que no se pierde ninguno */
+    const esc = (this.usoDia().f['POST /api/clientes/estado'] || [0, 0])[1], tope = Number(this.env.CLI_TOPE_ESC) || CLI_TOPE_ESC;
+    if (this.frenoNivel().nivel >= 2 || esc >= tope) throw httpErr(429, 'El servidor está cerca del cupo diario: los cambios de los clientes esperan y se guardan más tarde.', 'resource_exhausted');
     const b = readBody(raw, 6e4), lista = Array.isArray(b.c) ? b.c.slice(0, 400) : [], ts = Date.now();
     let n = 0;
     this.tx(() => {
@@ -2264,6 +2284,7 @@ export class YapurDB extends DurableObject {
         else if (!f || f.on_ === -1) { ins(1, ts); n++; }
         else if (f.on_ === 0) { this.sql.exec('UPDATE evt SET dur=? WHERE k=? AND ts=?', Math.max(0, ts - f.desde), k, f.desde); ins(1, ts); n++; }
       }
+      if (n) this.CLI_ON = null;   /* la lista de en línea / sin respuesta (clientesOnline) se arma de nuevo */
       /* «el programa está midiendo»: se anota cada 4 minutos como mucho (con cambios o sin ellos) */
       if (!this.CLI_V || ts - this.CLI_V > 240e3) { this.CLI_V = ts; this.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('clivisto',?)", String(ts)); }
     });
@@ -2397,7 +2418,7 @@ export class YapurDB extends DurableObject {
   caidasVer(u) {
     if (u.role !== 'admin' && !effPerms(u).red) throw httpErr(403, 'Tu usuario no puede ver las caídas.', 'permission_denied');
     const ahora = Date.now(), tec = u.role === 'tecnico', D = 864e5, ind = this.oltIndice(), dia = ts => arTime(ts).fecha;
-    const nodos = tec ? [] : this.q("SELECT * FROM est WHERE k LIKE 'N:%' ORDER BY k").map(f => {
+    const nodos = tec ? [] : this.q("SELECT * FROM est WHERE k>='N:' AND k<'N;' ORDER BY k").map(f => {
       const n = f.k.slice(2), c7 = this.caidoMs(f.k, ahora - 7 * D, ahora, ahora), c30 = this.caidoMs(f.k, ahora - 30 * D, ahora, ahora), b0 = Math.floor(ahora / 6e5), pm = new Map(this.q('SELECT * FROM nodomin WHERE n=? AND b>?', n, b0 - 144).map(r => [r.b, r]));
       const tira = []; for (let b = b0 - 143; b <= b0; b++) { const r = pm.get(b); tira.push(r ? Math.round(100 * (r.sent - r.rec) / r.sent) : -1); }
       const ult = this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 8', f.k).map(e => ({ ts: e.ts, dur: e.dur }));
@@ -2420,8 +2441,8 @@ export class YapurDB extends DurableObject {
     /* al técnico no se le muestra el total de ONU ni las que no tienen cliente: solo las caídas que puede atender */
     const conCliente = a => tec ? a.filter(x => x.cid) : a;
     /* clientes con ping a su IP (las filas «C:» de est; se piden por rango de clave para leer solo esas). Sin nombres: la app los busca entre sus clientes */
-    const cl = this.q("SELECT k, on_, desde FROM est WHERE k>='C:' AND k<'C;'"), cv = this.q1("SELECT v FROM meta WHERE k='clivisto'");
-    const clientes = { medidos: cl.length, visto: cv ? Number(cv.v) || null : null, caidos: cl.filter(f => f.on_ === 0).sort((a, b) => a.desde - b.desde).slice(0, 300).map(f => ({ id: f.k.slice(2), desde: f.desde })) };
+    const cm = this.clientesEnMemoria(), cv = this.q1("SELECT v FROM meta WHERE k='clivisto'");
+    const clientes = { medidos: cm.on.length + cm.off.length, visto: cv ? Number(cv.v) || null : null, caidos: cm.off.slice().sort((a, b) => a[1] - b[1]).slice(0, 300).map(f => ({ id: f[0], desde: f[1] })) };
     return { ahora, nodos, clientes, onus: { total: tec ? null : (tot ? tot.c : 0), caidas: tec ? conCliente(hoy).length : (tot ? tot.off || 0 : 0), dias: dias.map(d => ({ d, n: porDia.get(d) })), top: conCliente(top), ahoraCaidas: conCliente(hoy) } };
   }
   oltClienteDe(cid) {
@@ -2457,7 +2478,7 @@ export class YapurDB extends DurableObject {
   histNodoDe(c) {
     const nm = v => String(v || '').toUpperCase().replace(/NODO/g, '').replace(/[^A-Z]/g, ''), want = nm(c.nodo);
     if (want.length < 2 || String(c.tec || '') === 'fibra') return null;
-    const f = this.q("SELECT * FROM est WHERE k LIKE 'N:%'").find(x => nm(x.k.slice(2)) === want);
+    const f = this.q("SELECT * FROM est WHERE k>='N:' AND k<'N;'").find(x => nm(x.k.slice(2)) === want);
     if (!f) return null;
     const ahora = Date.now(), c7 = this.caidoMs(f.k, ahora - 7 * 864e5, ahora, ahora);
     return { n: f.k.slice(2), on: f.on_, desde: f.desde, caidas7: c7.n, min7: Math.round(c7.ms / 6e4), ult: this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 12', f.k).map(e => ({ ts: e.ts, dur: e.dur })) };
@@ -4395,7 +4416,7 @@ export class YapurDB extends DurableObject {
     const total = Object.values(u.n).reduce((x, n) => x + n, 0);
     let ws = 0; try { ws = this.ctx.getWebSockets().length; } catch (e) { /* sin WebSocket */ }
     const fr = this.frenoNivel();
-    return { dia, freno: { nivel: fr.nivel, uso: Math.round(fr.p * 100) }, total, pedidos: pedidos.slice(0, 30), despierto: Math.round(u.aw), gbs: Math.round(u.aw * 0.125), leidas: u.fr, escritas: u.fw, ws, sse: this.streams.size, routersPing: this.pingRouters().length, ahora: Date.now() };
+    return { dia, freno: { nivel: fr.nivel, uso: Math.round(fr.p * 100) }, clientes: { escritas: (u.f['POST /api/clientes/estado'] || [0, 0])[1], tope: Number(this.env.CLI_TOPE_ESC) || CLI_TOPE_ESC }, total, pedidos: pedidos.slice(0, 30), despierto: Math.round(u.aw), gbs: Math.round(u.aw * 0.125), leidas: u.fr, escritas: u.fw, ws, sse: this.streams.size, routersPing: this.pingRouters().length, ahora: Date.now() };
   }
 
   async api(request, url, raw) {
@@ -4612,6 +4633,7 @@ export class YapurDB extends DurableObject {
     if (p === '/api/nodos/ingest' && m === 'POST') return send(200, await this.nodosIngest(request, raw));
     if (p === '/api/clientes/ips' && m === 'GET') return send(200, await this.clientesIps(request));
     if (p === '/api/clientes/estado' && m === 'POST') return send(200, await this.clientesEstado(request, raw));
+    if (p === '/api/clientes/online' && m === 'GET') { await this.needAuth(request); return send(200, this.clientesOnline()); }
     if (p === '/api/consumo/ingest' && m === 'POST') return send(200, await this.consumoIngest(request, raw));
     if (p === '/api/consumo' && m === 'GET') return send(200, this.consumoVer((await this.needAuth(request)).user, url.searchParams.get('dias')));
     if (p === '/api/consumo/cliente' && m === 'GET') return send(200, this.consumoCliente((await this.needAuth(request)).user, String(url.searchParams.get('ip') || ''), url.searchParams.get('n')));

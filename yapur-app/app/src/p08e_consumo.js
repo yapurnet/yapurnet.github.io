@@ -255,6 +255,26 @@ function consHtml(d){
     <p class="small muted">La bajada es lo que descargó el cliente de internet y la subida lo que mandó. El pico es la velocidad más alta medida en un tramo de 5 minutos. La marca negra de la barra es el 90 % de la velocidad del plan. «Llega al límite» significa que en algún tramo usó el 90% o más de la velocidad de su plan.</p>`;
   return h;
 }
+/* ----- «En línea» / «Sin respuesta» en la tarjeta del cliente (lista de Clientes) -----
+   Sale del ping a la IP de cada cliente que hace el programa del contenedor. Se pide la lista de ids (liviana, el servidor la tiene en memoria) y se renueva cada 90 segundos mientras
+   está abierta la lista. Si el programa dejó de avisar hace más de 15 minutos no se muestra nada: un «En línea» viejo engaña. */
+const ONL={d:null,next:0,pide:false,t:0};
+function onlinePedir(){
+  if(ONL.pide||Date.now()<ONL.next)return;
+  ONL.pide=true;
+  const repintar=()=>{try{if(S.tab==='clientes'&&VIEWS.clientes)VIEWS.clientes.update();}catch(e){}};
+  NET.api('GET','/api/clientes/online',undefined,{noKick:true,timeout:10000}).then(d=>{
+    ONL.d={on:new Set(d.on||[]),off:new Map(d.off||[]),visto:d.visto||0,ahora:d.ahora||Date.now()};ONL.next=Date.now()+85e3;ONL.pide=false;repintar();
+    if(!ONL.t)ONL.t=setTimeout(()=>{ONL.t=0;if(S.tab==='clientes')onlinePedir();},90e3);
+  }).catch(()=>{ONL.next=Date.now()+60e3;ONL.pide=false;});
+}
+const onlineVigente=()=>!!ONL.d&&ONL.d.visto&&Date.now()-ONL.d.visto<15*6e4;
+const onlineSinResp=c=>onlineVigente()&&c.estado!=='baja'&&ONL.d.off.has(c.id);
+function onlineChip(c){
+  if(!onlineVigente()||c.estado==='baja')return '';
+  if(ONL.d.off.has(c.id))return `<span class="chip bad" title="Sin respuesta al ping desde ${esc(cdFecha(ONL.d.off.get(c.id)))}">Sin respuesta · hace ${esc(cdDur(Date.now()-ONL.d.off.get(c.id)))}</span>`;
+  return ONL.d.on.has(c.id)?'<span class="chip ok">En línea</span>':'';
+}
 /* ----- consumo y señal en la tarjeta del cliente (lista de Clientes) -----
    Se pide una sola vez el resumen de 7 días y se renueva cada 10 minutos como mucho (el programa de la EMS lo actualiza una vez por hora);
    se cruza con cada cliente por IP. La señal sale de la misma lectura que la app ya baja cada 15 minutos para la pestaña Señal: no suma pedidos. */

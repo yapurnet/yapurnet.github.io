@@ -257,6 +257,17 @@ async function call(method, p, body, token) {
     await call('GET', '/api/clientes/ips', undefined, TK);
     r = await call('GET', '/api/caidas', undefined, A);
     t('clientes: al pedir la lista se limpia al cliente que ya no se mide (dado de baja)', med3 === 3 && r.j.clientes.medidos === 2, [med3, r.j.clientes]);
+    /* quién está en línea y quién no, para las tarjetas de la lista (solo ids, queda en memoria hasta que algo cambia) */
+    r = await call('GET', '/api/clientes/online', undefined, undefined);
+    t('online: sin sesión no se pide', r.s === 401, r);
+    r = await call('GET', '/api/clientes/online', undefined, T);
+    t('online: el técnico sí lo ve (solo ids, sin nombres ni IP)', r.s === 200 && Array.isArray(r.j.on) && r.j.on.includes('w') && r.j.on.includes('z2') && r.j.off.length === 0 && typeof r.j.visto === 'number' && !JSON.stringify(r.j).includes('192.168'), r.j);
+    await call('POST', '/api/clientes/estado', { c: [['z2', 0, Date.now() - 5 * 60e3]] }, TK);
+    r = await call('GET', '/api/clientes/online', undefined, A);
+    t('online: apenas cae un cliente la lista lo trae como sin respuesta, con desde cuándo', r.s === 200 && r.j.off.length === 1 && r.j.off[0][0] === 'z2' && Math.abs(r.j.off[0][1] - (Date.now() - 5 * 60e3)) < 5000 && !r.j.on.includes('z2') && r.j.on.includes('w'), r.j);
+    await call('POST', '/api/clientes/estado', { c: [['z2', 1]] }, TK);
+    r = await call('GET', '/api/clientes/online', undefined, A);
+    t('online: y vuelve a figurar en línea cuando responde', r.j.off.length === 0 && r.j.on.includes('z2'), r.j);
     r = rPrev;
     t('al técnico no se le muestra el total de ONU ni las ONU sin cliente', r.j.onus.total === null && r.j.onus.top.every(x => x.cid) && r.j.onus.ahoraCaidas.every(x => x.cid), r.j.onus);
     r = await call('GET', '/api/caidas', undefined, undefined);
