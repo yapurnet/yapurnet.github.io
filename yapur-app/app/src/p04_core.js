@@ -126,7 +126,7 @@ function dbError(e){
 }
 /* Historial del cliente: cada cambio de estado (corte, reconexión, baja…) o de plan queda anotado con su fecha en c.hist = [{f,t,d}] (los 80 últimos).
    Se anota acá, en el único lugar por donde pasan todas las modificaciones de clientes, comparando con lo que había. */
-const HIST_TIPOS={corte:'Corte por falta de pago',reconexion:'Reconexión',activacion:'Servicio activado',baja:'Baja del servicio',reactivacion:'Reactivado',plan:'Cambio de plan',potencia:'Potencia de la ONU'};
+const HIST_TIPOS={corte:'Corte por falta de pago',reconexion:'Reconexión',activacion:'Servicio activado',baja:'Baja del servicio',reactivacion:'Reactivado',plan:'Cambio de plan',potencia:'Potencia de la ONU',importes:'Importes de la deuda'};
 function histEventos(old,nw){
   const ev=[],f=todayStr();
   if(!old||!nw)return ev;
@@ -215,8 +215,11 @@ function extrasAt(c,per){
   const ids=stateAt(c,per).extras;const l=serviciosList();
   return (Array.isArray(ids)?ids:[]).map(id=>l.find(s=>s.id===id)).filter(Boolean);
 }
-/* total de un mes: plan de internet + servicios adicionales */
-const priceAt=(c,per)=>priceBaseAt(c,per)+extrasAt(c,per).reduce((t,s)=>t+histPrice(s,per),0);
+/* total de un mes: plan de internet + servicios adicionales.
+   cliente.mesImp = {'AAAA-MM': importe}: el administrador fijó a mano lo que vale ese mes (por ejemplo un mes viejo que se cobraba otro valor, o 0 si no corresponde cobrarlo); reemplaza al total. */
+const mesImpDe=(c,per)=>{const m=c&&c.mesImp;if(!m||typeof m!=='object'||!hasNum(m[per])||Number(m[per])<0)return null;return Number(m[per]);};
+const priceBaseSinMes=(c,per)=>priceBaseAt(c,per)+extrasAt(c,per).reduce((t,s)=>t+histPrice(s,per),0);
+const priceAt=(c,per)=>{const o=mesImpDe(c,per);return o!==null?o:priceBaseSinMes(c,per);};
 /* lo que vale hoy */
 const priceBase=c=>priceBaseAt(c,curMonth());
 const priceOf=c=>priceAt(c,curMonth());

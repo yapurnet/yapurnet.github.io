@@ -470,6 +470,79 @@ function repartirDeuda(d,medios){
   }
   return out;
 }
+/* ===== importe de cada mes (solo administración) =====
+   Cuando un cliente debe meses viejos, no todos valían lo mismo: acá se cambia el importe de cada mes anterior (cliente.mesImp) y desde qué mes se cobra.
+   Lo que ya pagó no se toca. El mes en curso no se edita: sale del plan. */
+function openImportesMeses(clientId,volver){
+  const c=S.clientes.get(clientId);if(!c)return toast('No se encontró el cliente','bad');
+  if(!can('precios')||!can('editarClientes'))return toast('Tu perfil no puede cambiar los importes','bad');
+  const b=billing(c);if(!b.aplica)return toast('Este cliente no genera deuda (sin cargo, de baja o sin activar)','bad');
+  const cur=curMonth(),piso=addMonths(cur,-35),per0=b.periods.length?b.periods[0].per:cur,pagado=S.paidIdx.get(c.id)||new Map();
+  const fm=v=>{const r=Math.round(v*100)/100;return String(r).replace('.',',');};
+  const baseDe=per=>priceBaseSinMes(c,per);                      /* lo que vale el mes sin el importe puesto a mano */
+  const typed=new Map();                                           /* lo escrito en cada fila (por mes), para no perderlo si se cambia el mes de inicio */
+  const meses=desde=>{const l=[];for(let p=desde;p<cur;p=addMonths(p,1))l.push(p);return l;};
+  openModal({title:'Deuda mes por mes',html:`<div><div style="font-weight:700;font-size:17px;overflow-wrap:anywhere">${esc(c.nombre)}</div>
+    <div class="hint">Cambiá lo que se le cobra cada mes anterior (si pagaba otro valor, o 0 si ese mes no corresponde). Lo que ya pagó queda como está. El mes en curso no se toca: sale del plan.</div>
+    ${F('Cobrar desde (mes)','im-desde',`<input id="im-desde" type="month" min="${piso}" max="${cur}" value="${esc(per0)}">`,'Antes de este mes no se genera deuda. Podés ir hasta 35 meses atrás.')}
+    <div class="field"><label for="im-todos">El mismo importe para todos los meses</label><div class="pd-row" style="grid-template-columns:minmax(0,1fr) auto"><input id="im-todos" type="text" inputmode="decimal" autocomplete="off" placeholder="14000"><button class="btn small" type="button" id="im-aplicar">Poner en todos</button></div></div>
+    <div class="pd-deuda" id="im-filas"></div>
+    <div class="hint" id="im-res"></div>
+    <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="button" id="im-go">Guardar</button></div></div>`,
+  onMount(el){
+    const filas=$('#im-filas',el),res=$('#im-res',el),dIn=$('#im-desde',el);
+    const valorDe=per=>typed.has(per)?typed.get(per):fm(priceAt(c,per));
+    const dibujar=()=>{
+      const d=dIn.value&&/^\d{4}-\d{2}$/.test(dIn.value)?dIn.value:per0,l=meses(d<piso?piso:d);
+      filas.innerHTML=l.length?l.map(per=>{const pg=pagado.get(per)||0;
+        return `<div class="pd-l" data-per="${per}" style="align-items:center"><label for="im-${per}" style="flex:1">${esc(monthLabel(per))}${pg>0?`<span class="small muted"> · ya pagó ${esc(fmtMoney(pg))}</span>`:''}</label><input id="im-${per}" data-imp type="text" inputmode="decimal" autocomplete="off" style="width:118px;text-align:right" value="${esc(valorDe(per))}"></div>`;}).join(''):'<div class="hint">No hay meses anteriores para cobrar: se cobra desde el mes en curso.</div>';
+      resumen();
+    };
+    const leer=()=>[...$$('[data-imp]',filas)].map(i=>({per:i.closest('[data-per]').dataset.per,n:num(i.value)}));
+    const resumen=()=>{
+      const l=leer();let debe=0,mal=false;
+      for(const x of l){if(x.n===null||x.n<0||x.n>1e7){mal=true;continue;}debe+=Math.max(0,x.n-(pagado.get(x.per)||0));}
+      res.className='hint'+(mal?' bad':'');
+      res.textContent=mal?'Revisá los importes: tienen que ser números de 0 en adelante.':`Con estos importes debe ${fmtMoney(Math.round(debe*100)/100)} de meses anteriores${b.periods.some(p=>p.per===cur)?' (sin contar el mes en curso)':''}.`;
+    };
+    filas.addEventListener('input',e=>{const i=e.target.closest('[data-imp]');if(!i)return;typed.set(i.closest('[data-per]').dataset.per,i.value);resumen();});
+    dIn.addEventListener('change',dibujar);
+    $('#im-aplicar',el).addEventListener('click',()=>{
+      const n=num($('#im-todos',el).value);if(n===null||n<0||n>1e7)return toast('Escribí un importe válido para poner en todos los meses','bad');
+      $$('[data-imp]',filas).forEach(i=>{i.value=fm(n);typed.set(i.closest('[data-per]').dataset.per,i.value);});resumen();
+    });
+    $('#im-go',el).addEventListener('click',async()=>{
+      const desde=dIn.value;
+      if(!/^\d{4}-\d{2}$/.test(desde)||desde>cur||desde<piso)return toast('Elegí desde qué mes se cobra (hasta 35 meses atrás)','bad');
+      const l=leer(),nuevo={};let cambios=0;
+      for(const x of l){
+        if(x.n===null||x.n<0||x.n>1e7)return toast('El importe de '+monthLabel(x.per)+' no se entiende','bad');
+        if(Math.abs(x.n-baseDe(x.per))>0.004){nuevo[x.per]=Math.round(x.n*100)/100;}
+      }
+      const ant=c.mesImp&&typeof c.mesImp==='object'?c.mesImp:{},fuera={};   /* lo de meses que no se ven en la lista (antes del «desde» nuevo) queda guardado */
+      for(const k in ant)if(!l.some(x=>x.per===k)&&hasNum(ant[k])&&Number(ant[k])>=0)fuera[k]=Number(ant[k]);
+      const todo=Object.assign({},fuera,nuevo);
+      const keys=Object.keys(todo).sort();
+      if(keys.length>60)return toast('Son demasiados meses con importe propio','bad');
+      const igual=JSON.stringify(Object.keys(ant).sort().map(k=>[k,Number(ant[k])]))===JSON.stringify(keys.map(k=>[k,todo[k]]));
+      const dCambia=desde!==per0;
+      if(igual&&!dCambia){closeModal();return toast('No cambiaste nada');}
+      const patch={mesImp:keys.length?Object.fromEntries(keys.map(k=>[k,todo[k]])):null};
+      if(dCambia){patch.desde=desde;patch.desdeOk=true;}
+      const partes=[];
+      if(dCambia)partes.push('cobra desde '+monthLabel(desde).toLowerCase());
+      if(!igual){const n=keys.length;partes.push(n?n+(n===1?' mes con importe propio':' meses con importe propio'):'importes por mes quitados');}
+      patch.hist=(Array.isArray(c.hist)?c.hist:[]).concat([{f:todayStr(),t:'importes',d:partes.join('; ').slice(0,120)}]).slice(-80);
+      const go=$('#im-go',el);go.disabled=true;
+      try{
+        await saveClient(c,patch);
+        toast('Deuda actualizada');closeModal();
+        if(volver)setTimeout(()=>{const c2=S.clientes.get(clientId);if(c2&&tieneDeuda(c2))openPagarDeuda(clientId);},700);
+      }catch(err){dbError(err);go.disabled=false;}
+    });
+    dibujar();
+  }});
+}
 function openPagarDeuda(clientId){
   const c=S.clientes.get(clientId);if(!c)return toast('No se encontró el cliente','bad');
   if(!can('cobrar')||soloCampo())return toast('Tu perfil no puede registrar cobros','bad');
@@ -482,7 +555,7 @@ function openPagarDeuda(clientId){
   const encurso=d.meses.filter(x=>!x.venc),extra=encurso.length?`<div class="hint" style="margin-top:6px">${encurso.map(x=>esc(monthLabel(x.per))+(d.gm?' · '+esc(x.nombre):'')+' ('+fmtMoney(x.rest)+') todavía no vence: no es deuda.').join(' ')} Si el cliente también lo paga, tocá «Pagar todo».</div>`:'';
   const hayExtra=d.max>d.total+0.005;
   openModal({title:'Pagar deuda',html:`<div><div style="font-weight:700;font-size:17px;overflow-wrap:anywhere">${esc(head.nombre)}${head.codigo?` <span class="muted mono small">#${esc(head.codigo)}</span>`:''}${d.gm?' <span class="chip info">Cuenta unificada</span>':''}</div></div>
-    <div class="pd-deuda">${lineas}<div class="pd-l pd-t"><span>Total que debe</span><b class="tnum">${fmtMoney(d.total)}</b></div></div>${extra}
+    <div class="pd-deuda">${lineas}<div class="pd-l pd-t"><span>Total que debe</span><b class="tnum">${fmtMoney(d.total)}</b></div></div>${can('precios')&&can('editarClientes')&&!d.gm?'<div class="actions start"><button class="btn small" type="button" id="pd-imp">Cambiar el importe de cada mes</button></div>':''}${extra}
     ${hayExtra?`<div class="actions start" id="pd-alcance"><button class="btn small primary" type="button" data-meta="todo">Pagar todo (${fmtMoney(d.max)})</button><button class="btn small" type="button" data-meta="deuda">Solo la deuda (${fmtMoney(d.total)})</button></div>`:''}
     <div class="hint">Escribí cuánto paga. Si lo reparte entre varios medios, tocá «Agregar otro medio de pago». Se aplica primero a lo más viejo.</div>
     <div id="pd-rows"></div>
@@ -492,6 +565,7 @@ function openPagarDeuda(clientId){
     ${F('Fecha del cobro','pd-fecha',`<input id="pd-fecha" type="date" value="${todayStr()}">`)}
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="button" id="pd-go">Registrar pago</button></div>`,
   onMount(el){
+    const bi=$('#pd-imp',el);if(bi)bi.addEventListener('click',()=>openImportesMeses(c.id,true));
     let meta=d.total;   /* lo que completa solo la fila automática: la deuda, o «todo» (deuda + mes en curso) */
     const rows=[{metodo:'efectivo',monto:fm(meta),auto:true}];
     const val=r=>num(r.monto)||0,suma=()=>Math.round(rows.reduce((t,r)=>t+val(r),0)*100)/100;
