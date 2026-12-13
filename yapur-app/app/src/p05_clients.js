@@ -442,7 +442,7 @@ function pingBlock(c){
 }
 /* tarjeta «Caídas» de la ficha: se pide al servidor al abrirla (son pocas filas) y solo se muestra si hay algo para mostrar (la ONU del cliente o su nodo medido) */
 function caidasBlock(c){
-  if(!(can('ubicacion')||can('red'))||c.estado==='baja'||!(/\S/.test(c.nodo||'')||c.equipo))return '';
+  if(!(can('ubicacion')||can('red'))||c.estado==='baja'||!(/\S/.test(c.nodo||'')||c.equipo||/\d/.test(c.ip||'')))return '';
   return '<div class="card flat" id="cd-ficha" style="display:none"></div>';
 }
 async function caidasCargar(c,el){

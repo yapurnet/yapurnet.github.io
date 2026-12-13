@@ -2109,7 +2109,7 @@ export class YapurDB extends DurableObject {
     if (this.oltSnDe(c, mapa) && this.q1('SELECT 1 AS x FROM onus WHERE k=?', this.oltSnDe(c, mapa))) return { sug: [] };
     const { mapa: idx, porId } = this.oltIndice(), ahora = Date.now(), ct = new Set(this.oltToks(c.nombre, true));
     const nuevo = c.estado === 'pendiente' || (/^\d{4}-\d\d-\d\d$/.test(String(c.creado || c.alta || '')) && ahora - Date.parse(String(c.creado || c.alta)) < 30 * 864e5);
-    const desde = new Map(this.q("SELECT k, desde FROM est WHERE k NOT LIKE 'N:%'").map(r => [r.k, r.desde]));
+    const desde = new Map(this.q("SELECT k, desde FROM est WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%'").map(r => [r.k, r.desde]));
     const sug = [];
     for (const o of this.q("SELECT * FROM onus WHERE k NOT LIKE 'CLI%'")) {
       if (this.oltDeOnu(o, idx, porId)) continue;
@@ -2174,7 +2174,7 @@ export class YapurDB extends DurableObject {
     const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
     const todas = new Set(mapa.filter(isPlain).map(x => norm(x.sn)).filter(k => k.length >= 6)), caidas = new Set(off.map(norm));
     if (todas.size < 50 || caidas.size > todas.size * 0.3) return;
-    const filas = new Map(this.q("SELECT * FROM est WHERE k NOT LIKE 'N:%'").map(r => [r.k, r]));
+    const filas = new Map(this.q("SELECT * FROM est WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%'").map(r => [r.k, r]));
     const ins = (k, on, desde, miss, t0) => this.sql.exec('INSERT OR REPLACE INTO est(k,on_,desde,miss,t0,ts) VALUES(?,?,?,?,?,?)', k, on, desde, miss, t0, ts);
     for (const k of todas) {
       const f = filas.get(k), off1 = caidas.has(k);
@@ -2221,6 +2221,53 @@ export class YapurDB extends DurableObject {
       if (bk % 6 === 0) { this.sql.exec('DELETE FROM nodomin WHERE b<?', bk - 14 * 144); this.sql.exec('DELETE FROM evt WHERE ts<?', ts - 60 * 864e5); }
     });
     return { ok: true, nodos: n };
+  }
+  /* el mismo token del lector de la OLT (app_token.txt) sirve para los programas que miden: se compara su hash y se frena al que prueba muchos */
+  async oltTokenOk(request) {
+    const ip = this.clientIp(request), key = 'olt|' + ip;
+    if (this.locked(key)) throw httpErr(429, 'Demasiados intentos. Esperá un momento.', 'resource_exhausted');
+    const tk = String((request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')).trim(), c = this.oltRaw();
+    if (!c.th || !tk || !safeEq(await sha(tk), c.th)) { this.addFail(key, 8); throw httpErr(401, 'Token inválido.', 'unauthenticated'); }
+    this.clearFail(key);
+  }
+  /* ----- Clientes: un programa dentro de la red le hace ping a la IP de cada cliente (cada minuto) y avisa SOLO los cambios (cayó / volvió), para gastar pocas escrituras del plan gratis.
+     La lista de IP a medir la pide cada tanto (GET /api/clientes/ips). Un cliente se da por caído después de 3 minutos sin ninguna respuesta (lo decide el programa, con la hora de la primera
+     que faltó) y solo si antes ya había contestado alguna vez: un equipo que nunca responde ping (o que no se alcanza desde la red del programa) no se anota como caído. Clave en est/evt: «C:» + id ----- */
+  async clientesIps(request) {
+    await this.oltTokenOk(request);
+    const lista = [], claves = new Set();
+    for (const r of this.q('SELECT data FROM docs WHERE coll=?', 'clientes')) {
+      let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
+      for (const [key, c] of Object.entries((d && d.items) || {})) {
+        if (!isPlain(c) || c.estado === 'baja') continue;
+        const id = String(c.id || key), ip = String(c.ip || '').trim(), m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+        if (!/^[A-Za-z0-9_-]{1,24}$/.test(id) || !m || m.slice(1).some(x => Number(x) > 255) || Number(m[1]) === 0 || Number(m[1]) === 127 || Number(m[1]) >= 224) continue;
+        lista.push([id, ip]); claves.add('C:' + id);
+      }
+    }
+    /* los clientes dados de baja (o sin IP) dejan de figurar; su historial se borra solo a los 60 días */
+    for (const f of this.q("SELECT k FROM est WHERE k>='C:' AND k<'C;'")) if (!claves.has(f.k)) this.sql.exec('DELETE FROM est WHERE k=?', f.k);
+    return { c: lista.slice(0, 1500) };
+  }
+  async clientesEstado(request, raw) {
+    await this.oltTokenOk(request);
+    const b = readBody(raw, 6e4), lista = Array.isArray(b.c) ? b.c.slice(0, 400) : [], ts = Date.now();
+    let n = 0;
+    this.tx(() => {
+      for (const x of lista) {
+        if (!Array.isArray(x)) continue;
+        const id = String(x[0] || ''), on = x[1] === 1 ? 1 : x[1] === 0 ? 0 : null;
+        if (!/^[A-Za-z0-9_-]{1,24}$/.test(id) || on === null) continue;
+        const k = 'C:' + id, t = Math.min(ts, Math.max(ts - 36e5, Math.round(Number(x[2])) || ts)), f = this.q1('SELECT * FROM est WHERE k=?', k);
+        const ins = (o, desde) => this.sql.exec('INSERT OR REPLACE INTO est(k,on_,desde,miss,t0,ts) VALUES(?,?,?,?,?,?)', k, o, desde, 0, null, ts);
+        if (on === 0) { if (!f || f.on_ !== 0) { ins(0, t); this.sql.exec('INSERT OR REPLACE INTO evt(k,ts,dur) VALUES(?,?,NULL)', k, t); n++; } }
+        else if (!f || f.on_ === -1) { ins(1, ts); n++; }
+        else if (f.on_ === 0) { this.sql.exec('UPDATE evt SET dur=? WHERE k=? AND ts=?', Math.max(0, ts - f.desde), k, f.desde); ins(1, ts); n++; }
+      }
+      /* «el programa está midiendo»: se anota cada 4 minutos como mucho (con cambios o sin ellos) */
+      if (!this.CLI_V || ts - this.CLI_V > 240e3) { this.CLI_V = ts; this.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('clivisto',?)", String(ts)); }
+    });
+    return { ok: true, cambios: n };
   }
   /* ----- «Leer ahora»: un técnico en el poste pide la potencia de una ONU sin esperar la ronda de 10 minutos. El pedido queda en meta('oltped');
      el programa del contenedor consulta cada pocos segundos (GET /api/olt/pedidos con el token), lee solo esa ONU y manda la lectura como cualquier otra ----- */
@@ -2361,18 +2408,21 @@ export class YapurDB extends DurableObject {
     });
     const dias = []; for (let i = 13; i >= 0; i--) dias.push(dia(ahora - i * D));
     const porDia = new Map(dias.map(d => [d, 0])), cuenta = new Map();
-    for (const e of this.q("SELECT k, ts, dur FROM evt WHERE k NOT LIKE 'N:%' AND ts>?", ahora - 14 * D)) {
+    for (const e of this.q("SELECT k, ts, dur FROM evt WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%' AND ts>?", ahora - 14 * D)) {
       const d = dia(e.ts); if (porDia.has(d)) porDia.set(d, porDia.get(d) + 1);
       if (e.ts > ahora - 7 * D) { const a = cuenta.get(e.k) || { n: 0, ms: 0 }; a.n++; a.ms += (e.dur == null ? ahora - e.ts : e.dur); cuenta.set(e.k, a); }
     }
     const nom = new Map(this.q('SELECT k, name, port FROM onus').map(o => [o.k, o]));
     const ficha = k => { const c = ind.mapa.get(k), o = nom.get(k) || {}; return { k, port: o.port || '', name: o.name || '', cid: c ? c.id : null, cn: c ? c.nombre : null }; };
     const top = [...cuenta].sort((a, b) => b[1].n - a[1].n || b[1].ms - a[1].ms).slice(0, 12).map(([k, a]) => ({ ...ficha(k), caidas: a.n, min: Math.round(a.ms / 6e4) }));
-    const hoy = this.q("SELECT k, desde FROM est WHERE on_=0 AND k NOT LIKE 'N:%' ORDER BY desde").slice(0, 30).map(f => ({ ...ficha(f.k), desde: f.desde }));
-    const tot = this.q1("SELECT COUNT(*) c, SUM(on_=0) off FROM est WHERE k NOT LIKE 'N:%'");
+    const hoy = this.q("SELECT k, desde FROM est WHERE on_=0 AND k NOT LIKE 'N:%' AND k NOT LIKE 'C:%' ORDER BY desde").slice(0, 30).map(f => ({ ...ficha(f.k), desde: f.desde }));
+    const tot = this.q1("SELECT COUNT(*) c, SUM(on_=0) off FROM est WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%'");
     /* al técnico no se le muestra el total de ONU ni las que no tienen cliente: solo las caídas que puede atender */
     const conCliente = a => tec ? a.filter(x => x.cid) : a;
-    return { ahora, nodos, onus: { total: tec ? null : (tot ? tot.c : 0), caidas: tec ? conCliente(hoy).length : (tot ? tot.off || 0 : 0), dias: dias.map(d => ({ d, n: porDia.get(d) })), top: conCliente(top), ahoraCaidas: conCliente(hoy) } };
+    /* clientes con ping a su IP (las filas «C:» de est; se piden por rango de clave para leer solo esas). Sin nombres: la app los busca entre sus clientes */
+    const cl = this.q("SELECT k, on_, desde FROM est WHERE k>='C:' AND k<'C;'"), cv = this.q1("SELECT v FROM meta WHERE k='clivisto'");
+    const clientes = { medidos: cl.length, visto: cv ? Number(cv.v) || null : null, caidos: cl.filter(f => f.on_ === 0).sort((a, b) => a.desde - b.desde).slice(0, 300).map(f => ({ id: f.k.slice(2), desde: f.desde })) };
+    return { ahora, nodos, clientes, onus: { total: tec ? null : (tot ? tot.c : 0), caidas: tec ? conCliente(hoy).length : (tot ? tot.off || 0 : 0), dias: dias.map(d => ({ d, n: porDia.get(d) })), top: conCliente(top), ahoraCaidas: conCliente(hoy) } };
   }
   oltClienteDe(cid) {
     for (const r of this.q('SELECT data FROM docs WHERE coll=?', 'clientes')) {
@@ -2393,7 +2443,7 @@ export class YapurDB extends DurableObject {
     const o = l1 && l2 ? (l1.ts >= l2.ts ? l1 : l2) : (l1 || l2);
     const hist = sn ? this.histONU(sn) : null, fl = this.oltFalloRaw(), qq = norm(q), fx = sn ? fl[sn] : (qq.length >= 4 ? fl['Q' + qq] : null);
     const hit = !sn && qq.length >= 4 ? Object.keys(mapa).filter(k => k.endsWith(qq)) : [];   /* la ONU que el técnico está buscando por el final de la serie, si ya apareció */
-    return { fallo: fx && fx.ts > Date.now() - 300e3 ? { ts: fx.ts, motivo: fx.motivo } : null, hallada: hit.length === 1 ? { sn: hit[0], port: mapa[hit[0]] || '' } : null, umbral: cfg.umbral, sn: sn || null, port: (o && o.port && o.est !== 'manual' ? o.port : '') || (sn && mapa[sn]) || '', rx: o && !this.oltSinDato(o) ? o.rx : null, est: o ? o.est : '', ts: o ? o.ts : null, manual: !!(o && o.est === 'manual'), por: o && o.est === 'manual' ? o.name : '', hist, nodo: u.role === 'tecnico' ? null : this.histNodoDe(c) };
+    return { fallo: fx && fx.ts > Date.now() - 300e3 ? { ts: fx.ts, motivo: fx.motivo } : null, hallada: hit.length === 1 ? { sn: hit[0], port: mapa[hit[0]] || '' } : null, umbral: cfg.umbral, sn: sn || null, port: (o && o.port && o.est !== 'manual' ? o.port : '') || (sn && mapa[sn]) || '', rx: o && !this.oltSinDato(o) ? o.rx : null, est: o ? o.est : '', ts: o ? o.ts : null, manual: !!(o && o.est === 'manual'), por: o && o.est === 'manual' ? o.name : '', hist, nodo: u.role === 'tecnico' ? null : this.histNodoDe(c), cli: this.histClienteDe(c) };
   }
   /* caídas de una ONU en los últimos 14 días: cuántas, cuánto tiempo en total, las últimas y si está caída ahora */
   histONU(sn) {
@@ -2411,6 +2461,13 @@ export class YapurDB extends DurableObject {
     if (!f) return null;
     const ahora = Date.now(), c7 = this.caidoMs(f.k, ahora - 7 * 864e5, ahora, ahora);
     return { n: f.k.slice(2), on: f.on_, desde: f.desde, caidas7: c7.n, min7: Math.round(c7.ms / 6e4), ult: this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 12', f.k).map(e => ({ ts: e.ts, dur: e.dur })) };
+  }
+  /* caídas del propio cliente (ping a su IP, ver clientesEstado): si está sin respuesta ahora, desde cuándo, y las últimas. null = todavía no se lo midió */
+  histClienteDe(c) {
+    const k = 'C:' + c.id, f = this.q1('SELECT * FROM est WHERE k=?', k);
+    if (!f) return null;
+    const ahora = Date.now(), c14 = this.caidoMs(k, ahora - 14 * 864e5, ahora, ahora), v = this.q1("SELECT v FROM meta WHERE k='clivisto'");
+    return { ip: String(c.ip || '').trim(), on: f.on_, desde: f.desde, caidas: c14.n, min: Math.round(c14.ms / 6e4), visto: v ? Number(v.v) || null : null, ult: this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 12', k).map(e => ({ ts: e.ts, dur: e.dur })) };
   }
   oltMedida(u, b) {
     this.oltPermiso(u);
@@ -4553,6 +4610,8 @@ export class YapurDB extends DurableObject {
     if (p === '/api/padron' && m === 'GET') return send(200, await this.padronBuscar((await this.needAuth(request)).user, url.searchParams.get('doc')));
     if (p === '/api/arca/emitir' && m === 'POST') return send(200, await this.arcaEmitir((await this.needAuth(request)).user, readBody(raw, 3e3)));
     if (p === '/api/nodos/ingest' && m === 'POST') return send(200, await this.nodosIngest(request, raw));
+    if (p === '/api/clientes/ips' && m === 'GET') return send(200, await this.clientesIps(request));
+    if (p === '/api/clientes/estado' && m === 'POST') return send(200, await this.clientesEstado(request, raw));
     if (p === '/api/consumo/ingest' && m === 'POST') return send(200, await this.consumoIngest(request, raw));
     if (p === '/api/consumo' && m === 'GET') return send(200, this.consumoVer((await this.needAuth(request)).user, url.searchParams.get('dias')));
     if (p === '/api/consumo/cliente' && m === 'GET') return send(200, this.consumoCliente((await this.needAuth(request)).user, String(url.searchParams.get('ip') || ''), url.searchParams.get('n')));

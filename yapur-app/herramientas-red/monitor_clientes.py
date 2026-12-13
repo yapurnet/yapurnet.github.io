@@ -1,0 +1,105 @@
+# -*- coding: utf-8 -*-
+"""Monitor de clientes de YAPUR.NET: le hace ping a la IP de cada cliente y avisa a la app solo cuando uno CAE o VUELVE (así se gastan pocas escrituras del plan gratis de Cloudflare).
+Se ejecuta cada minuto (lo programa un temporizador del contenedor). No cambia nada en ningún equipo: solo hace ping.
+Usa el mismo app_token.txt que los demás programas. La lista de clientes e IP se la pide a la app (una vez por hora).
+Reglas (para no dar falsas caídas):
+  - un cliente se da por caído después de 3 rondas seguidas (3 minutos) sin ninguna respuesta, con la hora de la primera que faltó;
+  - solo se anota como caído si antes ya había contestado alguna vez (un equipo que nunca responde ping, o al que no se llega desde acá, no figura como caído);
+  - si no contesta el 60 % o más de los clientes a la vez, se toma como un problema de esta medición (no de los clientes) y esa ronda no se anota.
+Uso: python3 monitor_clientes.py            (una ronda)
+     python3 monitor_clientes.py --probar   (hace los pings y muestra cuántos contestan; no manda nada)"""
+import os, re, sys, json, time, subprocess, urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
+AQUI = os.path.dirname(os.path.abspath(__file__))
+BASE = 'https://yapur.mauroyapur.workers.dev/api/clientes'
+FALLAS = 3            # rondas seguidas sin respuesta para dar a un cliente por caído
+LISTA_VIDA = 3600     # cada cuántos segundos se vuelve a pedir la lista de IP
+PARALELOS = 30        # pings a la vez (la ronda de unos 700 clientes tarda así unos 20 a 30 segundos, sin ráfagas)
+LATIDO = 300          # cada cuántos segundos se avisa «sigo midiendo» aunque no haya cambios
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) YapurClientes/1.0'
+ARCH_LISTA = os.path.join(AQUI, 'clientes_lista.json')
+ARCH_ESTADO = os.path.join(AQUI, 'clientes_estado.json')
+def leer(n): return open(os.path.join(AQUI, n), encoding='utf-8').read().strip()
+def log(txt):
+    try:
+        ruta = os.path.join(AQUI, 'clientes.log')
+        if os.path.exists(ruta) and os.path.getsize(ruta) > 100000: os.remove(ruta)
+        with open(ruta, 'a', encoding='utf-8') as f: f.write(time.strftime('%d/%m %H:%M:%S') + ' ' + txt + '\n')
+    except Exception: pass
+def http(metodo, ruta, cuerpo=None):
+    rq = urllib.request.Request(BASE + ruta, data=json.dumps(cuerpo).encode() if cuerpo is not None else None, method=metodo,
+                                headers={'Authorization': 'Bearer ' + leer('app_token.txt'), 'Content-Type': 'application/json', 'User-Agent': UA, 'Accept': 'application/json'})
+    return json.loads(urllib.request.urlopen(rq, timeout=20).read().decode('utf-8', 'replace') or '{}')
+def ping(ip):
+    """True si vuelve alguna respuesta. Se manda UN ping; solo si no vuelve se prueba con 2 más antes de darlo por sin respuesta (así el tráfico normal es 1 paquete por cliente por minuto).
+    «TTL=» sale en cualquier idioma («host inaccesible» también responde pero no tiene TTL)."""
+    if not re.fullmatch(r'(\d{1,3}\.){3}\d{1,3}', ip): return False
+    for n in (1, 2):
+        cmd = ['ping', '-n', str(n), '-w', '1000', ip] if os.name == 'nt' else ['ping', '-c', str(n), '-W', '1', '-i', '0.3', ip]
+        try: out = subprocess.run(cmd, capture_output=True, text=True, timeout=20, errors='replace', creationflags=0x08000000 if os.name == 'nt' else 0).stdout
+        except Exception: return False
+        if re.search(r'TTL=', out, re.I): return True
+    return False
+def json_de(ruta, defecto):
+    try: return json.load(open(ruta, encoding='utf-8'))
+    except Exception: return defecto
+def guardar(ruta, dato):
+    try:
+        with open(ruta + '.tmp', 'w', encoding='utf-8') as f: json.dump(dato, f)
+        os.replace(ruta + '.tmp', ruta)
+    except Exception as e: log('No se pudo guardar %s: %s' % (os.path.basename(ruta), e))
+def lista_ip(ahora):
+    """[[id, ip], ...]. Si la app no contesta se sigue con la última lista (hasta 24 horas)."""
+    g = json_de(ARCH_LISTA, {})
+    if g.get('c') and ahora - g.get('t', 0) < LISTA_VIDA: return g['c']
+    try:
+        c = [x for x in http('GET', '/ips').get('c', []) if isinstance(x, list) and len(x) == 2]
+        guardar(ARCH_LISTA, {'t': ahora, 'c': c}); return c
+    except Exception as e:
+        log('No se pudo pedir la lista de clientes: %s' % e)
+        return g['c'] if g.get('c') and ahora - g.get('t', 0) < 86400 else []
+def decidir(est, lista, resp, ahora_ms):
+    """Decide qué cambios hay que avisar. est = estado propio por cliente {f: rondas seguidas sin respuesta, t0: hora de la primera, vio: ya contestó alguna vez, rep: lo último que se avisó (1 volvió / 0 cayó / None)};
+    resp = {ip: contestó}. Devuelve (cambios, estado nuevo); cambios = [[id, 1], [id, 0, hora de la primera que faltó en ms]]."""
+    nuevo, cambios = {}, []
+    for id_, ip in lista:
+        st = dict(est.get(id_) or {'f': 0, 't0': None, 'vio': False, 'rep': None})
+        if resp.get(ip):
+            st.update(f=0, t0=None, vio=True)
+            if st['rep'] != 1: cambios.append([id_, 1])
+        else:
+            st['f'] += 1
+            if st['f'] == 1: st['t0'] = ahora_ms
+            if st['f'] >= FALLAS and st['vio'] and st['rep'] != 0: cambios.append([id_, 0, st['t0']])
+        nuevo[id_] = st
+    return cambios, nuevo
+def medir(lista):
+    ips = sorted({ip for _, ip in lista})
+    with ThreadPoolExecutor(max_workers=PARALELOS) as ex: return dict(zip(ips, ex.map(ping, ips)))
+def main():
+    ahora = time.time(); lista = lista_ip(ahora)
+    if not lista: log('No hay clientes con IP para medir (la app no contestó o ninguno tiene IP).'); return
+    resp = medir(lista)
+    if '--probar' in sys.argv:
+        ok = sum(1 for v in resp.values() if v)
+        print('IP distintas: %d · contestan: %d · no contestan: %d' % (len(resp), ok, len(resp) - ok))
+        for ip in sorted(k for k, v in resp.items() if not v)[:15]: print('  sin respuesta: ' + ip)
+        return
+    sin = sum(1 for _, ip in lista if not resp.get(ip))
+    if len(lista) >= 30 and sin >= 0.6 * len(lista):
+        log('No contestan %d de %d clientes a la vez: se toma como una falla de la medición y no se anota nada en esta ronda.' % (sin, len(lista))); return
+    est = json_de(ARCH_ESTADO, {}); cambios, nuevo = decidir(est.get('c', {}), lista, resp, int(ahora * 1000))
+    hb = est.get('hb', 0)
+    for i in range(0, len(cambios), 300):
+        trozo = cambios[i:i + 300]
+        try: http('POST', '/estado', {'c': trozo}); hb = ahora
+        except Exception as e: log('No se pudo avisar a la app (%d cambios): %s' % (len(trozo), e)); break
+        for x in trozo: nuevo[x[0]]['rep'] = x[1]
+    if not cambios and ahora - hb >= LATIDO:
+        try: http('POST', '/estado', {'c': []}); hb = ahora
+        except Exception as e: log('No se pudo avisar a la app: %s' % e)
+    guardar(ARCH_ESTADO, {'c': nuevo, 'hb': hb})
+    if cambios: log('%d cambios: %s' % (len(cambios), ', '.join('%s %s' % (x[0], 'volvió' if x[1] else 'cayó') for x in cambios[:12])))
+if __name__ == '__main__':
+    try: main()
+    except Exception as e: log('Error: %s' % e)

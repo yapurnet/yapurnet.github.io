@@ -84,6 +84,7 @@ function cdBloque(tit,h){
   const prev=cae?ult[1]:ult[0],vez=e=>`<b>${cdFecha(e.ts)}</b> · ${e.dur==null?'sigue caída':'duró '+esc(cdDur(e.dur))}`;
   const ultima=!ult.length?'Sin caídas registradas desde que se empezó a medir.':cae?(prev?'La anterior: '+vez(prev)+'.':'Es la primera que se registra.'):'Última caída: '+vez(prev)+'.';
   return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?'<span class="chip bad">Caída ahora</span>':'<span class="chip ok">En línea</span>'}</div>
+    ${h.sub?`<div class="small muted">${esc(h.sub)}</div>`:''}${h.viejo?`<div class="notice info" style="margin:6px 0">${esc(h.viejo)}</div>`:''}
     ${cae?`<div class="notice bad" style="margin:6px 0">Sin servicio desde <b>${cdFecha(h.desde)}</b> (hace ${esc(cdDur(ahora-h.desde))})</div>`:''}
     <p class="small" style="margin:6px 0 2px">${ultima}</p>
     <p class="small muted" style="margin:0">${h.n} ${pl} en ${h.dias} días${h.n?' · '+esc(cdDur(h.min*6e4))+' sin servicio en total':''}</p>
@@ -91,11 +92,12 @@ function cdBloque(tit,h){
 }
 /* d = respuesta de /api/olt/cliente: la ONU del cliente (hist) y, si cuelga de un nodo medido, el nodo (el técnico no recibe datos de infraestructura) */
 function cdFichaHtml(d){
-  const partes=[];
+  const partes=[],cl=d&&d.cli,medRato=cl&&cl.visto?Date.now()-cl.visto:null;
+  if(cl)partes.push(cdBloque('Conexión del cliente',{on:cl.on,desde:cl.desde,n:cl.caidas,min:cl.min,dias:14,ult:cl.ult,sub:cl.ip?'Ping a '+cl.ip+' cada minuto':'',viejo:medRato==null||medRato>15*6e4?'La medición de clientes no avisa desde hace '+(medRato==null?'un buen rato':cdDur(medRato))+': este dato puede estar desactualizado.':''}));
   if(d&&d.hist)partes.push(cdBloque('Fibra (ONU)',{on:d.hist.on,desde:d.hist.desde,n:d.hist.caidas,min:d.hist.min,dias:14,ult:d.hist.ult}));
   if(d&&d.nodo&&S.role!=='tecnico')partes.push(cdBloque('Nodo '+d.nodo.n,{on:d.nodo.on,desde:d.nodo.desde,n:d.nodo.caidas7,min:d.nodo.min7,dias:7,ult:d.nodo.ult}));
   if(!partes.length)return '';
-  return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
+  return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${cl?' (el cliente se da por caído cuando no contesta el ping durante 3 minutos seguidos)':''}${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
 }
 const cdColor=p=>p<0?'var(--line)':p===0?'var(--ok)':p<90?'var(--warn)':'var(--bad)';   /* rojo solo si casi no volvió ningún ping (caída real); las pérdidas parciales van en amarillo */
 function cdTira(tira,ahora){   /* 144 tramos de 10 minutos = las últimas 24 horas; verde sin pérdidas, amarillo con pérdidas, rojo sin respuesta, gris sin datos */
@@ -116,11 +118,19 @@ function nodosHtml(c){
       return `<div class="sn-nodo" style="margin:12px 0 18px;${x.on===0?'border:1px solid var(--bad);border-radius:12px;padding:10px':''}"><div class="between"><b>${esc(x.n)}</b>${est}</div><div class="gk" style="margin:8px 0"><div class="gt"><b${dc?` style="color:${dc}"`:''}>${x.disp7!=null?x.disp7+'%':'—'}</b><span>Disponibilidad 7 d</span></div><div class="gt"><b>${x.caidas7}</b><span>${x.caidas7===1?'Caída':'Caídas'} en 7 d</span></div><div class="gt"><b>${x.min7?cdDur(x.min7*6e4):'0'}</b><span>Sin servicio</span></div><div class="gt"><b>${x.ms!=null?x.ms+' ms':'—'}</b><span>Ping</span></div></div>${cdTira(x.tira,c.ahora)}${x.on===1?`<div class="small muted">Hace ${cdDur(c.ahora-x.visto)} la última medición</div>`:''}${caidas.length?`<ul class="small" style="margin:6px 0 0;padding-left:18px">${caidas.slice(0,4).map(e=>`<li>${cdFecha(e.ts)} · ${e.dur==null?'<b>sigue caído</b>':'estuvo '+cdDur(e.dur)+' sin respuesta'}</li>`).join('')}</ul>`:''}</div>`;
     }).join(''):`<p class="muted small">Todavía no llegan mediciones de los nodos. Para medirlos, el programa que corre en la PC de la EMS tiene que tener la lista de nodos (archivo <span class="mono">nodos.txt</span>) y estar instalado el «Monitor de nodos».</p>`}<p class="small muted">Se mide con un ping por minuto desde la red. Un nodo se da por caído cuando dos mediciones seguidas no tienen ninguna respuesta; si es un corte corto o un reinicio también queda anotado.</p></div>`;
 }
+/* clientes sin respuesta al ping ahora: los nombres salen de los clientes que ya tiene la app (el servidor solo manda el id y desde cuándo) */
+function cdClientesHtml(k){
+  if(!k||!k.medidos)return '';
+  const ahora=Date.now(),rato=k.visto?ahora-k.visto:null,viejo=rato==null||rato>15*6e4,lista=(k.caidos||[]).map(x=>({x,c:S.clientes.get(x.id)})).filter(r=>r.c&&r.c.estado!=='baja').sort((a,b)=>b.x.desde-a.x.desde);
+  const por={};lista.forEach(r=>{const n=(r.c.nodo||'').trim()||'Sin nodo';por[n]=(por[n]||0)+1;});
+  const nodos=Object.entries(por).sort((a,b)=>b[1]-a[1]);
+  return `<div class="card"><h3>Clientes sin respuesta ahora</h3><p class="small">${lista.length?`<span class="chip bad">${lista.length} ${lista.length===1?'cliente':'clientes'}</span> `:'<span class="chip ok">Todos responden</span> '}${k.medidos} clientes medidos con ping${rato!=null?' · última medición hace '+cdDur(rato):''}</p>${viejo?'<div class="notice bad" style="margin:6px 0">La medición de clientes no avisa desde hace un buen rato: revisá el servicio del contenedor (yapur-clientes).</div>':''}${lista.length>1&&nodos.length?`<p class="small">${nodos.slice(0,8).map(([n,q])=>`<span class="chip">${esc(n)} · ${q}</span>`).join(' ')}</p>`:''}${lista.length?`<div class="list">${lista.slice(0,30).map(r=>`<div class="sn-cd" data-cid="${esc(r.c.id||r.x.id)}"><div class="between"><b>${esc(r.c.nombre||'Cliente')}</b><span class="small muted">desde ${cdFecha(r.x.desde)}</span></div><div class="small muted">${esc((r.c.nodo||'').trim())}${r.c.ip?' · <span class="mono">'+esc(r.c.ip)+'</span>':''} · hace ${esc(cdDur(ahora-r.x.desde))}</div></div>`).join('')}</div>${lista.length>30?`<p class="small muted">y ${lista.length-30} más</p>`:''}`:''}<p class="small muted">Un cliente se da por caído cuando no contesta el ping durante 3 minutos seguidos. Si apagó el router o hubo un corte de luz en su casa, también figura acá. Si se cae un nodo, aparecen todos sus clientes.</p></div>`;
+}
 function caidasHtml(c){
   /* en «Ver como técnico» el servidor ve al administrador: lo que el técnico no debe ver se oculta también acá */
   const tec=S.role==='tecnico',o0=c.onus||{dias:[],top:[],ahoraCaidas:[]};
   const o=tec?Object.assign({},o0,{total:null,top:o0.top.filter(x=>x.cid),ahoraCaidas:o0.ahoraCaidas.filter(x=>x.cid),caidas:o0.ahoraCaidas.filter(x=>x.cid).length}):o0;
-  let h='';
+  let h=cdClientesHtml(c.clientes);
   const caidasTot=o.dias.reduce((a,d)=>a+d.n,0);
   h+=`<div class="card"><h3>Caídas de las ONU (14 días)</h3><p class="small">${o.caidas?`<span class="chip bad">${o.caidas} ${o.caidas===1?'caída ahora':'caídas ahora'}</span> `:'<span class="chip ok">Ninguna ONU caída ahora</span> '}${caidasTot} ${caidasTot===1?'caída':'caídas'} en 14 días${o.total!=null?' · '+o.total+' ONU controladas':''}</p>${cdBarras(o.dias)}<p class="small muted" style="margin:6px 0 0">${cdPico(o.dias)}</p>`;
   if(o.ahoraCaidas.length)h+=`<h4>Caídas ahora</h4><p class="small muted">Las que figuran desde la primera medición pueden estar caídas desde antes: se anota desde que se empezó a medir.</p><div class="list">${o.ahoraCaidas.map(x=>`<div class="sn-cd" data-cid="${esc(x.cid||'')}"><div class="between"><b>${esc(x.cn||x.name||'ONU sin cliente')}</b><span class="small muted">desde ${cdFecha(x.desde)} · ${cdDur(c.ahora-x.desde)}</span></div><div class="small muted">${x.port?'Puerto '+esc(x.port)+' · ':''}<span class="mono">${esc(x.k)}</span></div></div>`).join('')}</div>`;
