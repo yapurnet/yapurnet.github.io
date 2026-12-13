@@ -187,7 +187,7 @@ const METODOS_PAGO = ['efectivo', 'transferencia', 'mercadopago', 'otro'];
 const COMP_METODOS = ['transferencia'];
 const COMP_ID_RE = /^[a-f0-9]{20}$/;
 const COMP_MAX = 450e3;   // bytes de la foto ya comprimida (la app la reduce antes de subirla)
-const CLIENT_LOCKED = ['precio', 'planId', 'extras', 'hp', 'ciclo', 'desde', 'dia', 'deudaAnt', 'cuenta'];
+const CLIENT_LOCKED = ['precio', 'planId', 'extras', 'hp', 'mesImp', 'ciclo', 'desde', 'dia', 'deudaAnt', 'cuenta'];
 const CLIENT_ALTA_CAMPO = new Set(['nombre', 'dir', 'loc', 'tel', 'tel2', 'dni', 'ref', 'lat', 'lng', 'tec', 'usuario', 'ip', 'nodo', 'equipo', 'nap', 'napPuerto', 'estado', 'creado', 'mod', 'notas', 'altaCampo']);
 const ANUL_KEYS = ['anulado', 'anuladoMotivo', 'anuladoFecha', 'anuladoPor'];
 /* controles de integridad; devuelven un texto si hay que rechazar. Pueden completar datos (quién lo hizo). */
@@ -1350,7 +1350,7 @@ export class YapurDB extends DurableObject {
     if (coll === 'ordenes') return p.cobrar || p.caja || p.editarClientes ? data : strip(data, ['auto']);
     if (coll === 'clientes') {
       const drop = [];
-      if (!p.precios) drop.push('precio', 'hp');
+      if (!p.precios) drop.push('precio', 'hp', 'mesImp');   /* mesImp: el importe de cada mes de la deuda, puesto a mano por el administrador */
       /* el plan contratado (velocidad y nombre) tampoco lo ve quien no tiene el permiso: ni el plan actual ni los anteriores */
       if (!p.verPlan) drop.push('hp');
       if (!p.verPlan && !p.elegirPlan) drop.push('planId');

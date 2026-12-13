@@ -349,6 +349,15 @@ async function openSSE(token) {
     t('vigencia: el técnico no puede tocar el historial de facturación del cliente', r.s === 403 && /facturaci/i.test(r.j.error), r);
     r = await call('GET', '/api/doc/clientes/c01', undefined, T);
     t('vigencia: al técnico no le llega el historial de precios del cliente', r.s === 200 && r.j.data.items.cv1 && r.j.data.items.cv1.hp === undefined && r.j.data.items.cv1.nombre === 'Vera Vigencia', r.j);
+    /* importe de cada mes de la deuda (mesImp): dato de facturación, igual que hp */
+    r = await call('PATCH', '/api/doc/clientes/c01', { data: { items: { cv1: { mesImp: { '2026-06': 0 } } } } }, T);
+    t('importes por mes: el técnico no puede cargarlos (es dato de facturación)', r.s === 403 && /facturaci/i.test(r.j.error), r);
+    r = await call('PATCH', '/api/doc/clientes/c01', { data: { items: { cv1: { mesImp: { '2026-06': 12000, '2026-07': 0 } } } } }, O);
+    t('importes por mes: la oficina (con precios) los guarda', r.s === 200 && r.j.data.items.cv1.mesImp['2026-06'] === 12000 && r.j.data.items.cv1.mesImp['2026-07'] === 0, r);
+    r = await call('GET', '/api/doc/clientes/c01', undefined, T);
+    t('importes por mes: al técnico no le llegan', r.s === 200 && r.j.data.items.cv1 && r.j.data.items.cv1.mesImp === undefined && r.j.data.items.cv1.nombre === 'Vera Vigencia', r.j);
+    r = await call('GET', '/api/doc/clientes/c01', undefined, O);
+    t('importes por mes: la oficina los ve', r.s === 200 && r.j.data.items.cv1.mesImp && r.j.data.items.cv1.mesImp['2026-06'] === 12000, r.j);
     r = await call('PATCH', '/api/doc/clientes/c01', { data: { items: { cv1: { deudaAnt: { m: 1, det: 'x' } } } } }, T);
     t('deuda anterior: el técnico no puede tocarla (es dato de facturación)', r.s === 403 && /facturaci/i.test(r.j.error), r);
     r = await call('PATCH', '/api/doc/clientes/c01', { data: { items: { cv1: { deudaAnt: { m: 20000, det: 'Octubre 2026', f: '2026-10-30' } } } } }, O);
