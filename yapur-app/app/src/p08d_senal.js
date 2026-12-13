@@ -77,6 +77,26 @@ const senalHace=ts=>{if(!ts)return 'nunca';const m=Math.round((Date.now()-ts)/6e
 /* ----- caídas: duración legible, hora legible y gráficas simples en SVG (sin librerías) ----- */
 const cdDur=ms=>{const m=Math.round(ms/6e4);if(m<1)return 'menos de 1 min';if(m<60)return m+' min';const h=Math.floor(m/60);if(h<24)return h+' h'+(m%60?' '+(m%60)+' min':'');const d=Math.floor(h/24);return d+' d'+(h%24?' '+(h%24)+' h':'');};
 const cdFecha=ts=>{const d=new Date(ts-3*36e5),p=n=>String(n).padStart(2,'0');return p(d.getUTCDate())+'/'+p(d.getUTCMonth()+1)+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes());};
+/* ----- caídas de un cliente en su ficha: última caída, historial y aviso si está caído ahora. h = {on, desde, n (caídas del período), min (minutos sin servicio), dias, ult[{ts,dur}]} ----- */
+function cdBloque(tit,h){
+  const ahora=Date.now(),on=h.on===true||h.on===1?1:h.on===-1?-1:0,ult=h.ult||[],cae=on===0,pl=h.n===1?'caída':'caídas';
+  if(on===-1)return `<div style="margin-top:8px"><b>${esc(tit)}</b><p class="small muted" style="margin:4px 0 0">Todavía no hay mediciones.</p></div>`;
+  const prev=cae?ult[1]:ult[0],vez=e=>`<b>${cdFecha(e.ts)}</b> · ${e.dur==null?'sigue caída':'duró '+esc(cdDur(e.dur))}`;
+  const ultima=!ult.length?'Sin caídas registradas desde que se empezó a medir.':cae?(prev?'La anterior: '+vez(prev)+'.':'Es la primera que se registra.'):'Última caída: '+vez(prev)+'.';
+  return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?'<span class="chip bad">Caída ahora</span>':'<span class="chip ok">En línea</span>'}</div>
+    ${cae?`<div class="notice bad" style="margin:6px 0">Sin servicio desde <b>${cdFecha(h.desde)}</b> (hace ${esc(cdDur(ahora-h.desde))})</div>`:''}
+    <p class="small" style="margin:6px 0 2px">${ultima}</p>
+    <p class="small muted" style="margin:0">${h.n} ${pl} en ${h.dias} días${h.n?' · '+esc(cdDur(h.min*6e4))+' sin servicio en total':''}</p>
+    ${ult.length>1||(ult.length===1&&!cae)?`<details style="margin-top:4px"><summary class="small">Historial (${ult.length})</summary><ul class="small" style="margin:6px 0 0;padding-left:18px">${ult.map(e=>`<li>${cdFecha(e.ts)} · ${e.dur==null?'<b>sigue caída</b>':esc(cdDur(e.dur))+' sin respuesta'}</li>`).join('')}</ul></details>`:''}</div>`;
+}
+/* d = respuesta de /api/olt/cliente: la ONU del cliente (hist) y, si cuelga de un nodo medido, el nodo (el técnico no recibe datos de infraestructura) */
+function cdFichaHtml(d){
+  const partes=[];
+  if(d&&d.hist)partes.push(cdBloque('Fibra (ONU)',{on:d.hist.on,desde:d.hist.desde,n:d.hist.caidas,min:d.hist.min,dias:14,ult:d.hist.ult}));
+  if(d&&d.nodo&&S.role!=='tecnico')partes.push(cdBloque('Nodo '+d.nodo.n,{on:d.nodo.on,desde:d.nodo.desde,n:d.nodo.caidas7,min:d.nodo.min7,dias:7,ult:d.nodo.ult}));
+  if(!partes.length)return '';
+  return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
+}
 const cdColor=p=>p<0?'var(--line)':p===0?'var(--ok)':p<90?'var(--warn)':'var(--bad)';   /* rojo solo si casi no volvió ningún ping (caída real); las pérdidas parciales van en amarillo */
 function cdTira(tira,ahora){   /* 144 tramos de 10 minutos = las últimas 24 horas; verde sin pérdidas, amarillo con pérdidas, rojo sin respuesta, gris sin datos */
   const hs=[24,18,12,6,0].map(h=>h?cdFecha((ahora||Date.now())-h*36e5).slice(6):'ahora');

@@ -200,6 +200,19 @@ async function call(method, p, body, token) {
     t('al volver, la caída queda con su duración y el nodo activo', r.j.nodos[0].on === 1 && r.j.nodos[0].ult[0].dur != null && r.j.nodos[0].disp7 !== null, r.j.nodos[0]);
     r = await call('GET', '/api/caidas', undefined, T);
     t('el técnico ve las caídas de las ONU pero no las de los nodos', r.s === 200 && r.j.nodos.length === 0 && Array.isArray(r.j.onus.dias), r.j);
+    const rPrev = r;   /* los controles que siguen leen la respuesta de arriba */
+    /* caídas en la ficha del cliente: su ONU y, si cuelga de un nodo medido, el nodo (el técnico no recibe el nodo, es infraestructura) */
+    r = await call('PATCH', '/api/doc/clientes/c001', { data: { items: { w: { id: 'w', nombre: 'Antena Fm', estado: 'activo', tec: 'wireless', nodo: 'FM' }, z2: { id: 'z2', nombre: 'Antena Central', estado: 'activo', tec: 'wireless', nodo: 'Central' } } } }, A);
+    for (const rec of [3, 0, 0, 3]) await call('POST', '/api/nodos/ingest', { nodos: [{ n: 'FM04', sent: 3, rec, ms: 9 }] }, TK);
+    r = await call('GET', '/api/olt/cliente/w', undefined, A);
+    t('ficha: un cliente por antena trae su nodo medido (FM → FM04) con la caída ya terminada', r.s === 200 && r.j.nodo && r.j.nodo.n === 'FM04' && r.j.nodo.on === 1 && r.j.nodo.caidas7 === 1 && r.j.nodo.ult.length === 1 && r.j.nodo.ult[0].dur !== null, r.j);
+    r = await call('GET', '/api/olt/cliente/z2', undefined, A);
+    t('ficha: si el nodo del cliente no está medido (Central) no se inventa uno', r.s === 200 && r.j.nodo === null, r.j);
+    r = await call('GET', '/api/olt/cliente/a', undefined, A);
+    t('ficha: un cliente de fibra trae su ONU y ningún nodo', r.s === 200 && r.j.nodo === null && r.j.hist === null, r.j);
+    r = await call('GET', '/api/olt/cliente/w', undefined, T);
+    t('ficha: al técnico no le llega el nodo', r.s === 200 && r.j.nodo === null, r.j);
+    r = rPrev;
     t('al técnico no se le muestra el total de ONU ni las ONU sin cliente', r.j.onus.total === null && r.j.onus.top.every(x => x.cid) && r.j.onus.ahoraCaidas.every(x => x.cid), r.j.onus);
     r = await call('GET', '/api/caidas', undefined, undefined);
     t('sin sesión no se ven las caídas', r.s === 401, r);

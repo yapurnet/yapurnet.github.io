@@ -300,6 +300,7 @@ function openClient(id){
       ${kv('Alta',esc(dmy(c.alta)))}${can('cobrar')||can('caja')?kv('Ciclo de cobro','Ciclo '+cicloOf(c)+': '+esc(cicloTxt(cicloOf(c)))):''}${kv('Notas',esc(c.notas))}</dl>
     <div class="geo"><div class="legend small muted">Cómo llegar</div><div class="actions start">${geoActions(c)}${can('ubicacion')?`<button class="btn small ghost" type="button" data-act="ubicacion">${hasGeo(c)?'Cambiar ubicación':'Cargar ubicación'}</button>`:''}</div></div>
     ${pingBlock(c)}
+    ${caidasBlock(c)}
     ${migBlock(c)}
     ${comodatoBlock(c)}
     <div class="actions start">${can('cobrar')&&!soloCampo()&&tieneDeuda(c)?'<button class="btn primary" type="button" data-act="pagar-deuda">Pagar deuda</button>':''}${can('precios')&&can('editarClientes')&&b.aplica?'<button class="btn" type="button" data-act="importes">Deuda mes por mes</button>':''}${can('cobrar')&&b.aplica?`<button class="btn${tieneDeuda(c)?'':' primary'}" type="button" data-act="cobrar">${enCuenta(c)?'Cobrar la cuenta ('+cuentaMiembros(c).length+' servicios)':'Cobrar'}</button>`:''}${(can('cobrar')&&!b.aplica)||soloCampo()?`<button class="btn primary" type="button" data-act="cobrar">${soloCampo()&&!porInstalar(c)?'Cobrar reclamo o reinstalación':'Cobrar instalación o reclamo'}</button>`:''}${can('crearOrdenes')?'<button class="btn" type="button" data-act="orden">Nueva orden de trabajo</button>':''}${can('editarClientes')&&!enCuenta(c)?'<button class="btn" type="button" data-act="cuenta-menu">Cuenta unificada</button>':''}${can('ubicacion')&&pl&&can('verPlan')?'<button class="btn" type="button" data-act="queue">Copiar cola de MikroTik</button>':''}${(can('ubicacion')||can('red'))&&c.estado!=='baja'&&(/^PON/i.test(c.nodo||'')||c.equipo)?'<button class="btn" type="button" data-act="senal">Potencia de la ONU</button>':''}${can('editarClientes')&&c.estado==='activo'?'<button class="btn" type="button" data-act="suspender">Suspender</button>':''}${can('editarClientes')&&c.estado==='suspendido'?'<button class="btn primary" type="button" data-act="reconectar">Reconectar</button>':''}${can('editarClientes')&&c.estado!=='baja'?'<button class="btn" type="button" data-act="baja">Dar de baja</button>':''}${can('editarClientes')&&bajaPend(c)?'<button class="btn primary" type="button" data-act="retiro-ok">Confirmar equipos retirados</button>':''}</div>
@@ -308,7 +309,7 @@ function openClient(id){
     ${(can('cobrar')||can('caja'))&&pays.length?`<div><h3>Últimos pagos</h3><div class="hint">Tocá un pago para abrir su recibo: desde ahí se reenvía por WhatsApp, se copia o se imprime.</div><div class="tbl-wrap" style="margin-top:8px"><table><tbody>${pays.map(p=>`<tr${p.recibo?` data-receipt="${esc(p.recibo)}" class="tap" tabindex="0"`:''}><td class="nowrap">${dmy(p.fecha)}</td><td>${esc(p.concepto==='mensualidad'&&p.per?monthLabel(p.per):CONCEPTOS[p.concepto]||'')}${p.anulado?' <span class="chip bad">Anulado</span>':''}</td><td class="right tnum">${fmtMoney(p.monto)}</td>${p.recibo?'<td class="right"><span class="btn small">Recibo</span></td>':'<td></td>'}</tr>`).join('')}</tbody></table></div></div>`:''}
     ${ords.length?`<div><h3>Órdenes</h3><div class="list" style="margin-top:8px">${ords.map(o=>`<div class="item" style="cursor:default"><div><div class="t">${esc(TIPOS_ORD[o.tipo]||o.tipo)}</div><div class="s">${esc(dmy(o.fecha))} ${o.notas?'· '+esc(o.notas):''}</div>${o.estado==='cancelada'?`<div class="s muted">${esc(cancelTxt(o))}</div>`:''}</div><div class="side"><span class="chip">${esc(EST_ORD[o.estado]||o.estado)}</span></div></div>`).join('')}</div></div>`:''}`;
   openModal({title:'Ficha del cliente',html,onMount(el){
-    comodatoBind(el,c);
+    comodatoBind(el,c);caidasCargar(c,el);
     el.addEventListener('keydown',e=>{const rc=e.key==='Enter'&&e.target.closest&&e.target.closest('tr[data-receipt]');if(rc)openReceipt(rc.dataset.receipt);});
     el.addEventListener('click',e=>{
       const rc=e.target.closest('[data-receipt]');if(rc)return openReceipt(rc.dataset.receipt);   /* un pago de la lista: abre su recibo (reenviar, copiar, imprimir) */
@@ -438,6 +439,20 @@ function pingBlock(c){
   pingArmar();
   return `<div class="card flat" id="png-box"><div class="head-row"><h3>Conexión</h3><button class="btn small" type="button" data-act="ping" id="png-btn">Probar conexión</button></div>
     <div id="png-out" class="hint" aria-live="polite">Un router de la empresa hace el ping a <span class="mono">${esc(ip)}</span> y te dice si responde.</div></div>`;
+}
+/* tarjeta «Caídas» de la ficha: se pide al servidor al abrirla (son pocas filas) y solo se muestra si hay algo para mostrar (la ONU del cliente o su nodo medido) */
+function caidasBlock(c){
+  if(!(can('ubicacion')||can('red'))||c.estado==='baja'||!(/\S/.test(c.nodo||'')||c.equipo))return '';
+  return '<div class="card flat" id="cd-ficha" style="display:none"></div>';
+}
+async function caidasCargar(c,el){
+  const box=$('#cd-ficha',el);if(!box)return;
+  try{
+    const d=await NET.api('GET','/api/olt/cliente/'+encodeURIComponent(c.id),undefined,{noKick:true,timeout:10000});
+    if(!box.isConnected)return;
+    const h=cdFichaHtml(d);if(!h)return;
+    box.innerHTML=h;box.style.display='';
+  }catch(err){/* sin conexión o sin permiso: la ficha sigue sin la tarjeta */}
 }
 const pingMs=v=>v==null?'':(v>=10?Math.round(v):Math.round(v*10)/10)+' ms';
 /* cómo se cuenta el resultado: responde / responde con pérdidas / no responde */

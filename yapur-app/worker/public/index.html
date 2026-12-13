@@ -1702,6 +1702,7 @@ function openClient(id){
       ${kv('Alta',esc(dmy(c.alta)))}${can('cobrar')||can('caja')?kv('Ciclo de cobro','Ciclo '+cicloOf(c)+': '+esc(cicloTxt(cicloOf(c)))):''}${kv('Notas',esc(c.notas))}</dl>
     <div class="geo"><div class="legend small muted">Cómo llegar</div><div class="actions start">${geoActions(c)}${can('ubicacion')?`<button class="btn small ghost" type="button" data-act="ubicacion">${hasGeo(c)?'Cambiar ubicación':'Cargar ubicación'}</button>`:''}</div></div>
     ${pingBlock(c)}
+    ${caidasBlock(c)}
     ${migBlock(c)}
     ${comodatoBlock(c)}
     <div class="actions start">${can('cobrar')&&!soloCampo()&&tieneDeuda(c)?'<button class="btn primary" type="button" data-act="pagar-deuda">Pagar deuda</button>':''}${can('precios')&&can('editarClientes')&&b.aplica?'<button class="btn" type="button" data-act="importes">Deuda mes por mes</button>':''}${can('cobrar')&&b.aplica?`<button class="btn${tieneDeuda(c)?'':' primary'}" type="button" data-act="cobrar">${enCuenta(c)?'Cobrar la cuenta ('+cuentaMiembros(c).length+' servicios)':'Cobrar'}</button>`:''}${(can('cobrar')&&!b.aplica)||soloCampo()?`<button class="btn primary" type="button" data-act="cobrar">${soloCampo()&&!porInstalar(c)?'Cobrar reclamo o reinstalación':'Cobrar instalación o reclamo'}</button>`:''}${can('crearOrdenes')?'<button class="btn" type="button" data-act="orden">Nueva orden de trabajo</button>':''}${can('editarClientes')&&!enCuenta(c)?'<button class="btn" type="button" data-act="cuenta-menu">Cuenta unificada</button>':''}${can('ubicacion')&&pl&&can('verPlan')?'<button class="btn" type="button" data-act="queue">Copiar cola de MikroTik</button>':''}${(can('ubicacion')||can('red'))&&c.estado!=='baja'&&(/^PON/i.test(c.nodo||'')||c.equipo)?'<button class="btn" type="button" data-act="senal">Potencia de la ONU</button>':''}${can('editarClientes')&&c.estado==='activo'?'<button class="btn" type="button" data-act="suspender">Suspender</button>':''}${can('editarClientes')&&c.estado==='suspendido'?'<button class="btn primary" type="button" data-act="reconectar">Reconectar</button>':''}${can('editarClientes')&&c.estado!=='baja'?'<button class="btn" type="button" data-act="baja">Dar de baja</button>':''}${can('editarClientes')&&bajaPend(c)?'<button class="btn primary" type="button" data-act="retiro-ok">Confirmar equipos retirados</button>':''}</div>
@@ -1710,7 +1711,7 @@ function openClient(id){
     ${(can('cobrar')||can('caja'))&&pays.length?`<div><h3>Últimos pagos</h3><div class="hint">Tocá un pago para abrir su recibo: desde ahí se reenvía por WhatsApp, se copia o se imprime.</div><div class="tbl-wrap" style="margin-top:8px"><table><tbody>${pays.map(p=>`<tr${p.recibo?` data-receipt="${esc(p.recibo)}" class="tap" tabindex="0"`:''}><td class="nowrap">${dmy(p.fecha)}</td><td>${esc(p.concepto==='mensualidad'&&p.per?monthLabel(p.per):CONCEPTOS[p.concepto]||'')}${p.anulado?' <span class="chip bad">Anulado</span>':''}</td><td class="right tnum">${fmtMoney(p.monto)}</td>${p.recibo?'<td class="right"><span class="btn small">Recibo</span></td>':'<td></td>'}</tr>`).join('')}</tbody></table></div></div>`:''}
     ${ords.length?`<div><h3>Órdenes</h3><div class="list" style="margin-top:8px">${ords.map(o=>`<div class="item" style="cursor:default"><div><div class="t">${esc(TIPOS_ORD[o.tipo]||o.tipo)}</div><div class="s">${esc(dmy(o.fecha))} ${o.notas?'· '+esc(o.notas):''}</div>${o.estado==='cancelada'?`<div class="s muted">${esc(cancelTxt(o))}</div>`:''}</div><div class="side"><span class="chip">${esc(EST_ORD[o.estado]||o.estado)}</span></div></div>`).join('')}</div></div>`:''}`;
   openModal({title:'Ficha del cliente',html,onMount(el){
-    comodatoBind(el,c);
+    comodatoBind(el,c);caidasCargar(c,el);
     el.addEventListener('keydown',e=>{const rc=e.key==='Enter'&&e.target.closest&&e.target.closest('tr[data-receipt]');if(rc)openReceipt(rc.dataset.receipt);});
     el.addEventListener('click',e=>{
       const rc=e.target.closest('[data-receipt]');if(rc)return openReceipt(rc.dataset.receipt);   /* un pago de la lista: abre su recibo (reenviar, copiar, imprimir) */
@@ -1840,6 +1841,20 @@ function pingBlock(c){
   pingArmar();
   return `<div class="card flat" id="png-box"><div class="head-row"><h3>Conexión</h3><button class="btn small" type="button" data-act="ping" id="png-btn">Probar conexión</button></div>
     <div id="png-out" class="hint" aria-live="polite">Un router de la empresa hace el ping a <span class="mono">${esc(ip)}</span> y te dice si responde.</div></div>`;
+}
+/* tarjeta «Caídas» de la ficha: se pide al servidor al abrirla (son pocas filas) y solo se muestra si hay algo para mostrar (la ONU del cliente o su nodo medido) */
+function caidasBlock(c){
+  if(!(can('ubicacion')||can('red'))||c.estado==='baja'||!(/\S/.test(c.nodo||'')||c.equipo))return '';
+  return '<div class="card flat" id="cd-ficha" style="display:none"></div>';
+}
+async function caidasCargar(c,el){
+  const box=$('#cd-ficha',el);if(!box)return;
+  try{
+    const d=await NET.api('GET','/api/olt/cliente/'+encodeURIComponent(c.id),undefined,{noKick:true,timeout:10000});
+    if(!box.isConnected)return;
+    const h=cdFichaHtml(d);if(!h)return;
+    box.innerHTML=h;box.style.display='';
+  }catch(err){/* sin conexión o sin permiso: la ficha sigue sin la tarjeta */}
 }
 const pingMs=v=>v==null?'':(v>=10?Math.round(v):Math.round(v*10)/10)+' ms';
 /* cómo se cuenta el resultado: responde / responde con pérdidas / no responde */
@@ -9585,6 +9600,26 @@ const senalHace=ts=>{if(!ts)return 'nunca';const m=Math.round((Date.now()-ts)/6e
 /* ----- caídas: duración legible, hora legible y gráficas simples en SVG (sin librerías) ----- */
 const cdDur=ms=>{const m=Math.round(ms/6e4);if(m<1)return 'menos de 1 min';if(m<60)return m+' min';const h=Math.floor(m/60);if(h<24)return h+' h'+(m%60?' '+(m%60)+' min':'');const d=Math.floor(h/24);return d+' d'+(h%24?' '+(h%24)+' h':'');};
 const cdFecha=ts=>{const d=new Date(ts-3*36e5),p=n=>String(n).padStart(2,'0');return p(d.getUTCDate())+'/'+p(d.getUTCMonth()+1)+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes());};
+/* ----- caídas de un cliente en su ficha: última caída, historial y aviso si está caído ahora. h = {on, desde, n (caídas del período), min (minutos sin servicio), dias, ult[{ts,dur}]} ----- */
+function cdBloque(tit,h){
+  const ahora=Date.now(),on=h.on===true||h.on===1?1:h.on===-1?-1:0,ult=h.ult||[],cae=on===0,pl=h.n===1?'caída':'caídas';
+  if(on===-1)return `<div style="margin-top:8px"><b>${esc(tit)}</b><p class="small muted" style="margin:4px 0 0">Todavía no hay mediciones.</p></div>`;
+  const prev=cae?ult[1]:ult[0],vez=e=>`<b>${cdFecha(e.ts)}</b> · ${e.dur==null?'sigue caída':'duró '+esc(cdDur(e.dur))}`;
+  const ultima=!ult.length?'Sin caídas registradas desde que se empezó a medir.':cae?(prev?'La anterior: '+vez(prev)+'.':'Es la primera que se registra.'):'Última caída: '+vez(prev)+'.';
+  return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?'<span class="chip bad">Caída ahora</span>':'<span class="chip ok">En línea</span>'}</div>
+    ${cae?`<div class="notice bad" style="margin:6px 0">Sin servicio desde <b>${cdFecha(h.desde)}</b> (hace ${esc(cdDur(ahora-h.desde))})</div>`:''}
+    <p class="small" style="margin:6px 0 2px">${ultima}</p>
+    <p class="small muted" style="margin:0">${h.n} ${pl} en ${h.dias} días${h.n?' · '+esc(cdDur(h.min*6e4))+' sin servicio en total':''}</p>
+    ${ult.length>1||(ult.length===1&&!cae)?`<details style="margin-top:4px"><summary class="small">Historial (${ult.length})</summary><ul class="small" style="margin:6px 0 0;padding-left:18px">${ult.map(e=>`<li>${cdFecha(e.ts)} · ${e.dur==null?'<b>sigue caída</b>':esc(cdDur(e.dur))+' sin respuesta'}</li>`).join('')}</ul></details>`:''}</div>`;
+}
+/* d = respuesta de /api/olt/cliente: la ONU del cliente (hist) y, si cuelga de un nodo medido, el nodo (el técnico no recibe datos de infraestructura) */
+function cdFichaHtml(d){
+  const partes=[];
+  if(d&&d.hist)partes.push(cdBloque('Fibra (ONU)',{on:d.hist.on,desde:d.hist.desde,n:d.hist.caidas,min:d.hist.min,dias:14,ult:d.hist.ult}));
+  if(d&&d.nodo&&S.role!=='tecnico')partes.push(cdBloque('Nodo '+d.nodo.n,{on:d.nodo.on,desde:d.nodo.desde,n:d.nodo.caidas7,min:d.nodo.min7,dias:7,ult:d.nodo.ult}));
+  if(!partes.length)return '';
+  return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
+}
 const cdColor=p=>p<0?'var(--line)':p===0?'var(--ok)':p<90?'var(--warn)':'var(--bad)';   /* rojo solo si casi no volvió ningún ping (caída real); las pérdidas parciales van en amarillo */
 function cdTira(tira,ahora){   /* 144 tramos de 10 minutos = las últimas 24 horas; verde sin pérdidas, amarillo con pérdidas, rojo sin respuesta, gris sin datos */
   const hs=[24,18,12,6,0].map(h=>h?cdFecha((ahora||Date.now())-h*36e5).slice(6):'ahora');
@@ -10206,7 +10241,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='6e0718145d';
+const BUILD='c8da09bcb7';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

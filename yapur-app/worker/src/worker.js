@@ -2393,14 +2393,24 @@ export class YapurDB extends DurableObject {
     const o = l1 && l2 ? (l1.ts >= l2.ts ? l1 : l2) : (l1 || l2);
     const hist = sn ? this.histONU(sn) : null, fl = this.oltFalloRaw(), qq = norm(q), fx = sn ? fl[sn] : (qq.length >= 4 ? fl['Q' + qq] : null);
     const hit = !sn && qq.length >= 4 ? Object.keys(mapa).filter(k => k.endsWith(qq)) : [];   /* la ONU que el técnico está buscando por el final de la serie, si ya apareció */
-    return { fallo: fx && fx.ts > Date.now() - 300e3 ? { ts: fx.ts, motivo: fx.motivo } : null, hallada: hit.length === 1 ? { sn: hit[0], port: mapa[hit[0]] || '' } : null, umbral: cfg.umbral, sn: sn || null, port: (o && o.port && o.est !== 'manual' ? o.port : '') || (sn && mapa[sn]) || '', rx: o && !this.oltSinDato(o) ? o.rx : null, est: o ? o.est : '', ts: o ? o.ts : null, manual: !!(o && o.est === 'manual'), por: o && o.est === 'manual' ? o.name : '', hist };
+    return { fallo: fx && fx.ts > Date.now() - 300e3 ? { ts: fx.ts, motivo: fx.motivo } : null, hallada: hit.length === 1 ? { sn: hit[0], port: mapa[hit[0]] || '' } : null, umbral: cfg.umbral, sn: sn || null, port: (o && o.port && o.est !== 'manual' ? o.port : '') || (sn && mapa[sn]) || '', rx: o && !this.oltSinDato(o) ? o.rx : null, est: o ? o.est : '', ts: o ? o.ts : null, manual: !!(o && o.est === 'manual'), por: o && o.est === 'manual' ? o.name : '', hist, nodo: u.role === 'tecnico' ? null : this.histNodoDe(c) };
   }
   /* caídas de una ONU en los últimos 14 días: cuántas, cuánto tiempo en total, las últimas y si está caída ahora */
   histONU(sn) {
     const ahora = Date.now(), f = this.q1('SELECT * FROM est WHERE k=?', sn);
     if (!f) return null;
     const c = this.caidoMs(sn, ahora - 14 * 864e5, ahora, ahora);
-    return { on: f.on_ === 1, desde: f.desde, caidas: c.n, min: Math.round(c.ms / 6e4), ult: this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 6', sn).map(e => ({ ts: e.ts, dur: e.dur })) };
+    return { on: f.on_ === 1, desde: f.desde, caidas: c.n, min: Math.round(c.ms / 6e4), ult: this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 12', sn).map(e => ({ ts: e.ts, dur: e.dur })) };
+  }
+  /* el nodo (torre o router con ping cada minuto) del que cuelga un cliente por antena. El nodo del cliente («FM», «NODO LEO») se compara con el medido («FM04», «LEO06»)
+     sin números ni la palabra NODO. Si no hay coincidencia clara, no se muestra nada. Solo para quien ve la red: el técnico no recibe datos de infraestructura. */
+  histNodoDe(c) {
+    const nm = v => String(v || '').toUpperCase().replace(/NODO/g, '').replace(/[^A-Z]/g, ''), want = nm(c.nodo);
+    if (want.length < 2 || String(c.tec || '') === 'fibra') return null;
+    const f = this.q("SELECT * FROM est WHERE k LIKE 'N:%'").find(x => nm(x.k.slice(2)) === want);
+    if (!f) return null;
+    const ahora = Date.now(), c7 = this.caidoMs(f.k, ahora - 7 * 864e5, ahora, ahora);
+    return { n: f.k.slice(2), on: f.on_, desde: f.desde, caidas7: c7.n, min7: Math.round(c7.ms / 6e4), ult: this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 12', f.k).map(e => ({ ts: e.ts, dur: e.dur })) };
   }
   oltMedida(u, b) {
     this.oltPermiso(u);
