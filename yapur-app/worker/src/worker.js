@@ -2222,6 +2222,17 @@ export class YapurDB extends DurableObject {
     });
     return { ok: true, nodos: n };
   }
+  /* quién está en línea y quién sin respuesta, para las tarjetas de la lista de Clientes. Solo ids (sin nombres ni IP). Se arma una vez y queda en memoria hasta que cambia algo
+     (así abrir la lista seguido no lee la base); «visto» = cuándo avisó por última vez el programa que mide, para que la app no muestre un dato viejo como si fuera de ahora */
+  clientesOnline() {
+    if (!this.CLI_ON) {
+      const on = [], off = [];
+      for (const f of this.q("SELECT k, on_, desde FROM est WHERE k>='C:' AND k<'C;'")) { if (f.on_ === 0) off.push([f.k.slice(2), f.desde]); else on.push(f.k.slice(2)); }
+      this.CLI_ON = { on, off };
+    }
+    const v = this.q1("SELECT v FROM meta WHERE k='clivisto'");
+    return { ahora: Date.now(), visto: v ? Number(v.v) || null : null, on: this.CLI_ON.on, off: this.CLI_ON.off };
+  }
   /* el mismo token del lector de la OLT (app_token.txt) sirve para los programas que miden: se compara su hash y se frena al que prueba muchos */
   async oltTokenOk(request) {
     const ip = this.clientIp(request), key = 'olt|' + ip;
@@ -2246,7 +2257,7 @@ export class YapurDB extends DurableObject {
       }
     }
     /* los clientes dados de baja (o sin IP) dejan de figurar; su historial se borra solo a los 60 días */
-    for (const f of this.q("SELECT k FROM est WHERE k>='C:' AND k<'C;'")) if (!claves.has(f.k)) this.sql.exec('DELETE FROM est WHERE k=?', f.k);
+    for (const f of this.q("SELECT k FROM est WHERE k>='C:' AND k<'C;'")) if (!claves.has(f.k)) { this.sql.exec('DELETE FROM est WHERE k=?', f.k); this.CLI_ON = null; }
     return { c: lista.slice(0, 1500) };
   }
   async clientesEstado(request, raw) {
@@ -2264,6 +2275,7 @@ export class YapurDB extends DurableObject {
         else if (!f || f.on_ === -1) { ins(1, ts); n++; }
         else if (f.on_ === 0) { this.sql.exec('UPDATE evt SET dur=? WHERE k=? AND ts=?', Math.max(0, ts - f.desde), k, f.desde); ins(1, ts); n++; }
       }
+      if (n) this.CLI_ON = null;   /* la lista de en línea / sin respuesta (clientesOnline) se arma de nuevo */
       /* «el programa está midiendo»: se anota cada 4 minutos como mucho (con cambios o sin ellos) */
       if (!this.CLI_V || ts - this.CLI_V > 240e3) { this.CLI_V = ts; this.sql.exec("INSERT OR REPLACE INTO meta(k,v) VALUES('clivisto',?)", String(ts)); }
     });
@@ -4612,6 +4624,7 @@ export class YapurDB extends DurableObject {
     if (p === '/api/nodos/ingest' && m === 'POST') return send(200, await this.nodosIngest(request, raw));
     if (p === '/api/clientes/ips' && m === 'GET') return send(200, await this.clientesIps(request));
     if (p === '/api/clientes/estado' && m === 'POST') return send(200, await this.clientesEstado(request, raw));
+    if (p === '/api/clientes/online' && m === 'GET') { await this.needAuth(request); return send(200, this.clientesOnline()); }
     if (p === '/api/consumo/ingest' && m === 'POST') return send(200, await this.consumoIngest(request, raw));
     if (p === '/api/consumo' && m === 'GET') return send(200, this.consumoVer((await this.needAuth(request)).user, url.searchParams.get('dias')));
     if (p === '/api/consumo/cliente' && m === 'GET') return send(200, this.consumoCliente((await this.needAuth(request)).user, String(url.searchParams.get('ip') || ''), url.searchParams.get('n')));
