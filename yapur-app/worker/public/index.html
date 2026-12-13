@@ -5188,6 +5188,7 @@ async function openUso(){
       <dt>Pedidos</dt><dd>${nf(j.total)} (el tope son 100.000 por día)</dd>
       <dt>Filas leídas de la base</dt><dd>${nf(j.leidas||0)} · <b>${String(pL).replace('.',',')} %</b> del tope diario (5.000.000)</dd>
       <dt>Filas escritas en la base</dt><dd>${nf(j.escritas||0)} · <b>${String(pE).replace('.',',')} %</b> del tope diario (100.000)</dd>
+      ${j.clientes?`<dt>Monitor de clientes (ping)</dt><dd>${nf(j.clientes.escritas)} filas escritas hoy · tope propio ${nf(j.clientes.tope)}${j.clientes.escritas>=j.clientes.tope?'. <b>Tope alcanzado</b>: los avisos esperan hasta mañana.':''}</dd>`:''}
       <dt>Pantallas conectadas ahora</dt><dd>${j.ws} por WebSocket${j.sse?' · '+j.sse+' por SSE':''}</dd>
       <dt>Routers con pruebas de conexión</dt><dd>${j.routersPing}</dd>
     </dl>
@@ -10275,7 +10276,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='1ec8ad0fda';
+const BUILD='a903246fd2';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

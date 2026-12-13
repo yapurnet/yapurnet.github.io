@@ -114,6 +114,11 @@ async def main():
         tv = await pg.inner_text('#cl-list')
         check('si la medición no avisa hace más de 15 minutos no se muestra ningún estado (sería un dato viejo)', 'En línea' not in tv and 'Sin respuesta' not in tv and await pg.locator('#cl-seg button:has-text("Sin respuesta")').count() == 0, tv)
         await pg.evaluate("ONL.d.visto = Date.now(); CL.estado = 'todos'")
+        # Ajustes → Consumo del servidor: cuánto escribió el monitor de clientes y su tope
+        await pg.evaluate("openUso()"); await pg.wait_for_selector('.kv', timeout=8000)
+        uso = await pg.inner_text('.kv')
+        check('el consumo del servidor muestra lo que escribió el monitor de clientes y su tope propio', 'Monitor de clientes (ping)' in uso and 'filas escritas hoy' in uso and 'tope propio 12.000' in uso, uso)
+        await pg.evaluate("closeModal()")
         # tarjeta «Caídas» en la ficha: fibra caída ahora, cliente por antena con su nodo, y uno sin nada que mostrar
         await pg.evaluate("openClient('a')"); await pg.wait_for_selector('#cd-ficha h3', timeout=8000)
         ca = await pg.inner_text('#cd-ficha')

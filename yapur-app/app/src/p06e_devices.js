@@ -100,6 +100,7 @@ async function openUso(){
       <dt>Pedidos</dt><dd>${nf(j.total)} (el tope son 100.000 por día)</dd>
       <dt>Filas leídas de la base</dt><dd>${nf(j.leidas||0)} · <b>${String(pL).replace('.',',')} %</b> del tope diario (5.000.000)</dd>
       <dt>Filas escritas en la base</dt><dd>${nf(j.escritas||0)} · <b>${String(pE).replace('.',',')} %</b> del tope diario (100.000)</dd>
+      ${j.clientes?`<dt>Monitor de clientes (ping)</dt><dd>${nf(j.clientes.escritas)} filas escritas hoy · tope propio ${nf(j.clientes.tope)}${j.clientes.escritas>=j.clientes.tope?'. <b>Tope alcanzado</b>: los avisos esperan hasta mañana.':''}</dd>`:''}
       <dt>Pantallas conectadas ahora</dt><dd>${j.ws} por WebSocket${j.sse?' · '+j.sse+' por SSE':''}</dd>
       <dt>Routers con pruebas de conexión</dt><dd>${j.routersPing}</dd>
     </dl>

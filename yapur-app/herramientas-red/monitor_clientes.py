@@ -6,6 +6,10 @@ Reglas (para no dar falsas caídas):
   - un cliente se da por caído después de 3 rondas seguidas (3 minutos) sin ninguna respuesta, con la hora de la primera que faltó;
   - solo se anota como caído si antes ya había contestado alguna vez (un equipo que nunca responde ping, o al que no se llega desde acá, no figura como caído);
   - si no contesta el 60 % o más de los clientes a la vez, se toma como un problema de esta medición (no de los clientes) y esa ronda no se anota.
+Cuidado del cupo gratis de Cloudflare (límite de escrituras por día):
+  - a la app solo viajan los CAMBIOS (cayó / volvió) y un latido cada 5 minutos, nunca un aviso por ping;
+  - un cliente que cambia de estado 4 veces o más en una hora («parpadea») no se vuelve a avisar hasta 15 minutos después de su último aviso;
+  - si la app contesta que está cerca del cupo (HTTP 429) los cambios quedan guardados acá y se reintenta a los 10 minutos: no se pierde ninguno.
 Uso: python3 monitor_clientes.py            (una ronda)
      python3 monitor_clientes.py --probar   (hace los pings y muestra cuántos contestan; no manda nada)"""
 import os, re, sys, json, time, subprocess, urllib.request, urllib.error
@@ -15,6 +19,9 @@ BASE = 'https://yapur.mauroyapur.workers.dev/api/clientes'
 FALLAS = 3            # rondas seguidas sin respuesta para dar a un cliente por caído
 LISTA_VIDA = 3600     # cada cuántos segundos se vuelve a pedir la lista de IP
 PARALELOS = 30        # pings a la vez (la ronda de unos 700 clientes tarda así unos 20 a 30 segundos, sin ráfagas)
+FLAP_MAX = 4          # avisos en una hora a partir de los cuales un cliente se considera «parpadeando»
+FLAP_ESPERA = 15 * 60e3   # y hasta cuántos ms después de su último aviso no se vuelve a avisar de él
+PAUSA = 600           # segundos de espera cuando la app dice que está cerca del cupo (429)
 LATIDO = 300          # cada cuántos segundos se avisa «sigo midiendo» aunque no haya cambios
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) YapurClientes/1.0'
 ARCH_LISTA = os.path.join(AQUI, 'clientes_lista.json')
@@ -64,13 +71,15 @@ def decidir(est, lista, resp, ahora_ms):
     nuevo, cambios = {}, []
     for id_, ip in lista:
         st = dict(est.get(id_) or {'f': 0, 't0': None, 'vio': False, 'rep': None})
+        ch = [t for t in st.get('ch', []) if ahora_ms - t < 3600e3]; st['ch'] = ch
+        parpadea = len(ch) >= FLAP_MAX and ahora_ms - max(ch) < FLAP_ESPERA
         if resp.get(ip):
             st.update(f=0, t0=None, vio=True)
-            if st['rep'] != 1: cambios.append([id_, 1])
+            if st['rep'] != 1 and not parpadea: cambios.append([id_, 1])
         else:
             st['f'] += 1
             if st['f'] == 1: st['t0'] = ahora_ms
-            if st['f'] >= FALLAS and st['vio'] and st['rep'] != 0: cambios.append([id_, 0, st['t0']])
+            if st['f'] >= FALLAS and st['vio'] and st['rep'] != 0 and not parpadea: cambios.append([id_, 0, st['t0']])
         nuevo[id_] = st
     return cambios, nuevo
 def medir(lista):
@@ -89,17 +98,27 @@ def main():
     if len(lista) >= 30 and sin >= 0.6 * len(lista):
         log('No contestan %d de %d clientes a la vez: se toma como una falla de la medición y no se anota nada en esta ronda.' % (sin, len(lista))); return
     est = json_de(ARCH_ESTADO, {}); cambios, nuevo = decidir(est.get('c', {}), lista, resp, int(ahora * 1000))
-    hb = est.get('hb', 0)
-    for i in range(0, len(cambios), 300):
-        trozo = cambios[i:i + 300]
-        try: http('POST', '/estado', {'c': trozo}); hb = ahora
-        except Exception as e: log('No se pudo avisar a la app (%d cambios): %s' % (len(trozo), e)); break
-        for x in trozo: nuevo[x[0]]['rep'] = x[1]
-    if not cambios and ahora - hb >= LATIDO:
-        try: http('POST', '/estado', {'c': []}); hb = ahora
-        except Exception as e: log('No se pudo avisar a la app: %s' % e)
-    guardar(ARCH_ESTADO, {'c': nuevo, 'hb': hb})
-    if cambios: log('%d cambios: %s' % (len(cambios), ', '.join('%s %s' % (x[0], 'volvió' if x[1] else 'cayó') for x in cambios[:12])))
+    hb, pausa = est.get('hb', 0), est.get('pausa', 0)
+    if cambios and ahora < pausa: cambios_para_enviar = []   # la app pidió esperar: los cambios quedan guardados y se reintentan
+    else: cambios_para_enviar = cambios
+    def enviar(c):
+        nonlocal hb, pausa
+        try: http('POST', '/estado', {'c': c}); hb = ahora; return True
+        except urllib.error.HTTPError as e:
+            if e.code == 429: pausa = ahora + PAUSA; log('La app está cerca del cupo diario: se espera %d minutos y se reintenta (no se pierde ningún cambio).' % (PAUSA // 60))
+            else: log('No se pudo avisar a la app (%d cambios): HTTP %d' % (len(c), e.code))
+        except Exception as e: log('No se pudo avisar a la app (%d cambios): %s' % (len(c), e))
+        return False
+    avisados = []
+    for i in range(0, len(cambios_para_enviar), 300):
+        trozo = cambios_para_enviar[i:i + 300]
+        if not enviar(trozo): break
+        avisados += trozo
+        for x in trozo:
+            nuevo[x[0]]['rep'] = x[1]; nuevo[x[0]]['ch'] = (nuevo[x[0]].get('ch') or [])[-9:] + [int(ahora * 1000)]
+    if not cambios and ahora - hb >= LATIDO and ahora >= pausa: enviar([])
+    guardar(ARCH_ESTADO, {'c': nuevo, 'hb': hb, 'pausa': pausa})
+    if avisados: log('%d cambios: %s' % (len(avisados), ', '.join('%s %s' % (x[0], 'volvió' if x[1] else 'cayó') for x in avisados[:12])))
 if __name__ == '__main__':
     try: main()
     except Exception as e: log('Error: %s' % e)
