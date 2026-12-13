@@ -200,6 +200,64 @@ async function call(method, p, body, token) {
     t('al volver, la caída queda con su duración y el nodo activo', r.j.nodos[0].on === 1 && r.j.nodos[0].ult[0].dur != null && r.j.nodos[0].disp7 !== null, r.j.nodos[0]);
     r = await call('GET', '/api/caidas', undefined, T);
     t('el técnico ve las caídas de las ONU pero no las de los nodos', r.s === 200 && r.j.nodos.length === 0 && Array.isArray(r.j.onus.dias), r.j);
+    const rPrev = r;   /* los controles que siguen leen la respuesta de arriba */
+    /* caídas en la ficha del cliente: su ONU y, si cuelga de un nodo medido, el nodo (el técnico no recibe el nodo, es infraestructura) */
+    r = await call('PATCH', '/api/doc/clientes/c001', { data: { items: { w: { id: 'w', nombre: 'Antena Fm', estado: 'activo', tec: 'wireless', nodo: 'FM' }, z2: { id: 'z2', nombre: 'Antena Central', estado: 'activo', tec: 'wireless', nodo: 'Central' } } } }, A);
+    for (const rec of [3, 0, 0, 3]) await call('POST', '/api/nodos/ingest', { nodos: [{ n: 'FM04', sent: 3, rec, ms: 9 }] }, TK);
+    r = await call('GET', '/api/olt/cliente/w', undefined, A);
+    t('ficha: un cliente por antena trae su nodo medido (FM → FM04) con la caída ya terminada', r.s === 200 && r.j.nodo && r.j.nodo.n === 'FM04' && r.j.nodo.on === 1 && r.j.nodo.caidas7 === 1 && r.j.nodo.ult.length === 1 && r.j.nodo.ult[0].dur !== null, r.j);
+    r = await call('GET', '/api/olt/cliente/z2', undefined, A);
+    t('ficha: si el nodo del cliente no está medido (Central) no se inventa uno', r.s === 200 && r.j.nodo === null, r.j);
+    r = await call('GET', '/api/olt/cliente/a', undefined, A);
+    t('ficha: un cliente de fibra trae su ONU y ningún nodo', r.s === 200 && r.j.nodo === null && r.j.hist === null, r.j);
+    r = await call('GET', '/api/olt/cliente/w', undefined, T);
+    t('ficha: al técnico no le llega el nodo', r.s === 200 && r.j.nodo === null, r.j);
+    /* ----- caídas del propio cliente: un programa le hace ping a su IP y avisa solo los cambios; no se mezcla con las ONU ----- */
+    r = await call('PATCH', '/api/doc/clientes/c001', { data: { items: {
+      w: { id: 'w', nombre: 'Antena Fm', estado: 'activo', tec: 'wireless', nodo: 'FM', ip: '192.168.100.9' }, z2: { id: 'z2', nombre: 'Antena Central', estado: 'activo', tec: 'wireless', nodo: 'Central', ip: '10.20.41.5' },
+      k1: { id: 'k1', nombre: 'Baja Con Ip', estado: 'baja', ip: '192.168.100.50' }, k2: { id: 'k2', nombre: 'Ip Mala', estado: 'activo', ip: '999.1.1.1' }, k3: { id: 'k3', nombre: 'Ip Local', estado: 'activo', ip: '127.0.0.1' } } } }, A);
+    t('clientes: se cargan los clientes de prueba con IP', r.s === 200, r);
+    const antesO = (await call('GET', '/api/caidas', undefined, A)).j.onus;
+    r = await call('GET', '/api/clientes/ips', undefined, undefined);
+    t('clientes: sin token no se pide la lista de IP', r.s === 401, r);
+    r = await call('GET', '/api/clientes/ips', undefined, A);
+    t('clientes: la sesión de un usuario no sirve, hace falta el token del lector', r.s === 401, r);
+    r = await call('POST', '/api/clientes/estado', { c: [['w', 0]] }, undefined);
+    t('clientes: sin token no se avisan cambios', r.s === 401, r);
+    r = await call('GET', '/api/clientes/ips', undefined, TK);
+    const ids = new Map((r.j.c || []).map(x => [x[0], x[1]]));
+    t('clientes: la lista trae los clientes con IP válida y deja afuera bajas, IP inválidas y locales', r.s === 200 && ids.get('w') === '192.168.100.9' && ids.get('z2') === '10.20.41.5' && !ids.has('k1') && !ids.has('k2') && !ids.has('k3'), r.j);
+    r = await call('POST', '/api/clientes/estado', { c: [['w', 1], ['z2', 1]] }, TK);
+    t('clientes: la primera vuelta anota a todos en línea', r.s === 200 && r.j.cambios === 2, r.j);
+    r = await call('POST', '/api/clientes/estado', { c: [['w', 1], ['z2', 1]] }, TK);
+    t('clientes: repetir lo mismo no escribe nada', r.j.cambios === 0, r.j);
+    r = await call('GET', '/api/olt/cliente/w', undefined, A);
+    t('clientes: la ficha trae su estado en línea y sin caídas', r.j.cli && r.j.cli.on === 1 && r.j.cli.caidas === 0 && r.j.cli.ult.length === 0 && r.j.cli.ip === '192.168.100.9' && typeof r.j.cli.visto === 'number', r.j.cli);
+    const t0 = Date.now() - 4 * 60e3;
+    r = await call('POST', '/api/clientes/estado', { c: [['w', 0, t0]] }, TK);
+    t('clientes: cae con la hora de la primera que faltó', r.j.cambios === 1, r.j);
+    r = await call('POST', '/api/clientes/estado', { c: [['w', 0, Date.now()]] }, TK);
+    t('clientes: avisar de nuevo que sigue caído no suma otra caída', r.j.cambios === 0, r.j);
+    r = await call('GET', '/api/olt/cliente/w', undefined, A);
+    t('clientes: la ficha muestra la caída desde esa hora, sin terminar', r.j.cli.on === 0 && Math.abs(r.j.cli.desde - t0) < 1500 && r.j.cli.caidas === 1 && r.j.cli.ult.length === 1 && r.j.cli.ult[0].dur === null, r.j.cli);
+    r = await call('GET', '/api/caidas', undefined, A);
+    t('clientes: la lista de caídos trae al cliente y cuántos se miden', r.j.clientes.medidos === 2 && r.j.clientes.caidos.length === 1 && r.j.clientes.caidos[0].id === 'w' && typeof r.j.clientes.visto === 'number', r.j.clientes);
+    t('clientes: no se mezcla con las ONU (mismo total, mismas caídas, mismos gráficos)', r.j.onus.total === antesO.total && r.j.onus.caidas === antesO.caidas && r.j.onus.ahoraCaidas.length === antesO.ahoraCaidas.length && JSON.stringify(r.j.onus.dias) === JSON.stringify(antesO.dias) && !r.j.onus.top.some(x => String(x.k).startsWith('C:')), r.j.onus);
+    r = await call('POST', '/api/clientes/estado', { c: [['w', 1]] }, TK);
+    t('clientes: vuelve y la caída queda con su duración', r.j.cambios === 1, r.j);
+    r = await call('GET', '/api/olt/cliente/w', undefined, A);
+    t('clientes: la duración es de unos 4 minutos y ya no figura caído', r.j.cli.on === 1 && r.j.cli.ult[0].dur >= 230e3 && r.j.cli.ult[0].dur < 300e3 && r.j.cli.caidas === 1, r.j.cli);
+    r = await call('GET', '/api/olt/cliente/w', undefined, T);
+    t('clientes: al técnico sí le llega la conexión del cliente (es de su cliente, no de la red)', r.s === 200 && r.j.cli && r.j.cli.on === 1, r.j.cli);
+    r = await call('POST', '/api/clientes/estado', { c: [['id raro!', 0], ['w', 2], 'x', ['a b', 1], [null, 1]] }, TK);
+    t('clientes: se ignoran los avisos mal formados', r.s === 200 && r.j.cambios === 0, r.j);
+    r = await call('POST', '/api/clientes/estado', { c: [['k1', 1]] }, TK);
+    r = await call('GET', '/api/caidas', undefined, A);
+    const med3 = r.j.clientes.medidos;
+    await call('GET', '/api/clientes/ips', undefined, TK);
+    r = await call('GET', '/api/caidas', undefined, A);
+    t('clientes: al pedir la lista se limpia al cliente que ya no se mide (dado de baja)', med3 === 3 && r.j.clientes.medidos === 2, [med3, r.j.clientes]);
+    r = rPrev;
     t('al técnico no se le muestra el total de ONU ni las ONU sin cliente', r.j.onus.total === null && r.j.onus.top.every(x => x.cid) && r.j.onus.ahoraCaidas.every(x => x.cid), r.j.onus);
     r = await call('GET', '/api/caidas', undefined, undefined);
     t('sin sesión no se ven las caídas', r.s === 401, r);
