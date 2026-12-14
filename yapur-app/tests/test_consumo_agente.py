@@ -25,19 +25,24 @@ C.URLS = []   # no manda nada a la app en esta prueba
 def lee(): return json.load(open(os.path.join(tmp, 'consumo_actividad.json')))
 C.ciclo()
 check('la primera lectura no anota tráfico (todavía no hay con qué comparar) pero deja el archivo', lee()['a'] == {} and lee()['t'] > 0)
-datos['i']['3'] += 5000; datos['o']['5'] += 10    # la cola 3 y la cola 5 (con «/32» en la IP) mueven tráfico; las demás no
+# columna 8 = entrada de la cola = BAJADA del cliente (incluye nuestros pings); columna 9 = salida = SUBIDA = lo que manda el cliente
+datos['i']['3'] += 900000; datos['i']['4'] += 84 * 3   # bajada fuerte (cola 3) y pings nuestros (cola 4): NO cuentan como tráfico del cliente
+datos['o']['5'] += 1200; datos['o']['6'] += 84          # cola 5 (con «/32» en la IP) manda 1200 bytes: cuenta; cola 6 manda un solo paquete de 84: no alcanza
 import time; time.sleep(0.05)
 C.ciclo()
 a = lee()['a']
-check('las colas que movieron tráfico quedan anotadas con su hora (y la IP sin «/32»)', sorted(a) == ['10.9.0.3', '10.9.0.5'] and all(abs(v - time.time()) < 30 for v in a.values()))
-t3 = a['10.9.0.3']; time.sleep(0.05)
-datos['i']['7'] += 100
+check('solo cuenta lo que el cliente MANDA y con un mínimo: la bajada (nuestros pings) y un paquete suelto no marcan tráfico', sorted(a) == ['10.9.0.5'] and abs(a['10.9.0.5'] - time.time()) < 30)
+check('el archivo dice desde cuándo se anota (para no decidir «sin tráfico» sin datos)', abs(lee()['t0'] - time.time()) < 30)
+t5 = a['10.9.0.5']; time.sleep(0.05)
+datos['o']['7'] += 5000
 C.ciclo()
 a = lee()['a']
-check('una cola sin tráfico nuevo conserva la hora de su último tráfico; la nueva se suma', a['10.9.0.3'] == t3 and '10.9.0.7' in a and len(a) == 3)
+check('una cola sin tráfico nuevo conserva la hora de su último tráfico; la nueva se suma', a['10.9.0.5'] == t5 and '10.9.0.7' in a and len(a) == 2)
 est = json.load(open(os.path.join(tmp, 'consumo_estado.json')))
-est['act']['10.9.0.99'] = time.time() - 3 * 86400
+check('la versión anterior (que contaba también la bajada) se descarta', 'act' not in est and 'act2' in est)
+est['act2']['10.9.0.99'] = time.time() - 3 * 86400
+est['act'] = {'10.9.0.1': time.time()}
 json.dump(est, open(os.path.join(tmp, 'consumo_estado.json'), 'w'))
 C.ciclo()
-check('lo que no tuvo tráfico en 2 días se olvida (el archivo no crece sin parar)', '10.9.0.99' not in lee()['a'])
+check('lo que no tuvo tráfico en 2 días se olvida (el archivo no crece sin parar) y el dato viejo «act» se borra', '10.9.0.99' not in lee()['a'] and '10.9.0.1' not in lee()['a'] and 'act' not in json.load(open(os.path.join(tmp, 'consumo_estado.json'))))
 print('%d ok, %d con fallas' % (ok, fallas)); sys.exit(1 if fallas else 0)

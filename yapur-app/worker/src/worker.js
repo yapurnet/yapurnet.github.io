@@ -2305,7 +2305,7 @@ export class YapurDB extends DurableObject {
         if (!Array.isArray(x)) continue;
         const id = String(x[0] || ''), on = x[1] === 1 ? 1 : x[1] === 0 ? 0 : null;
         if (!/^[A-Za-z0-9_-]{1,24}$/.test(id) || on === null) continue;
-        const k = 'C:' + id, t = Math.min(ts, Math.max(ts - 36e5, Math.round(Number(x[2])) || ts)), f = this.q1('SELECT * FROM est WHERE k=?', k), via = x[3] === 1 ? 7 : 0;
+        const via = x[3] === 1 ? 7 : 0, k = 'C:' + id, t = Math.min(ts, Math.max(ts - (via ? 2 * 864e5 : 36e5), Math.round(Number(x[2])) || ts)), f = this.q1('SELECT * FROM est WHERE k=?', k);
         const ins = (o, desde) => this.sql.exec('INSERT OR REPLACE INTO est(k,on_,desde,miss,t0,ts) VALUES(?,?,?,?,?,?)', k, o, desde, via, null, ts);
         if (on === 0) { if (!f || f.on_ !== 0) { ins(0, t); this.sql.exec('INSERT OR REPLACE INTO evt(k,ts,dur) VALUES(?,?,NULL)', k, t); n++; } else if (f.miss !== via) { ins(0, f.desde); n++; } }
         else if (!f || f.on_ === -1) { ins(1, ts); n++; }

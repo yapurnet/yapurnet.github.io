@@ -96,6 +96,11 @@ async function preparar(vars) {
     r = await call('GET', '/api/clientes/online', undefined, c.A);
     const j = r.j;
     t('tráfico: los medidos por tráfico van en su propia lista, aparte de los de ping', JSON.stringify(j.on) === '["c00"]' && j.off.length === 1 && j.off[0][0] === 'c01' && j.tr && JSON.stringify(j.tr.on.sort()) === '["c02","c04"]' && j.tr.off.length === 1 && j.tr.off[0][0] === 'c03' && Math.abs(j.tr.off[0][1] - hace) < 1500, j);
+    const ayer = Date.now() - 864e5;
+    r = await call('POST', '/api/clientes/estado', { c: [['c05', 0, ayer, 1], ['c06', 0, ayer]] }, c.TK);
+    r = await call('GET', '/api/clientes/online', undefined, c.A);
+    t('tráfico: «sin tráfico» conserva la hora de hace un día (la del ping se recorta a 1 hora)', r.j.tr.off.some(x => x[0] === 'c05' && Math.abs(x[1] - ayer) < 1500) && r.j.off.some(x => x[0] === 'c06' && Math.abs(x[1] - (Date.now() - 36e5)) < 2e4), r.j);
+    await call('POST', '/api/clientes/estado', { c: [['c05', 1], ['c06', 1]] }, c.TK);
     r = await call('POST', '/api/clientes/estado', { c: [['c02', 1]] }, c.TK);
     t('tráfico: si el cliente empieza a contestar ping, pasa a la lista del ping (el cambio de forma de medir se guarda)', r.s === 200 && r.j.cambios === 1, r);
     r = await call('POST', '/api/clientes/estado', { c: [['c03', 1]] }, c.TK);

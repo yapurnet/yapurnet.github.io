@@ -938,8 +938,8 @@ VIEWS.clientes={
     const ipRep=can('editarClientes')||can('red')?ipsRepetidas():[],ipSet=new Set(ipRep.flatMap(r=>r.clientes.map(x=>x.id)));
     if(CL.estado==='iprep'&&!ipSet.size)CL.estado='todos';
     const hayLim=consCardVe()&&!!CCARD.por&&[...S.clientes.values()].some(consCardLim),hayMala=can('red')&&!!CCARD.sen&&CCARD.sen.size>0;
-    const sinResp=[...S.clientes.values()].filter(onlineSinResp).length,sinTraf=[...S.clientes.values()].filter(onlineSinTrafico).length;
-    if((CL.estado==='lim'&&!hayLim)||(CL.estado==='msen'&&!hayMala)||(CL.estado==='sinresp'&&!sinResp)||(CL.estado==='sintraf'&&!sinTraf))CL.estado='todos';
+    const sinResp=[...S.clientes.values()].filter(onlineSinResp).length;
+    if((CL.estado==='lim'&&!hayLim)||(CL.estado==='msen'&&!hayMala)||(CL.estado==='sinresp'&&!sinResp))CL.estado='todos';
     const fs=[['todos','Todos'],...(veEstado()?[['activo','Activos'],['suspendido','Suspendidos']]:[]),['pendiente','Por instalar'],['retirar','Equipos por retirar'],['nogeo','Sin ubicación']];
     if(veEstado())fs.push(['baja','Bajas']);
     if(can('red'))fs.push(['nonap','Sin caja NAP']);
@@ -952,7 +952,6 @@ VIEWS.clientes={
     if(hayLim)fs.push(['lim','Al límite del plan']);
     if(hayMala)fs.push(['msen','Con mala señal']);
     if(sinResp)fs.push(['sinresp','Sin respuesta ('+sinResp+')']);
-    if(sinTraf)fs.push(['sintraf','Sin tráfico ('+sinTraf+')']);
     seg.innerHTML=fs.map(([k,l])=>`<button type="button" data-f="${k}" aria-pressed="${CL.estado===k}">${l}</button>`).join('');
     const filt=c=>{
       if(CL.estado==='todos')return c.estado!=='baja'||bajaPend(c);   /* una baja con equipos sin retirar sigue en la lista hasta que se confirme */
@@ -961,7 +960,6 @@ VIEWS.clientes={
       if(CL.estado==='nogeo')return c.estado!=='baja'&&!hasGeo(c);
       if(CL.estado==='lim')return consCardLim(c);
       if(CL.estado==='sinresp')return onlineSinResp(c);
-      if(CL.estado==='sintraf')return onlineSinTrafico(c);
       if(CL.estado==='msen')return c.estado!=='baja'&&!!CCARD.sen&&CCARD.sen.has(c.id);
       if(CL.estado==='sincontrato')return c.estado!=='baja'&&!ctVig(c.id)&&!ctRev(c.id);
       if(CL.estado==='conrevision')return !!ctRev(c.id);

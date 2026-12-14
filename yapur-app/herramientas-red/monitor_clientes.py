@@ -7,7 +7,7 @@ Reglas (para no dar falsas caídas):
   - solo se anota como caído si antes ya había contestado alguna vez (un equipo que nunca responde ping, o al que no se llega desde acá, no figura como caído);
   - si no contesta el 60 % o más de los clientes QUE YA RESPONDÍAN a la vez, se toma como un problema de esta medición (no de los clientes) y esa ronda no se anota.
 Clientes que NUNCA contestaron ping (router con el ping apagado): se mira el tráfico de su cola en ADMIN02, que anota consumo_mikrotik.py en consumo_actividad.json cada 5 minutos.
-  Tráfico en los últimos 20 minutos = «con tráfico»; 45 minutos sin tráfico = «sin tráfico» (no es una caída confirmada). Si ese archivo tiene más de 20 minutos, no se decide nada por tráfico.
+  Tráfico = lo que el CLIENTE manda (subida): en los últimos 20 minutos = «con tráfico»; 45 minutos sin tráfico = «sin tráfico» (no es una caída confirmada). La bajada no cuenta: nuestros pings pasan por su cola. Si ese archivo tiene más de 20 minutos, no se decide nada por tráfico.
 Cuidado del cupo gratis de Cloudflare (límite de escrituras por día):
   - a la app solo viajan los CAMBIOS (cayó / volvió) y un latido cada 5 minutos, nunca un aviso por ping;
   - un cliente que cambia de estado 4 veces o más en una hora («parpadea») no se vuelve a avisar hasta 15 minutos después de su último aviso;
@@ -93,6 +93,8 @@ def decidir_trafico(nuevo, lista, act, ahora):
     (desde la última vez que pasó). Solo avisa cuando cambia, con el mismo amortiguador de los que parpadean. Cambios = [id, 1|0, hora en ms (solo sin tráfico), 1]; modifica nuevo (estado por cliente)."""
     if not act or not isinstance(act.get('a'), dict) or ahora - act.get('t', 0) > ACT_VIDA: return []
     cambios = []
+    t0 = act.get('t0', ahora)
+    calentado = ahora - t0 >= TRAFICO_SIN   # hasta que no pasan 45 minutos desde que se empezó a anotar, «no hay tráfico» puede ser solo falta de datos
     for id_, ip in lista:
         st = nuevo.get(id_)
         if st is None: continue
@@ -100,13 +102,16 @@ def decidir_trafico(nuevo, lista, act, ahora):
             st['tr'] = None   # ya contesta ping: manda el ping
             continue
         ult = act['a'].get(ip)
-        if ult is None: continue
-        edad = ahora - ult
-        quiere = 1 if edad <= TRAFICO_VIVO else 0 if edad >= TRAFICO_SIN else None
+        if ult is None:
+            if st.get('tr') != 1 or not calentado: continue   # nunca se vio tráfico: no se sabe nada; solo se corrige al que figuraba con tráfico
+            quiere, desde = 0, t0
+        else:
+            edad = ahora - ult
+            quiere, desde = (1 if edad <= TRAFICO_VIVO else 0 if edad >= TRAFICO_SIN else None), ult
         if quiere is None or quiere == st.get('tr'): continue
         ch = [t for t in st.get('ch', []) if ahora * 1000 - t < 3600e3]
         if len(ch) >= FLAP_MAX and ahora * 1000 - max(ch) < FLAP_ESPERA: continue
-        cambios.append([id_, 1, None, 1] if quiere else [id_, 0, int(ult * 1000), 1])
+        cambios.append([id_, 1, None, 1] if quiere else [id_, 0, int(desde * 1000), 1])
     return cambios
 def medir(lista):
     ips = sorted({ip for _, ip in lista})
