@@ -265,25 +265,30 @@ function onlinePedir(){
   const repintar=()=>{try{if(S.tab==='clientes'&&VIEWS.clientes)VIEWS.clientes.update();}catch(e){}};
   NET.api('GET','/api/clientes/online',undefined,{noKick:true,timeout:10000}).then(d=>{
     const u=d.onu||{};
-    ONL.d={on:new Set(d.on||[]),off:new Map(d.off||[]),visto:d.visto||0,ahora:d.ahora||Date.now(),uOn:new Set(u.on||[]),uOff:new Map(u.off||[]),uVisto:u.visto||0};ONL.next=Date.now()+85e3;ONL.pide=false;repintar();
+    ONL.d={on:new Set(d.on||[]),off:new Map(d.off||[]),visto:d.visto||0,ahora:d.ahora||Date.now(),uOn:new Set(u.on||[]),uOff:new Map(u.off||[]),uVisto:u.visto||0,tOn:new Set((d.tr&&d.tr.on)||[]),tOff:new Map((d.tr&&d.tr.off)||[])};ONL.next=Date.now()+85e3;ONL.pide=false;repintar();
     if(!ONL.t)ONL.t=setTimeout(()=>{ONL.t=0;if(S.tab==='clientes')onlinePedir();},90e3);
   }).catch(()=>{ONL.next=Date.now()+60e3;ONL.pide=false;});
 }
 const onlineVigente=()=>!!ONL.d&&ONL.d.visto&&Date.now()-ONL.d.visto<15*6e4;
-/* los clientes que no contestan ping (router con el ping apagado) y tienen la ONU vinculada toman el estado de la ONU, que lee el agente de la OLT cada 10 a 20 minutos */
-const onuVigente=()=>!!ONL.d&&ONL.d.uVisto&&Date.now()-ONL.d.uVisto<40*6e4;
+/* Clientes que no contestan ping (router con el ping apagado): se mira si pasa tráfico por su cola en ADMIN02 (el programa de consumo ya la lee cada 5 minutos) y, para caídas largas, la ONU.
+   «Sin tráfico» no es una caída confirmada (un router prendido casi siempre mueve algo, pero no siempre), por eso va en amarillo y en su propio filtro.
+   La ONU la lee la OLT solo 2 veces por día: «ONU caída» sirve para cortes largos (vale hasta 14 h después de la lectura) y «ONU en línea» solo los 40 minutos que siguen a la lectura. */
+const onuCaidaVig=()=>!!ONL.d&&ONL.d.uVisto&&Date.now()-ONL.d.uVisto<14*36e5;
+const onuEnLineaVig=()=>!!ONL.d&&ONL.d.uVisto&&Date.now()-ONL.d.uVisto<40*6e4;
 const onlinePing=c=>onlineVigente()&&(ONL.d.on.has(c.id)||ONL.d.off.has(c.id));
-const onlineSinResp=c=>c.estado!=='baja'&&((onlineVigente()&&ONL.d.off.has(c.id))||(!onlinePing(c)&&onuVigente()&&ONL.d.uOff.has(c.id)));
+const onlineTrafico=c=>onlineVigente()&&(ONL.d.tOn.has(c.id)||ONL.d.tOff.has(c.id));
+const onlineSinTrafico=c=>c.estado!=='baja'&&onlineVigente()&&ONL.d.tOff.has(c.id);
+const onlineSinResp=c=>c.estado!=='baja'&&((onlineVigente()&&ONL.d.off.has(c.id))||(!onlinePing(c)&&!onlineTrafico(c)&&onuCaidaVig()&&ONL.d.uOff.has(c.id)));
 function onlineChip(c){
   if(c.estado==='baja')return '';
   if(onlineVigente()){
     if(ONL.d.off.has(c.id))return `<span class="chip bad" title="Sin respuesta al ping desde ${esc(cdFecha(ONL.d.off.get(c.id)))}">Sin respuesta · hace ${esc(cdDur(Date.now()-ONL.d.off.get(c.id)))}</span>`;
     if(ONL.d.on.has(c.id))return '<span class="chip ok">En línea</span>';
+    if(ONL.d.tOff.has(c.id))return `<span class="chip warn" title="Este cliente no contesta ping. Por su cola en ADMIN02 no pasa tráfico desde ${esc(cdFecha(ONL.d.tOff.get(c.id)))}: puede tener el router apagado, o estar sin uso. No es una caída confirmada.">Sin tráfico · hace ${esc(cdDur(Date.now()-ONL.d.tOff.get(c.id)))}</span>`;
+    if(ONL.d.tOn.has(c.id))return '<span class="chip ok" title="Este cliente no contesta ping, pero pasa tráfico por su cola en ADMIN02 (se mira cada 5 minutos).">Con tráfico</span>';
   }
-  if(onuVigente()){
-    if(ONL.d.uOff.has(c.id))return `<span class="chip bad" title="La ONU está sin conexión con la OLT desde ${esc(cdFecha(ONL.d.uOff.get(c.id)))}. Este cliente no contesta ping: el dato sale de su ONU.">ONU caída · hace ${esc(cdDur(Date.now()-ONL.d.uOff.get(c.id)))}</span>`;
-    if(ONL.d.uOn.has(c.id))return '<span class="chip ok" title="La ONU está conectada a la OLT. Este cliente no contesta ping: no se sabe si su router navega.">ONU en línea</span>';
-  }
+  if(onuCaidaVig()&&ONL.d.uOff.has(c.id))return `<span class="chip bad" title="La ONU está sin conexión con la OLT desde ${esc(cdFecha(ONL.d.uOff.get(c.id)))} (según la lectura de la OLT de hace ${esc(cdDur(Date.now()-ONL.d.uVisto))}, que se hace 2 veces por día). Este cliente no contesta ping.">ONU caída · hace ${esc(cdDur(Date.now()-ONL.d.uOff.get(c.id)))}</span>`;
+  if(onuEnLineaVig()&&ONL.d.uOn.has(c.id))return '<span class="chip ok" title="La ONU está conectada a la OLT. Este cliente no contesta ping: no se sabe si su router navega.">ONU en línea</span>';
   return '';
 }
 /* ----- consumo y señal en la tarjeta del cliente (lista de Clientes) -----

@@ -2170,7 +2170,7 @@ export class YapurDB extends DurableObject {
   }
   /* ----- historial de caídas -----
      ONU: el lector manda la lista completa de ONU registradas (mapa) y cuáles no respondieron esta vuelta (off). Una ONU se da por caída recién cuando falta en dos vueltas seguidas
-     (unos 10 a 20 minutos), con la hora de la primera que faltó; vuelve cuando aparece de nuevo. Si faltan demasiadas a la vez se toma como una lectura fallida y no se anota nada. */
+     (la lectura completa es cada 12 horas: son 12 a 24 horas), con la hora de la primera que faltó; vuelve cuando aparece de nuevo. Si faltan demasiadas a la vez se toma como una lectura fallida y no se anota nada. */
   caidasONU(ts, mapa, off) {
     const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
     const todas = new Set(mapa.filter(isPlain).map(x => norm(x.sn)).filter(k => k.length >= 6)), caidas = new Set(off.map(norm));
@@ -2230,9 +2230,13 @@ export class YapurDB extends DurableObject {
      (así abrir la lista seguido no lee la base); «visto» = cuándo avisó por última vez el programa que mide, para que la app no muestre un dato viejo como si fuera de ahora */
   clientesEnMemoria() {
     if (!this.CLI_ON) {
-      const on = [], off = [];
-      for (const f of this.q("SELECT k, on_, desde FROM est WHERE k>='C:' AND k<'C;'")) { if (f.on_ === 0) off.push([f.k.slice(2), f.desde]); else on.push(f.k.slice(2)); }
-      this.CLI_ON = { on, off };
+      const on = [], off = [], tr = { on: [], off: [] };   /* tr = clientes que no contestan ping y se miden por el tráfico de su cola en ADMIN02 (miss = 7) */
+      for (const f of this.q("SELECT k, on_, desde, miss FROM est WHERE k>='C:' AND k<'C;'")) {
+        const id = f.k.slice(2);
+        if (f.miss === 7) { if (f.on_ === 0) tr.off.push([id, f.desde]); else tr.on.push(id); }
+        else if (f.on_ === 0) off.push([id, f.desde]); else on.push(id);
+      }
+      this.CLI_ON = { on, off, tr };
     }
     return this.CLI_ON;
   }
@@ -2243,7 +2247,7 @@ export class YapurDB extends DurableObject {
     const ahora = Date.now();
     if (this.CLI_ONU && ahora - this.CLI_ONU.t < 15 * 6e4) return this.CLI_ONU;
     if (!this.ONU_EST) this.ONU_EST = new Map(this.q("SELECT k, on_, desde FROM est WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%'").map(r => [r.k, [r.on_, r.desde]]));
-    const ping = new Set([...this.clientesEnMemoria().on, ...this.clientesEnMemoria().off.map(x => x[0])]), { mapa } = this.oltIndice();
+    const cm = this.clientesEnMemoria(), ping = new Set([...cm.on, ...cm.off.map(x => x[0]), ...cm.tr.on, ...cm.tr.off.map(x => x[0])]), { mapa } = this.oltIndice();
     const fin = new Map(); for (const [k, c] of mapa) if (k.length >= 8 && !fin.has(k.slice(-8))) fin.set(k.slice(-8), c);
     const por = new Map();   /* id del cliente → [ONU en línea?, desde] (si alguna de sus ONU está caída, queda caída) */
     for (const [k, [on, desde]] of this.ONU_EST) {
@@ -2258,7 +2262,7 @@ export class YapurDB extends DurableObject {
   }
   clientesOnline() {
     const m = this.clientesEnMemoria(), v = this.q1("SELECT v FROM meta WHERE k='clivisto'"), u = this.clientesOnu();
-    return { ahora: Date.now(), visto: v ? Number(v.v) || null : null, on: m.on, off: m.off, onu: { on: u.on, off: u.off, visto: Number(this.oltRaw().visto) || null } };   /* «visto» = última lectura completa de la OLT (la app esconde el dato si es viejo) */
+    return { ahora: Date.now(), visto: v ? Number(v.v) || null : null, on: m.on, off: m.off, tr: m.tr, onu: { on: u.on, off: u.off, visto: Number(this.oltRaw().visto) || null } };   /* «visto» = última lectura completa de la OLT (la app esconde el dato si es viejo) */
   }
   /* el mismo token del lector de la OLT (app_token.txt) sirve para los programas que miden: se compara su hash y se frena al que prueba muchos */
   async oltTokenOk(request) {
@@ -2285,7 +2289,7 @@ export class YapurDB extends DurableObject {
     }
     /* los clientes dados de baja (o sin IP) dejan de figurar; su historial se borra solo a los 60 días */
     const m = this.clientesEnMemoria();   /* se compara con la lista que ya está en memoria: casi nunca hay que leer la base */
-    for (const id of [...m.on, ...m.off.map(x => x[0])]) if (!claves.has('C:' + id)) { this.sql.exec('DELETE FROM est WHERE k=?', 'C:' + id); this.CLI_ON = null; }
+    for (const id of [...m.on, ...m.off.map(x => x[0]), ...m.tr.on, ...m.tr.off.map(x => x[0])]) if (!claves.has('C:' + id)) { this.sql.exec('DELETE FROM est WHERE k=?', 'C:' + id); this.CLI_ON = null; }
     return { c: lista.slice(0, 1500) };
   }
   async clientesEstado(request, raw) {
@@ -2301,11 +2305,12 @@ export class YapurDB extends DurableObject {
         if (!Array.isArray(x)) continue;
         const id = String(x[0] || ''), on = x[1] === 1 ? 1 : x[1] === 0 ? 0 : null;
         if (!/^[A-Za-z0-9_-]{1,24}$/.test(id) || on === null) continue;
-        const k = 'C:' + id, t = Math.min(ts, Math.max(ts - 36e5, Math.round(Number(x[2])) || ts)), f = this.q1('SELECT * FROM est WHERE k=?', k);
-        const ins = (o, desde) => this.sql.exec('INSERT OR REPLACE INTO est(k,on_,desde,miss,t0,ts) VALUES(?,?,?,?,?,?)', k, o, desde, 0, null, ts);
-        if (on === 0) { if (!f || f.on_ !== 0) { ins(0, t); this.sql.exec('INSERT OR REPLACE INTO evt(k,ts,dur) VALUES(?,?,NULL)', k, t); n++; } }
+        const k = 'C:' + id, t = Math.min(ts, Math.max(ts - 36e5, Math.round(Number(x[2])) || ts)), f = this.q1('SELECT * FROM est WHERE k=?', k), via = x[3] === 1 ? 7 : 0;
+        const ins = (o, desde) => this.sql.exec('INSERT OR REPLACE INTO est(k,on_,desde,miss,t0,ts) VALUES(?,?,?,?,?,?)', k, o, desde, via, null, ts);
+        if (on === 0) { if (!f || f.on_ !== 0) { ins(0, t); this.sql.exec('INSERT OR REPLACE INTO evt(k,ts,dur) VALUES(?,?,NULL)', k, t); n++; } else if (f.miss !== via) { ins(0, f.desde); n++; } }
         else if (!f || f.on_ === -1) { ins(1, ts); n++; }
         else if (f.on_ === 0) { this.sql.exec('UPDATE evt SET dur=? WHERE k=? AND ts=?', Math.max(0, ts - f.desde), k, f.desde); ins(1, ts); n++; }
+        else if (f.miss !== via) { ins(1, f.desde); n++; }   /* cambió la forma de medirlo (ping ↔ tráfico) y sigue en línea */
       }
       if (n) this.CLI_ON = null;   /* la lista de en línea / sin respuesta (clientesOnline) se arma de nuevo */
       /* «el programa está midiendo»: se anota cada 4 minutos como mucho (con cambios o sin ellos) */
@@ -2511,7 +2516,7 @@ export class YapurDB extends DurableObject {
     const k = 'C:' + c.id, f = this.q1('SELECT * FROM est WHERE k=?', k);
     if (!f) return null;
     const ahora = Date.now(), c14 = this.caidoMs(k, ahora - 14 * 864e5, ahora, ahora), v = this.q1("SELECT v FROM meta WHERE k='clivisto'");
-    return { ip: String(c.ip || '').trim(), on: f.on_, desde: f.desde, caidas: c14.n, min: Math.round(c14.ms / 6e4), visto: v ? Number(v.v) || null : null, ult: this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 12', k).map(e => ({ ts: e.ts, dur: e.dur })) };
+    return { ip: String(c.ip || '').trim(), via: f.miss === 7 ? 'trafico' : 'ping', on: f.on_, desde: f.desde, caidas: c14.n, min: Math.round(c14.ms / 6e4), visto: v ? Number(v.v) || null : null, ult: this.q('SELECT ts, dur FROM evt WHERE k=? ORDER BY ts DESC LIMIT 12', k).map(e => ({ ts: e.ts, dur: e.dur })) };
   }
   oltMedida(u, b) {
     this.oltPermiso(u);

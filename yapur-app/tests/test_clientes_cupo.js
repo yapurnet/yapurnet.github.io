@@ -85,5 +85,28 @@ async function preparar(vars) {
     r = await call('GET', '/api/uso', undefined, c.A);
     t('ONU: el estado por ONU no escribe nada en la base (solo lo que ya escribía la OLT)', r.s === 200 && !((r.j.porTipo || r.j.f || {})['GET /api/clientes/online'] || [0, 0])[1], r.j && (r.j.f || r.j.porTipo));
   } finally { await c.srv.stop(); fs.rmSync(c.dir, { recursive: true, force: true }); }
+  /* 4) clientes sin ping medidos por el tráfico de su cola (cuarto dato de cada aviso = 1): listas aparte, sin mezclarse con las del ping */
+  c = await preparar({});
+  try {
+    const hace = Date.now() - 3600e3;
+    let r = await call('POST', '/api/clientes/estado', { c: [['c00', 1], ['c01', 0, hace], ['c02', 1, null, 1], ['c03', 0, hace, 1], ['c04', 1, null, 1]] }, c.TK);
+    t('tráfico: el aviso se acepta (5 cambios)', r.s === 200 && r.j.cambios === 5, r);
+    r = await call('GET', '/api/clientes/online', undefined, c.A);
+    const j = r.j;
+    t('tráfico: los medidos por tráfico van en su propia lista, aparte de los de ping', JSON.stringify(j.on) === '["c00"]' && j.off.length === 1 && j.off[0][0] === 'c01' && j.tr && JSON.stringify(j.tr.on.sort()) === '["c02","c04"]' && j.tr.off.length === 1 && j.tr.off[0][0] === 'c03' && Math.abs(j.tr.off[0][1] - hace) < 1500, j);
+    r = await call('POST', '/api/clientes/estado', { c: [['c02', 1]] }, c.TK);
+    t('tráfico: si el cliente empieza a contestar ping, pasa a la lista del ping (el cambio de forma de medir se guarda)', r.s === 200 && r.j.cambios === 1, r);
+    r = await call('POST', '/api/clientes/estado', { c: [['c03', 1]] }, c.TK);
+    r = await call('GET', '/api/clientes/online', undefined, c.A);
+    t('tráfico: y el que volvió a tener ping deja la lista de tráfico', r.j.on.includes('c02') && r.j.on.includes('c03') && !r.j.tr.on.includes('c02') && r.j.tr.off.length === 0 && r.j.tr.on.join() === 'c04', r.j);
+    r = await call('POST', '/api/clientes/estado', { c: [['c04', 1, null, 1]] }, c.TK);
+    t('tráfico: repetir el mismo aviso no escribe nada', r.s === 200 && r.j.cambios === 0, r);
+    r = await call('GET', '/api/olt/cliente/c04', undefined, c.A);
+    t('tráfico: la ficha del cliente dice que se lo mide por tráfico y la de uno con ping, por ping', r.s === 200 && r.j.cli && r.j.cli.via === 'trafico' && r.j.cli.on === 1, r.j);
+    r = await call('GET', '/api/olt/cliente/c00', undefined, c.A);
+    t('tráfico: y la de uno con ping, por ping', r.s === 200 && r.j.cli && r.j.cli.via === 'ping', r.j && r.j.cli);
+    r = await call('GET', '/api/caidas', undefined, c.A);
+    t('tráfico: «Clientes sin respuesta ahora» (Señal) cuenta solo los del ping', r.j.clientes.caidos.length === 1 && r.j.clientes.caidos[0].id === 'c01', r.j.clientes);
+  } finally { await c.srv.stop(); fs.rmSync(c.dir, { recursive: true, force: true }); }
   console.log(okN + ' ok, ' + failN + ' con fallas'); process.exit(failN ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

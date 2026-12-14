@@ -83,9 +83,9 @@ function cdBloque(tit,h){
   if(on===-1)return `<div style="margin-top:8px"><b>${esc(tit)}</b><p class="small muted" style="margin:4px 0 0">Todavía no hay mediciones.</p></div>`;
   const prev=cae?ult[1]:ult[0],vez=e=>`<b>${cdFecha(e.ts)}</b> · ${e.dur==null?'sigue caída':'duró '+esc(cdDur(e.dur))}`;
   const ultima=!ult.length?'Sin caídas registradas desde que se empezó a medir.':cae?(prev?'La anterior: '+vez(prev)+'.':'Es la primera que se registra.'):'Última caída: '+vez(prev)+'.';
-  return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?'<span class="chip bad">Caída ahora</span>':'<span class="chip ok">En línea</span>'}</div>
+  return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?`<span class="chip ${h.malo||'bad'}">${esc(h.txtOff||'Caída ahora')}</span>`:`<span class="chip ok">${esc(h.txtOn||'En línea')}</span>`}</div>
     ${h.sub?`<div class="small muted">${esc(h.sub)}</div>`:''}${h.viejo?`<div class="notice info" style="margin:6px 0">${esc(h.viejo)}</div>`:''}
-    ${cae?`<div class="notice bad" style="margin:6px 0">Sin servicio desde <b>${cdFecha(h.desde)}</b> (hace ${esc(cdDur(ahora-h.desde))})</div>`:''}
+    ${cae?`<div class="notice ${h.malo==='warn'?'info':'bad'}" style="margin:6px 0">${esc(h.txtDesde||'Sin servicio desde')} <b>${cdFecha(h.desde)}</b> (hace ${esc(cdDur(ahora-h.desde))})</div>`:''}
     <p class="small" style="margin:6px 0 2px">${ultima}</p>
     <p class="small muted" style="margin:0">${h.n} ${pl} en ${h.dias} días${h.n?' · '+esc(cdDur(h.min*6e4))+' sin servicio en total':''}</p>
     ${ult.length>1||(ult.length===1&&!cae)?`<details style="margin-top:4px"><summary class="small">Historial (${ult.length})</summary><ul class="small" style="margin:6px 0 0;padding-left:18px">${ult.map(e=>`<li>${cdFecha(e.ts)} · ${e.dur==null?'<b>sigue caída</b>':esc(cdDur(e.dur))+' sin respuesta'}</li>`).join('')}</ul></details>`:''}</div>`;
@@ -93,11 +93,12 @@ function cdBloque(tit,h){
 /* d = respuesta de /api/olt/cliente: la ONU del cliente (hist) y, si cuelga de un nodo medido, el nodo (el técnico no recibe datos de infraestructura) */
 function cdFichaHtml(d){
   const partes=[],cl=d&&d.cli,medRato=cl&&cl.visto?Date.now()-cl.visto:null;
-  if(cl)partes.push(cdBloque('Conexión del cliente',{on:cl.on,desde:cl.desde,n:cl.caidas,min:cl.min,dias:14,ult:cl.ult,sub:cl.ip?'Ping a '+cl.ip+' cada minuto':'',viejo:medRato==null||medRato>15*6e4?'La medición de clientes no avisa desde hace '+(medRato==null?'un buen rato':cdDur(medRato))+': este dato puede estar desactualizado.':''}));
+  const tr=cl&&cl.via==='trafico';
+  if(cl)partes.push(cdBloque(tr?'Tráfico del cliente':'Conexión del cliente',{on:cl.on,desde:cl.desde,n:cl.caidas,min:cl.min,dias:14,ult:cl.ult,sub:tr?'No contesta ping: se mira si pasa tráfico por su cola en ADMIN02 (cada 5 minutos)':cl.ip?'Ping a '+cl.ip+' cada minuto':'',...(tr?{txtOn:'Con tráfico',txtOff:'Sin tráfico',malo:'warn',txtDesde:'Sin tráfico desde'}:{}),viejo:medRato==null||medRato>15*6e4?'La medición de clientes no avisa desde hace '+(medRato==null?'un buen rato':cdDur(medRato))+': este dato puede estar desactualizado.':''}));
   if(d&&d.hist)partes.push(cdBloque('Fibra (ONU)',{on:d.hist.on,desde:d.hist.desde,n:d.hist.caidas,min:d.hist.min,dias:14,ult:d.hist.ult}));
   if(d&&d.nodo&&S.role!=='tecnico')partes.push(cdBloque('Nodo '+d.nodo.n,{on:d.nodo.on,desde:d.nodo.desde,n:d.nodo.caidas7,min:d.nodo.min7,dias:7,ult:d.nodo.ult}));
   if(!partes.length)return '';
-  return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${cl?' (el cliente se da por caído cuando no contesta el ping durante 3 minutos seguidos)':''}${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
+  return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${cl&&!tr?' (el cliente se da por caído cuando no contesta el ping durante 3 minutos seguidos)':''}${tr?'. «Sin tráfico» no es una caída confirmada: un router prendido casi siempre mueve algo, pero no siempre':''}${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
 }
 const cdColor=p=>p<0?'var(--line)':p===0?'var(--ok)':p<90?'var(--warn)':'var(--bad)';   /* rojo solo si casi no volvió ningún ping (caída real); las pérdidas parciales van en amarillo */
 function cdTira(tira,ahora){   /* 144 tramos de 10 minutos = las últimas 24 horas; verde sin pérdidas, amarillo con pérdidas, rojo sin respuesta, gris sin datos */
