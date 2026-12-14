@@ -1852,7 +1852,7 @@ async function caidasCargar(c,el){
   try{
     const d=await NET.api('GET','/api/olt/cliente/'+encodeURIComponent(c.id),undefined,{noKick:true,timeout:10000});
     if(!box.isConnected)return;
-    const h=cdFichaHtml(d);if(!h)return;
+    const h=cdFichaHtml(d,c);if(!h)return;
     box.innerHTML=h;box.style.display='';
   }catch(err){/* sin conexión o sin permiso: la ficha sigue sin la tarjeta */}
 }
@@ -9613,7 +9613,7 @@ function cdBloque(tit,h){
   if(on===-1)return `<div style="margin-top:8px"><b>${esc(tit)}</b><p class="small muted" style="margin:4px 0 0">Todavía no hay mediciones.</p></div>`;
   const prev=cae?ult[1]:ult[0],vez=e=>`<b>${cdFecha(e.ts)}</b> · ${e.dur==null?'sigue caída':'duró '+esc(cdDur(e.dur))}`;
   const ultima=!ult.length?'Sin caídas registradas desde que se empezó a medir.':cae?(prev?'La anterior: '+vez(prev)+'.':'Es la primera que se registra.'):'Última caída: '+vez(prev)+'.';
-  return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?`<span class="chip ${h.malo||'bad'}">${esc(h.txtOff||'Caída ahora')}</span>`:`<span class="chip ok">${esc(h.txtOn||'En línea')}</span>`}</div>
+  return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?`<span class="chip ${h.malo||'bad'}">${esc(h.txtOff||'Caída ahora')}</span>`:`<span class="chip${h.neutro?'':' ok'}">${esc(h.txtOn||'En línea')}</span>`}</div>
     ${h.sub?`<div class="small muted">${esc(h.sub)}</div>`:''}${h.viejo?`<div class="notice info" style="margin:6px 0">${esc(h.viejo)}</div>`:''}
     ${cae?`<div class="notice ${h.malo==='warn'?'info':'bad'}" style="margin:6px 0">${esc(h.txtDesde||'Sin servicio desde')} <b>${cdFecha(h.desde)}</b> (hace ${esc(cdDur(ahora-h.desde))})</div>`:''}
     <p class="small" style="margin:6px 0 2px">${ultima}</p>
@@ -9621,11 +9621,13 @@ function cdBloque(tit,h){
     ${ult.length>1||(ult.length===1&&!cae)?`<details style="margin-top:4px"><summary class="small">Historial (${ult.length})</summary><ul class="small" style="margin:6px 0 0;padding-left:18px">${ult.map(e=>`<li>${cdFecha(e.ts)} · ${e.dur==null?'<b>sigue caída</b>':esc(cdDur(e.dur))+' sin respuesta'}</li>`).join('')}</ul></details>`:''}</div>`;
 }
 /* d = respuesta de /api/olt/cliente: la ONU del cliente (hist) y, si cuelga de un nodo medido, el nodo (el técnico no recibe datos de infraestructura) */
-function cdFichaHtml(d){
-  const partes=[],cl=d&&d.cli,medRato=cl&&cl.visto?Date.now()-cl.visto:null;
+function cdFichaHtml(d,c){
+  const partes=[],cl=d&&d.cli,medRato=cl&&cl.visto?Date.now()-cl.visto:null,leido=d&&d.leido,vieja=!!leido&&Date.now()-leido>40*6e4;
   const tr=cl&&cl.via==='trafico';
   if(cl)partes.push(cdBloque(tr?'Tráfico del cliente':'Conexión del cliente',{on:cl.on,desde:cl.desde,n:cl.caidas,min:cl.min,dias:14,ult:cl.ult,sub:tr?'No contesta ping: se mira si pasa tráfico por su cola en ADMIN02 (cada 5 minutos)':cl.ip?'Ping a '+cl.ip+' cada minuto':'',...(tr?{txtOn:'Con tráfico',txtOff:'Sin tráfico',malo:'warn',txtDesde:'Sin tráfico desde'}:{}),viejo:medRato==null||medRato>15*6e4?'La medición de clientes no avisa desde hace '+(medRato==null?'un buen rato':cdDur(medRato))+': este dato puede estar desactualizado.':''}));
-  if(d&&d.hist)partes.push(cdBloque('Fibra (ONU)',{on:d.hist.on,desde:d.hist.desde,n:d.hist.caidas,min:d.hist.min,dias:14,ult:d.hist.ult}));
+  /* la OLT se lee 2 veces por día: si la lectura es vieja, el estado de la ONU es el de esa lectura y no el de ahora, y se dice así (en gris, no en verde) */
+  if(!cl&&c&&c.estado!=='baja'&&/^\d+\.\d+\.\d+\.\d+$/.test(String(c.ip||'').trim()))partes.push(`<div style="margin-top:8px"><div class="between"><b>Conexión del cliente</b><span class="chip">Sin dato</span></div><div class="small muted">Todavía no contestó ping ni se vio tráfico en su cola de ADMIN02: puede estar cortado, con el router apagado o sin cola.</div></div>`);
+  if(d&&d.hist)partes.push(cdBloque('Fibra (ONU)',{on:d.hist.on,desde:d.hist.desde,n:d.hist.caidas,min:d.hist.min,dias:14,ult:d.hist.ult,...(vieja?{neutro:true,txtOn:'Estaba en línea',txtOff:'Estaba caída',sub:'Estado de la última lectura de la OLT ('+senalHace(leido)+'; se lee 2 veces por día): no es el estado de ahora.'}:{})}));
   if(d&&d.nodo&&S.role!=='tecnico')partes.push(cdBloque('Nodo '+d.nodo.n,{on:d.nodo.on,desde:d.nodo.desde,n:d.nodo.caidas7,min:d.nodo.min7,dias:7,ult:d.nodo.ult}));
   if(!partes.length)return '';
   return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${cl&&!tr?' (el cliente se da por caído cuando no contesta el ping durante 3 minutos seguidos)':''}${tr?'. «Sin tráfico» no es una caída confirmada: un router prendido casi siempre mueve algo, pero no siempre':''}${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
@@ -10295,7 +10297,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='90dc95ef5c';
+const BUILD='226528d737';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
