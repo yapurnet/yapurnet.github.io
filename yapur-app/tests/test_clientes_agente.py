@@ -139,14 +139,20 @@ check('guarda: al normalizarse vuelven los que habían caído', sorted(x[0] for 
 # ---- clientes que no contestan ping: se miran por el tráfico de su cola en ADMIN02 (lo anota consumo_mikrotik.py) ----
 import json
 LT = [['t%d' % i, '10.3.0.%d' % i] for i in range(5)]
-def act_de(min_por_ip, t=None):
+def act_de(min_por_ip, t=None, desde_min=3 * 24 * 60):
     t = time.time() if t is None else t
-    return {'t': t, 'a': {ip: t - m * 60 for ip, m in min_por_ip.items()}}
+    return {'t': t, 't0': t - desde_min * 60, 'a': {ip: t - m * 60 for ip, m in min_por_ip.items()}}
 est0 = {i: {'f': 9, 't0': 1, 'vio': False, 'rep': None} for i, _ in LT}
 cam = M.decidir_trafico({k: dict(v) for k, v in est0.items()}, LT, act_de({'10.3.0.0': 2, '10.3.0.1': 90, '10.3.0.2': 30, '10.3.0.4': 10}), time.time())
 check('tráfico: con tráfico reciente = con tráfico; hace 90 min = sin tráfico (desde la última vez); 30 min no cambia nada; sin cola no figura',
       sorted(x[0] for x in cam) == ['t0', 't1', 't4'] and [x for x in cam if x[0] == 't0'] == [['t0', 1, None, 1]] and [x for x in cam if x[0] == 't1'][0][1] == 0 and len([x for x in cam if x[0] == 't1'][0]) == 4
       and abs([x for x in cam if x[0] == 't1'][0][2] - (time.time() - 90 * 60) * 1000) < 5000)
+e = {k: dict(v) for k, v in est0.items()}; e['t0']['tr'] = 1; e['t1']['tr'] = 1
+cam = M.decidir_trafico(e, LT, act_de({'10.3.0.1': 5}), time.time())
+check('tráfico: el que figuraba con tráfico y ya no manda nada (sin registro) pasa a «sin tráfico»; el que sigue mandando, no', [x[:2] for x in cam if x[0] in ('t0', 't1')] == [['t0', 0]] and cam[0][3] == 1)
+e = {k: dict(v) for k, v in est0.items()}; e['t0']['tr'] = 1
+cam = M.decidir_trafico(e, LT, act_de({}, desde_min=10), time.time())
+check('tráfico: mientras se lleva menos de 45 minutos anotando no se da a nadie por «sin tráfico» (falta de datos)', cam == [])
 check('tráfico: si el programa de consumo no escribió hace más de 20 minutos no se decide nada', M.decidir_trafico({k: dict(v) for k, v in est0.items()}, LT, act_de({'10.3.0.0': 2}, time.time() - 30 * 60), time.time()) == [])
 check('tráfico: sin archivo de tráfico no se decide nada', M.decidir_trafico({k: dict(v) for k, v in est0.items()}, LT, {}, time.time()) == [])
 e = {k: dict(v) for k, v in est0.items()}; e['t0']['vio'] = True; e['t0']['tr'] = 1

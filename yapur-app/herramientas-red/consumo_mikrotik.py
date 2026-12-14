@@ -17,6 +17,7 @@ def log(txt):
     except Exception: pass
     try: print(txt, flush=True)
     except Exception: pass
+TRAFICO_MIN = 500   # bytes que manda el cliente en una lectura (5 min) para contar como «con tráfico»
 def columna(com, col):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(4)
     raiz = B + str(col); cur = raiz; rid = 1; res = {}
@@ -38,9 +39,10 @@ def ciclo():
     ruta = os.path.join(AQUI, 'consumo_estado.json')
     try: est = json.load(open(ruta, encoding='utf-8'))
     except Exception: est = {}
-    prev = est.get('prev', {}); pend = est.get('pend', {}); ult_envio = est.get('envio', 0); act = est.get('act', {})
+    prev = est.get('prev', {}); pend = est.get('pend', {}); ult_envio = est.get('envio', 0); act = est.get('act2', {})
     nombres, ips, ent, sal = columna(com, 2), columna(com, 3), columna(com, 8), columna(com, 9)
     ahora = time.time(); d = dia(ahora); nuevo = {}
+    act_t0 = est.setdefault('act2_t0', ahora)   # desde cuándo se anota el tráfico del cliente (monitor_clientes.py no decide «sin tráfico» sin 45 minutos de datos)
     for idx, nom in nombres.items():
         ip = ips.get(idx) or ''
         if not ip or ip.startswith('0.') or not isinstance(ent.get(idx), int) or not isinstance(sal.get(idx), int): continue
@@ -51,16 +53,19 @@ def ciclo():
         if p and a['i'] >= p['i'] and a['o'] >= p['o'] and ahora > p['t']:
             dt = ahora - p['t']; di, do = a['i'] - p['i'], a['o'] - p['o']
             if dt <= 3600 and (di or do):
-                act[ip.split('/')[0]] = ahora   # cuándo pasó tráfico por la cola de esta IP (lo usa monitor_clientes.py para los clientes que no contestan ping)
+                # cuándo MANDÓ tráfico el cliente (subida = salida de la cola). La bajada no sirve: nuestros propios pings al cliente pasan por su cola aunque no conteste.
+                # Hace falta un mínimo (un paquete suelto de 84 bytes no es un router prendido). Lo usa monitor_clientes.py para los clientes que no contestan ping.
+                if do >= TRAFICO_MIN: act[ip.split('/')[0]] = ahora
                 x = pend.setdefault(ip + '|' + d, {'ip': ip, 'n': a['n'], 'd': d, 'bi': 0, 'bo': 0, 'pk': 0})
                 x['bi'] += di; x['bo'] += do; x['n'] = a['n']
                 x['pk'] = max(x['pk'], round(di * 8 / dt / 1e6, 2)); sumados += 1
         a['t'] = ahora
     est['prev'] = nuevo
-    est['act'] = act = {ip: t for ip, t in act.items() if ahora - t < 2 * 86400}
+    est.pop('act', None)   # versión anterior (contaba también la bajada, o sea, nuestros pings)
+    est['act2'] = act = {ip: t for ip, t in act.items() if ahora - t < 2 * 86400}
     if len(nuevo) >= 50:
         try:
-            with open(os.path.join(AQUI, 'consumo_actividad.json.tmp'), 'w', encoding='utf-8') as f: json.dump({'t': ahora, 'a': act}, f)
+            with open(os.path.join(AQUI, 'consumo_actividad.json.tmp'), 'w', encoding='utf-8') as f: json.dump({'t': ahora, 't0': act_t0, 'a': act}, f)
             os.replace(os.path.join(AQUI, 'consumo_actividad.json.tmp'), os.path.join(AQUI, 'consumo_actividad.json'))
         except Exception as e: log('No se pudo guardar consumo_actividad.json: %s' % e)
     msg = 'colas leídas: %d, con consumo nuevo: %d' % (len(nuevo), sumados)
