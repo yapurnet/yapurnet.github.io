@@ -118,4 +118,22 @@ g['t'] = time.time() - 90000; M.guardar(M.ARCH_LISTA, g)
 check('lista: pasadas 24 horas sin poder pedirla no se mide con una lista vieja', M.lista_ip(time.time()) == [])
 # ping: solo IPv4 válidas (nada de pasar texto raro al programa ping)
 check('ping: rechaza lo que no es una IPv4', not M.ping('1.2.3.4; reboot') and not M.ping('') and not M.ping('host.local'))
+# la protección contra fallas propias mira solo a los que ya respondían (muchos routers tienen el ping apagado y no deben acercarla al límite)
+LISTA = [['p%03d' % i, '10.2.0.%d' % i] for i in range(100)]   # 100 clientes: los primeros 60 nunca contestan ping, los últimos 40 sí
+tabla.clear()
+for i in range(60): tabla['10.2.0.%d' % i] = False
+M.http = http_falso; falla_app[0] = False
+os.remove(M.ARCH_ESTADO); os.remove(M.ARCH_LISTA)
+corre()
+check('guarda: los 40 que contestan quedan en línea y los 60 que nunca contestan no figuran', len(enviados) == 1 and len(enviados[0]) == 40 and all(x[1] == 1 for x in enviados[0]))
+for i in range(60, 70): tabla['10.2.0.%d' % i] = False       # 10 de los 40 (25 %) dejan de contestar: 70 de 100 sin respuesta en total
+corre(); corre(); corre()
+check('guarda: 10 clientes que respondían caen y SE AVISAN aunque en total no contesten 70 de 100', len(enviados) == 1 and sorted(x[0] for x in enviados[0]) == ['p%03d' % i for i in range(60, 70)] and all(x[1] == 0 for x in enviados[0]))
+for i in range(70, 95): tabla['10.2.0.%d' % i] = False       # ahora 35 de los 40 que respondían (87 %) fallan a la vez
+corre(); corre(); corre(); corre()
+check('guarda: si fallan casi todos los que respondían, a la vez, no se anota nada (falla de la medición)', enviados == [])
+tabla.clear(); tabla.update({'10.2.0.%d' % i: False for i in range(60)})
+corre()
+check('guarda: al normalizarse vuelven los que habían caído', sorted(x[0] for x in enviados[0]) == ['p%03d' % i for i in range(60, 70)] and all(x[1] == 1 for x in enviados[0]))
+
 print('%d ok, %d con fallas' % (ok, fallas)); sys.exit(1 if fallas else 0)

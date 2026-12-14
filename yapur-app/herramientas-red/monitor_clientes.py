@@ -5,7 +5,7 @@ Usa el mismo app_token.txt que los demás programas. La lista de clientes e IP s
 Reglas (para no dar falsas caídas):
   - un cliente se da por caído después de 3 rondas seguidas (3 minutos) sin ninguna respuesta, con la hora de la primera que faltó;
   - solo se anota como caído si antes ya había contestado alguna vez (un equipo que nunca responde ping, o al que no se llega desde acá, no figura como caído);
-  - si no contesta el 60 % o más de los clientes a la vez, se toma como un problema de esta medición (no de los clientes) y esa ronda no se anota.
+  - si no contesta el 60 % o más de los clientes QUE YA RESPONDÍAN a la vez, se toma como un problema de esta medición (no de los clientes) y esa ronda no se anota.
 Cuidado del cupo gratis de Cloudflare (límite de escrituras por día):
   - a la app solo viajan los CAMBIOS (cayó / volvió) y un latido cada 5 minutos, nunca un aviso por ping;
   - un cliente que cambia de estado 4 veces o más en una hora («parpadea») no se vuelve a avisar hasta 15 minutos después de su último aviso;
@@ -92,12 +92,19 @@ def main():
     if '--probar' in sys.argv:
         ok = sum(1 for v in resp.values() if v)
         print('IP distintas: %d · contestan: %d · no contestan: %d' % (len(resp), ok, len(resp) - ok))
-        for ip in sorted(k for k, v in resp.items() if not v)[:15]: print('  sin respuesta: ' + ip)
+        por = {}
+        for ip, v in resp.items():
+            a = por.setdefault('.'.join(ip.split('.')[:3]) + '.x', [0, 0]); a[0] += 1; a[1] += 1 if v else 0
+        print('Por red (los que no contestan pueden tener el ping apagado o no alcanzarse desde acá):')
+        for red, (n, c) in sorted(por.items()): print('  %-16s contestan %3d de %3d' % (red, c, n))
         return
-    sin = sum(1 for _, ip in lista if not resp.get(ip))
-    if len(lista) >= 30 and sin >= 0.6 * len(lista):
-        log('No contestan %d de %d clientes a la vez: se toma como una falla de la medición y no se anota nada en esta ronda.' % (sin, len(lista))); return
-    est = json_de(ARCH_ESTADO, {}); cambios, nuevo = decidir(est.get('c', {}), lista, resp, int(ahora * 1000))
+    est = json_de(ARCH_ESTADO, {})
+    # solo cuentan los que ya habían contestado alguna vez: los que nunca responden ping (muchos routers lo tienen apagado) no deben acercar la ronda al límite
+    conocidos = [ip for id_, ip in lista if (est.get('c', {}).get(id_) or {}).get('vio')]
+    sin = sum(1 for ip in conocidos if not resp.get(ip))
+    if len(conocidos) >= 30 and sin >= 0.6 * len(conocidos):
+        log('No contestan %d de %d clientes que respondían, todos a la vez: se toma como una falla de la medición y no se anota nada en esta ronda.' % (sin, len(conocidos))); return
+    cambios, nuevo = decidir(est.get('c', {}), lista, resp, int(ahora * 1000))
     hb, pausa = est.get('hb', 0), est.get('pausa', 0)
     if cambios and ahora < pausa: cambios_para_enviar = []   # la app pidió esperar: los cambios quedan guardados y se reintentan
     else: cambios_para_enviar = cambios
