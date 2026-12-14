@@ -68,6 +68,7 @@ function orderCard(o,plegable){
     <div class="between"><div class="small muted">${tec?'Asignada a <b>'+esc(tec)+'</b>':'Sin técnico asignado'}${o.estado==='cancelada'?' · '+esc(cancelTxt(o)):o.cierre?' · cerrada '+esc(o.cierre)+(o.cerroPor?' por '+esc(o.cerroPor):''):''}</div>
     ${puedeComentarOrden(o)||(o.comentarios&&o.comentarios.length)?`<button class="btn small ghost" type="button" data-oact="comentarios">Comentarios${o.comentarios&&o.comentarios.length?' ('+o.comentarios.length+')':''}</button>`:''}</div>
     ${o.estado==='cancelada'&&can('ordenesTodas')?'<div class="actions start"><button class="btn small" type="button" data-oact="reabrir">Reabrir la orden</button></div>':''}
+    ${open?conexAvisoHTML(c,o):''}
     ${open&&o.tipo==='instalacion'&&c?pasosCardHTML(c,o):''}
     ${open&&GUIA_TIPOS.includes(o.tipo)&&!pasosAplican(c,o)?guiaOrdenHTML(c,o):''}
     ${open&&c?`<div class="actions start">${geoActions(c)}${hasGeo(c)||!can('ubicacion')?'':'<button class="btn small" type="button" data-oact="geo">Cargar ubicación</button>'}</div>
@@ -126,6 +127,30 @@ function ordGrupoHTML(g,idx,total,porTec){
   return `<section class="og" data-gk="${esc(g.key)}"><button type="button" class="ogh${g.cls?' '+g.cls:''}" data-grp="${esc(g.key)}" aria-expanded="${open}"><span class="ocv" aria-hidden="true">${open?'▾':'▸'}</span><span class="ogt">${esc(g.label)}</span><span class="on">${g.rows.length}</span>${g.sub?`<span class="osub">${esc(g.sub)}</span>`:''}</button>`
     +(open?`<div class="ogb">${shown.map(o=>orderItem(o,porTec)).join('')}${g.rows.length>shown.length?`<button type="button" class="btn small ghost" data-gmas="${esc(g.key)}">${g.rows.length-shown.length===1?'Ver la que falta':'Ver las '+(g.rows.length-shown.length)+' que faltan'}</button>`:''}</div>`:'')+'</section>';
 }
+/* ===== instalación en otra dirección de alguien que ya es cliente =====
+   Un cliente que ya tiene su conexión y pide otra en una dirección distinta NO se instala sobre su ficha: se pisarían la ubicación, la caja, la ONU y la IP de la que ya anda.
+   Se arma otra ficha «por instalar» con su propia dirección, dentro de su misma cuenta unificada (un solo recibo), y la orden se pasa a esa ficha.
+   Quien no puede editar clientes (el técnico que da de alta en la calle) la deja sin cuenta, con una nota para que la oficina la junte. */
+const conexPuede=()=>can('editarClientes')||(can('altaCampo')&&can('ubicacion'));
+const conexAplica=(c,tipo,old)=>!!c&&tipo==='instalacion'&&(c.estado==='activo'||c.estado==='suspendido')&&(!old||old.estado==='pendiente')&&conexPuede();
+const dirDe=c=>[c&&c.dir,c&&c.loc].filter(Boolean).join(', ')||'sin dirección';
+async function conexCrearFicha(c,dir,loc,ref){
+  const nid=newId(),head=cuentaHead(c)||c,rec={creado:Date.now(),mod:Date.now(),estado:'pendiente',nombre:c.nombre,dir,loc:loc||''};
+  for(const k of ['dni','tel','tel2','tec'])if(c[k])rec[k]=c[k];
+  if(ref)rec.ref=ref;
+  if(can('editarClientes')){rec.cuenta=head.id;rec.ciclo=cicloOf(head);}
+  else rec.notas='Otra conexión de «'+c.nombre+'» (ya tiene una en '+dirDe(c)+'): la oficina la junta con su cuenta.';
+  await putItem('clientes',clientShard(nid),nid,rec);
+  for(let i=0;i<40&&!S.clientes.has(nid);i++)await new Promise(r=>setTimeout(r,100));   /* la ficha llega por la sincronización: esperar a que figure */
+  return S.clientes.has(nid)?nid:null;
+}
+/* en la orden de una instalación nueva: el técnico se entera de que no es la conexión que ya anda sino otra del mismo cliente */
+function conexAvisoHTML(c,o){
+  if(!c||o.tipo!=='instalacion'||c.estado!=='pendiente')return '';
+  const otras=cuentaMiembros(c).filter(x=>x.id!==c.id&&x.estado!=='pendiente'&&x.estado!=='baja');
+  if(!otras.length)return '';
+  return `<div class="notice info" data-conex><b>Es una conexión nueva de ${esc(c.nombre)}.</b> Ya tiene ${otras.length===1?'otra':'otras'} en ${otras.map(x=>esc(dirDe(x))).join(' y ')}. Esta se instala aparte: su ubicación, su caja y su ONU se cargan en esta ficha, no en ${otras.length===1?'la otra':'las otras'}. Van en la misma cuenta (un solo recibo).</div>`;
+}
 function openOrderForm({id,clientId}){
   if(!can('crearOrdenes'))return toast('Tu perfil no puede crear órdenes','bad');
   const old=id?S.ordenes.get(id):null;
@@ -137,13 +162,14 @@ function openOrderForm({id,clientId}){
     ${F('Técnico','of-tec',`<select id="of-tec"><option value="">Sin asignar</option>${S.ajustes.tecnicos.filter(t=>can('ordenesTodas')||t.id===S.tecId||t.id===o.tecnico).map(t=>opt(t.id,t.nombre,t.id===o.tecnico)).join('')}</select>`)}</div>
     <div class="grid2">${F('Fecha','of-fecha',`<input id="of-fecha" type="date" value="${esc(o.fecha||'')}">`)}
     ${F('Prioridad','of-prio',`<select id="of-prio">${opt('normal','Normal',o.prioridad!=='urgente')}${opt('urgente','Urgente',o.prioridad==='urgente')}</select>`)}</div>
+    <div id="of-conex"></div>
     ${F('Qué hay que hacer','of-notas',`<textarea id="of-notas" placeholder="Sin internet desde ayer, revisar ONU y conector…">${esc(o.notas||'')}</textarea>`)}
     ${old&&ORD_OPEN(old)&&can('operarOrdenes')?'<div class="actions start"><button class="btn" type="button" id="of-fin">Ir a terminar la orden (qué se hizo, caja, cobro)</button></div>':''}
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">${old?'Guardar cambios':'Crear orden'}</button></div></form>`;
   openModal({title:old?'Editar orden':'Nueva orden de trabajo',html,onMount(el){
     const box=$('#of-client',el);
     let cargarPersona=null;   /* carga a la persona nueva que se está escribiendo (la usa su botón y también «Crear orden», para no perder lo escrito) */
-    const drawClient=()=>{
+    let drawClient=()=>{
       const c=cid?S.clientes.get(cid):null;
       cargarPersona=null;
       if(c){
@@ -180,6 +206,23 @@ function openOrderForm({id,clientId}){
         }
       }
     };
+    /* instalación en otra dirección de un cliente que ya tiene conexión: viene marcada, y pide la dirección nueva */
+    const cx=$('#of-conex',el);let cxKey='',cxNid=null;
+    const cxOn=()=>!!$('#of-nc',el)&&$('#of-nc',el).checked;
+    const conexSync=()=>{
+      const c=cid?S.clientes.get(cid):null,aplica=conexAplica(c,$('#of-tipo',el).value,old),key=aplica?cid:'';
+      if(key===cxKey)return;
+      cxKey=key;cx.innerHTML='';if(!aplica)return;
+      cx.innerHTML=`<div class="fgroup"><div class="legend">¿Es una conexión nueva?</div>
+        <label class="per"><input id="of-nc" type="checkbox" checked><span class="grow"><b>Sí: la instalan en otra dirección</b><br><span class="small muted">${esc(c.nombre)} ya tiene su conexión en ${esc(dirDe(c))}. Esta queda como otra ficha, con su propia ubicación y su propio plan, dentro de su misma cuenta (un solo recibo). Lo que ya tiene no se toca.</span></span></label>
+        <div id="of-nc-box">${F('Calle y número de la conexión nueva *','of-nc-dir','<input id="of-nc-dir" autocomplete="off" maxlength="120">')}
+          <div class="grid2">${F('Barrio o localidad','of-nc-loc',`<input id="of-nc-loc" autocomplete="off" maxlength="80" value="${esc(c.loc||'')}">`)}${F('Referencia','of-nc-ref','<input id="of-nc-ref" autocomplete="off" maxlength="120">')}</div></div>
+        <div class="hint" id="of-nc-h">Si en realidad se lleva el servicio a otra casa (mudanza), sacá la marca y se usa la misma ficha.</div></div>`;
+      $('#of-nc',cx).addEventListener('change',()=>{$('#of-nc-box',cx).hidden=!cxOn();});
+    };
+    $('#of-tipo',el).addEventListener('change',conexSync);
+    const drawClient0=drawClient;
+    drawClient=()=>{drawClient0();conexSync();};
     drawClient();
     const fin=$('#of-fin',el);if(fin)fin.addEventListener('click',()=>openFinishOrder(old));
     $('#oform',el).addEventListener('submit',async e=>{
@@ -191,7 +234,17 @@ function openOrderForm({id,clientId}){
         else return toast('Elegí el cliente, o tocá «No es cliente: cargar persona nueva»','bad');
       }
       const tid=$('#of-tec',el).value,t=tecById(tid);
-      const patch={clientId:cid,tipo:$('#of-tipo',el).value,tecnico:tid||null,tecNombre:t?t.nombre:null,fecha:$('#of-fecha',el).value||todayStr(),prioridad:$('#of-prio',el).value,notas:$('#of-notas',el).value.trim()};
+      let cidFin=cid;
+      if(cxKey&&cxOn()){
+        const dir=$('#of-nc-dir',el).value.trim();
+        if(!dir)return toast('Escribí la calle y número de la conexión nueva','bad');
+        if(!cxNid||!S.clientes.has(cxNid)){
+          try{cxNid=await conexCrearFicha(S.clientes.get(cid),dir,$('#of-nc-loc',el).value.trim(),$('#of-nc-ref',el).value.trim());}catch(err){return dbError(err);}
+          if(!cxNid)return toast('Se guardó, pero tarda en aparecer: buscala por su nombre','warn');
+        }
+        cidFin=cxNid;
+      }
+      const patch={clientId:cidFin,tipo:$('#of-tipo',el).value,tecnico:tid||null,tecNombre:t?t.nombre:null,fecha:$('#of-fecha',el).value||todayStr(),prioridad:$('#of-prio',el).value,notas:$('#of-notas',el).value.trim()};
       try{
         if(old)await saveOrder(old,patch);
         else{const nid=newId(),cre=todayStr();await putItem('ordenes',orderShard(cre.slice(0,7)),nid,Object.assign({estado:'pendiente',creado:cre,mod:Date.now()},patch));}
