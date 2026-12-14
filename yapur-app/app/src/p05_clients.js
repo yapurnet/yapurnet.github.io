@@ -450,7 +450,7 @@ async function caidasCargar(c,el){
   try{
     const d=await NET.api('GET','/api/olt/cliente/'+encodeURIComponent(c.id),undefined,{noKick:true,timeout:10000});
     if(!box.isConnected)return;
-    const h=cdFichaHtml(d);if(!h)return;
+    const h=cdFichaHtml(d,c);if(!h)return;
     box.innerHTML=h;box.style.display='';
   }catch(err){/* sin conexión o sin permiso: la ficha sigue sin la tarjeta */}
 }

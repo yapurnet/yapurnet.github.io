@@ -71,6 +71,8 @@ async function preparar(vars) {
     await ronda([]); await ronda(['TPLGONU1003']);
     r = await call('GET', '/api/clientes/online', undefined, c.A);
     t('ONU: una sola vuelta sin respuesta todavía no es caída (los 10 clientes con ONU, en línea)', r.j.onu.on.length === 10 && r.j.onu.off.length === 0 && typeof r.j.onu.visto === 'number', r.j.onu);
+    r = await call('GET', '/api/olt/cliente/c01', undefined, c.A);
+    t('ONU: la ficha dice de cuándo es la lectura de la OLT (leido)', r.s === 200 && typeof r.j.leido === 'number' && Math.abs(r.j.leido - Date.now()) < 6e4, r.j && r.j.leido);
     await call('POST', '/api/clientes/estado', { c: [['c04', 1]] }, c.TK);   /* el cliente c05 (ONU1005) contesta ping: se mide por ping, no por ONU */
     await call('POST', '/api/clientes/estado', { c: [['c04', 1]] }, c.TK);
     await ronda(['TPLGONU1003']);

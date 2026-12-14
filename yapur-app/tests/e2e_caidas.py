@@ -145,6 +145,20 @@ async def main():
         d5 = await pg.evaluate("(() => { const x = document.createElement('div'); x.innerHTML = cdFichaHtml({cli: {via: 'trafico', on: 0, desde: Date.now() - 36e5, caidas: 1, min: 60, ult: [{ts: Date.now() - 36e5, dur: null}], ip: '10.0.0.9', visto: Date.now()}}); return x.textContent; })()")
         check('la ficha de un cliente medido por tráfico lo explica y no habla de ping', 'Tráfico del cliente' in d5 and 'Sin tráfico' in d5 and 'ADMIN02' in d5 and 'no es una caída confirmada' in d5 and 'Ping a' not in d5 and 'durante 3 minutos' not in d5, d5)
         await pg.evaluate("ONL.d.uVisto = Date.now(); ONL.d.tOn.clear(); ONL.d.tOff.clear(); CL.estado = 'todos'; VIEWS.clientes.update()")
+        # ficha: el estado de la ONU dice de cuándo es la lectura de la OLT (2 veces por día) y no se pinta de verde si es vieja
+        ficha = lambda d, c=None: pg.evaluate("([d, c]) => { const x = document.createElement('div'); x.innerHTML = cdFichaHtml(d, c); return { txt: x.textContent, ok: x.querySelectorAll('.chip.ok').length }; }", [d, c])
+        hist = {'on': True, 'desde': 1, 'caidas': 1, 'min': 720, 'ult': [{'ts': 1, 'dur': 43185305}]}
+        f1 = await ficha({'hist': hist, 'leido': None})
+        f2 = await ficha({'hist': dict(hist), 'leido': int(time.time() * 1000) - 12 * 3600e3})
+        f3 = await ficha({'hist': dict(hist), 'leido': int(time.time() * 1000) - 5 * 60e3})
+        check('ficha: con la lectura de la OLT de hace 12 h la ONU dice «Estaba en línea» con la hora de la lectura, y no es un chip verde', 'Estaba en línea' in f2['txt'] and 'hace 12 h' in f2['txt'] and 'no es el estado de ahora' in f2['txt'] and f2['ok'] == 0, f2)
+        check('ficha: con una lectura reciente (5 min) o sin dato de lectura sigue diciendo «En línea» en verde', 'En línea' in f3['txt'] and f3['ok'] == 1 and 'Estaba' not in f3['txt'] and 'En línea' in f1['txt'] and f1['ok'] == 1, (f1, f3))
+        f4 = await ficha({'hist': None, 'cli': None}, {'id': 'x', 'ip': '10.20.43.201', 'estado': 'activo'})
+        f5 = await ficha({'hist': None, 'cli': None}, {'id': 'x', 'ip': '', 'estado': 'activo'})
+        check('ficha: un cliente con IP que no contesta ping ni tiene tráfico dice «Sin dato» y lo explica; sin IP no inventa nada', 'Sin dato' in f4['txt'] and 'ADMIN02' in f4['txt'] and f5['txt'] == '', (f4, f5))
+        await pg.evaluate("([d, c]) => { const x = document.createElement('div'); x.id = 'tmp-ficha'; x.className = 'card flat'; x.style.cssText = 'position:fixed;top:70px;left:10px;right:10px;z-index:99999;max-height:80vh;overflow:auto'; x.innerHTML = cdFichaHtml(d, c); document.body.appendChild(x); }", [{'hist': {'on': True, 'desde': int(time.time() * 1000) - 12 * 3600e3, 'caidas': 1, 'min': 720, 'ult': [{'ts': int(time.time() * 1000) - 24 * 3600e3, 'dur': 43185305}]}, 'leido': int(time.time() * 1000) - 12 * 3600e3, 'cli': None}, {'id': 'x', 'ip': '10.20.43.201', 'estado': 'activo'}])
+        await pg.wait_for_timeout(200); await pg.screenshot(path='/tmp/shots/ficha_onu_vieja.png')
+        await pg.evaluate("document.getElementById('tmp-ficha').remove()")
         # Ajustes → Consumo del servidor: cuánto escribió el monitor de clientes y su tope
         await pg.evaluate("openUso()"); await pg.wait_for_selector('.kv', timeout=8000)
         uso = await pg.inner_text('.kv')
