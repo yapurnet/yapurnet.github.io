@@ -136,4 +136,41 @@ tabla.clear(); tabla.update({'10.2.0.%d' % i: False for i in range(60)})
 corre()
 check('guarda: al normalizarse vuelven los que habían caído', sorted(x[0] for x in enviados[0]) == ['p%03d' % i for i in range(60, 70)] and all(x[1] == 1 for x in enviados[0]))
 
+# ---- clientes que no contestan ping: se miran por el tráfico de su cola en ADMIN02 (lo anota consumo_mikrotik.py) ----
+import json
+LT = [['t%d' % i, '10.3.0.%d' % i] for i in range(5)]
+def act_de(min_por_ip, t=None):
+    t = time.time() if t is None else t
+    return {'t': t, 'a': {ip: t - m * 60 for ip, m in min_por_ip.items()}}
+est0 = {i: {'f': 9, 't0': 1, 'vio': False, 'rep': None} for i, _ in LT}
+cam = M.decidir_trafico({k: dict(v) for k, v in est0.items()}, LT, act_de({'10.3.0.0': 2, '10.3.0.1': 90, '10.3.0.2': 30, '10.3.0.4': 10}), time.time())
+check('tráfico: con tráfico reciente = con tráfico; hace 90 min = sin tráfico (desde la última vez); 30 min no cambia nada; sin cola no figura',
+      sorted(x[0] for x in cam) == ['t0', 't1', 't4'] and [x for x in cam if x[0] == 't0'] == [['t0', 1, None, 1]] and [x for x in cam if x[0] == 't1'][0][1] == 0 and len([x for x in cam if x[0] == 't1'][0]) == 4
+      and abs([x for x in cam if x[0] == 't1'][0][2] - (time.time() - 90 * 60) * 1000) < 5000)
+check('tráfico: si el programa de consumo no escribió hace más de 20 minutos no se decide nada', M.decidir_trafico({k: dict(v) for k, v in est0.items()}, LT, act_de({'10.3.0.0': 2}, time.time() - 30 * 60), time.time()) == [])
+check('tráfico: sin archivo de tráfico no se decide nada', M.decidir_trafico({k: dict(v) for k, v in est0.items()}, LT, {}, time.time()) == [])
+e = {k: dict(v) for k, v in est0.items()}; e['t0']['vio'] = True; e['t0']['tr'] = 1
+cam = M.decidir_trafico(e, LT, act_de({'10.3.0.0': 90}), time.time())
+check('tráfico: el que ya contesta ping se mide por ping (no se avisa por tráfico y se limpia su estado)', cam == [] and e['t0']['tr'] is None)
+e = {k: dict(v) for k, v in est0.items()}; e['t0']['ch'] = [time.time() * 1000 - 600e3 * i for i in range(1, 5)]
+check('tráfico: un cliente que parpadea no se avisa sin parar', M.decidir_trafico(e, LT, act_de({'10.3.0.0': 2}), time.time()) == [])
+# main completo: nadie contesta ping
+for f in (M.ARCH_LISTA, M.ARCH_ESTADO):
+    if os.path.exists(f): os.remove(f)
+M.ARCH_ACT = os.path.join(tmp, 'act.json')
+LISTA = LT; tabla.clear(); tabla.update({ip: False for _, ip in LT}); M.http = http_falso; falla_app[0] = False
+json.dump(act_de({'10.3.0.0': 2, '10.3.0.1': 90, '10.3.0.2': 30, '10.3.0.4': 10}), open(M.ARCH_ACT, 'w'))
+corre()
+check('tráfico/main: se avisan los de tráfico con el cuarto dato en 1', len(enviados) == 1 and sorted(x[0] for x in enviados[0]) == ['t0', 't1', 't4'] and all(len(x) == 4 and x[3] == 1 for x in enviados[0]))
+corre()
+check('tráfico/main: avisado, no se repite', enviados == [])
+json.dump(act_de({'10.3.0.0': 60, '10.3.0.1': 90, '10.3.0.2': 30, '10.3.0.4': 10}), open(M.ARCH_ACT, 'w'))
+corre()
+check('tráfico/main: cuando a uno se le corta el tráfico (60 min) se avisa «sin tráfico»', len(enviados) == 1 and len(enviados[0]) == 1 and enviados[0][0][:2] == ['t0', 0] and enviados[0][0][3] == 1)
+tabla['10.3.0.1'] = True
+corre()
+check('tráfico/main: cuando uno empieza a contestar ping se avisa por ping (sin cuarto dato)', [x for x in enviados[0] if x[0] == 't1'] == [['t1', 1]] if enviados else False)
+corre()
+check('tráfico/main: y de ahí en más no se lo mide por tráfico', enviados == [] or all(x[0] != 't1' for x in enviados[0]))
+
 print('%d ok, %d con fallas' % (ok, fallas)); sys.exit(1 if fallas else 0)

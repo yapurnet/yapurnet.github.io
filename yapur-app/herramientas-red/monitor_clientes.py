@@ -6,6 +6,8 @@ Reglas (para no dar falsas caídas):
   - un cliente se da por caído después de 3 rondas seguidas (3 minutos) sin ninguna respuesta, con la hora de la primera que faltó;
   - solo se anota como caído si antes ya había contestado alguna vez (un equipo que nunca responde ping, o al que no se llega desde acá, no figura como caído);
   - si no contesta el 60 % o más de los clientes QUE YA RESPONDÍAN a la vez, se toma como un problema de esta medición (no de los clientes) y esa ronda no se anota.
+Clientes que NUNCA contestaron ping (router con el ping apagado): se mira el tráfico de su cola en ADMIN02, que anota consumo_mikrotik.py en consumo_actividad.json cada 5 minutos.
+  Tráfico en los últimos 20 minutos = «con tráfico»; 45 minutos sin tráfico = «sin tráfico» (no es una caída confirmada). Si ese archivo tiene más de 20 minutos, no se decide nada por tráfico.
 Cuidado del cupo gratis de Cloudflare (límite de escrituras por día):
   - a la app solo viajan los CAMBIOS (cayó / volvió) y un latido cada 5 minutos, nunca un aviso por ping;
   - un cliente que cambia de estado 4 veces o más en una hora («parpadea») no se vuelve a avisar hasta 15 minutos después de su último aviso;
@@ -26,6 +28,10 @@ LATIDO = 300          # cada cuántos segundos se avisa «sigo midiendo» aunque
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) YapurClientes/1.0'
 ARCH_LISTA = os.path.join(AQUI, 'clientes_lista.json')
 ARCH_ESTADO = os.path.join(AQUI, 'clientes_estado.json')
+ARCH_ACT = os.path.join(AQUI, 'consumo_actividad.json')   # lo escribe consumo_mikrotik.py cada 5 minutos: {t, a: {ip: última vez que pasó tráfico por su cola}}
+TRAFICO_VIVO = 20 * 60    # tráfico en los últimos 20 minutos = «con tráfico»
+TRAFICO_SIN = 45 * 60     # 45 minutos sin tráfico = «sin tráfico» (no es una caída confirmada)
+ACT_VIDA = 20 * 60        # si consumo_mikrotik.py no escribió en 20 minutos, no se decide nada por tráfico
 def leer(n): return open(os.path.join(AQUI, n), encoding='utf-8').read().strip()
 def log(txt):
     try:
@@ -82,6 +88,26 @@ def decidir(est, lista, resp, ahora_ms):
             if st['f'] >= FALLAS and st['vio'] and st['rep'] != 0 and not parpadea: cambios.append([id_, 0, st['t0']])
         nuevo[id_] = st
     return cambios, nuevo
+def decidir_trafico(nuevo, lista, act, ahora):
+    """Para los clientes que NUNCA contestaron ping (router con el ping apagado): se mira el tráfico de su cola en ADMIN02. Si hay (últimos 20 min) = con tráfico, si no hubo en 45 min = sin tráfico
+    (desde la última vez que pasó). Solo avisa cuando cambia, con el mismo amortiguador de los que parpadean. Cambios = [id, 1|0, hora en ms (solo sin tráfico), 1]; modifica nuevo (estado por cliente)."""
+    if not act or not isinstance(act.get('a'), dict) or ahora - act.get('t', 0) > ACT_VIDA: return []
+    cambios = []
+    for id_, ip in lista:
+        st = nuevo.get(id_)
+        if st is None: continue
+        if st.get('vio'):
+            st['tr'] = None   # ya contesta ping: manda el ping
+            continue
+        ult = act['a'].get(ip)
+        if ult is None: continue
+        edad = ahora - ult
+        quiere = 1 if edad <= TRAFICO_VIVO else 0 if edad >= TRAFICO_SIN else None
+        if quiere is None or quiere == st.get('tr'): continue
+        ch = [t for t in st.get('ch', []) if ahora * 1000 - t < 3600e3]
+        if len(ch) >= FLAP_MAX and ahora * 1000 - max(ch) < FLAP_ESPERA: continue
+        cambios.append([id_, 1, None, 1] if quiere else [id_, 0, int(ult * 1000), 1])
+    return cambios
 def medir(lista):
     ips = sorted({ip for _, ip in lista})
     with ThreadPoolExecutor(max_workers=PARALELOS) as ex: return dict(zip(ips, ex.map(ping, ips)))
@@ -97,6 +123,12 @@ def main():
             a = por.setdefault('.'.join(ip.split('.')[:3]) + '.x', [0, 0]); a[0] += 1; a[1] += 1 if v else 0
         print('Por red (los que no contestan pueden tener el ping apagado o no alcanzarse desde acá):')
         for red, (n, c) in sorted(por.items()): print('  %-16s contestan %3d de %3d' % (red, c, n))
+        act = json_de(ARCH_ACT, {})
+        if isinstance(act.get('a'), dict):
+            mudos = [ip for ip, v in resp.items() if not v]
+            print('Sin ping: %d · con tráfico en los últimos 20 min: %d · con tráfico alguna vez (2 días): %d · sin ninguna cola o sin tráfico: %d' % (
+                len(mudos), sum(1 for ip in mudos if ahora - act['a'].get(ip, 0) <= TRAFICO_VIVO), sum(1 for ip in mudos if ip in act['a']), sum(1 for ip in mudos if ip not in act['a'])))
+        else: print('Todavía no hay datos de tráfico (consumo_actividad.json lo escribe el programa de consumo cada 5 minutos).')
         return
     est = json_de(ARCH_ESTADO, {})
     # solo cuentan los que ya habían contestado alguna vez: los que nunca responden ping (muchos routers lo tienen apagado) no deben acercar la ronda al límite
@@ -105,6 +137,7 @@ def main():
     if len(conocidos) >= 30 and sin >= 0.6 * len(conocidos):
         log('No contestan %d de %d clientes que respondían, todos a la vez: se toma como una falla de la medición y no se anota nada en esta ronda.' % (sin, len(conocidos))); return
     cambios, nuevo = decidir(est.get('c', {}), lista, resp, int(ahora * 1000))
+    cambios += decidir_trafico(nuevo, lista, json_de(ARCH_ACT, {}), ahora)
     hb, pausa = est.get('hb', 0), est.get('pausa', 0)
     if cambios and ahora < pausa: cambios_para_enviar = []   # la app pidió esperar: los cambios quedan guardados y se reintentan
     else: cambios_para_enviar = cambios
@@ -122,10 +155,10 @@ def main():
         if not enviar(trozo): break
         avisados += trozo
         for x in trozo:
-            nuevo[x[0]]['rep'] = x[1]; nuevo[x[0]]['ch'] = (nuevo[x[0]].get('ch') or [])[-9:] + [int(ahora * 1000)]
+            nuevo[x[0]]['tr' if len(x) > 3 else 'rep'] = x[1]; nuevo[x[0]]['ch'] = (nuevo[x[0]].get('ch') or [])[-9:] + [int(ahora * 1000)]
     if not cambios and ahora - hb >= LATIDO and ahora >= pausa: enviar([])
     guardar(ARCH_ESTADO, {'c': nuevo, 'hb': hb, 'pausa': pausa})
-    if avisados: log('%d cambios: %s' % (len(avisados), ', '.join('%s %s' % (x[0], 'volvió' if x[1] else 'cayó') for x in avisados[:12])))
+    if avisados: log('%d cambios: %s' % (len(avisados), ', '.join('%s %s' % (x[0], ('con tráfico' if x[1] else 'sin tráfico') if len(x) > 3 else 'volvió' if x[1] else 'cayó') for x in avisados[:12])))
 if __name__ == '__main__':
     try: main()
     except Exception as e: log('Error: %s' % e)

@@ -2340,8 +2340,8 @@ VIEWS.clientes={
     const ipRep=can('editarClientes')||can('red')?ipsRepetidas():[],ipSet=new Set(ipRep.flatMap(r=>r.clientes.map(x=>x.id)));
     if(CL.estado==='iprep'&&!ipSet.size)CL.estado='todos';
     const hayLim=consCardVe()&&!!CCARD.por&&[...S.clientes.values()].some(consCardLim),hayMala=can('red')&&!!CCARD.sen&&CCARD.sen.size>0;
-    const sinResp=[...S.clientes.values()].filter(onlineSinResp).length;
-    if((CL.estado==='lim'&&!hayLim)||(CL.estado==='msen'&&!hayMala)||(CL.estado==='sinresp'&&!sinResp))CL.estado='todos';
+    const sinResp=[...S.clientes.values()].filter(onlineSinResp).length,sinTraf=[...S.clientes.values()].filter(onlineSinTrafico).length;
+    if((CL.estado==='lim'&&!hayLim)||(CL.estado==='msen'&&!hayMala)||(CL.estado==='sinresp'&&!sinResp)||(CL.estado==='sintraf'&&!sinTraf))CL.estado='todos';
     const fs=[['todos','Todos'],...(veEstado()?[['activo','Activos'],['suspendido','Suspendidos']]:[]),['pendiente','Por instalar'],['retirar','Equipos por retirar'],['nogeo','Sin ubicación']];
     if(veEstado())fs.push(['baja','Bajas']);
     if(can('red'))fs.push(['nonap','Sin caja NAP']);
@@ -2354,6 +2354,7 @@ VIEWS.clientes={
     if(hayLim)fs.push(['lim','Al límite del plan']);
     if(hayMala)fs.push(['msen','Con mala señal']);
     if(sinResp)fs.push(['sinresp','Sin respuesta ('+sinResp+')']);
+    if(sinTraf)fs.push(['sintraf','Sin tráfico ('+sinTraf+')']);
     seg.innerHTML=fs.map(([k,l])=>`<button type="button" data-f="${k}" aria-pressed="${CL.estado===k}">${l}</button>`).join('');
     const filt=c=>{
       if(CL.estado==='todos')return c.estado!=='baja'||bajaPend(c);   /* una baja con equipos sin retirar sigue en la lista hasta que se confirme */
@@ -2362,6 +2363,7 @@ VIEWS.clientes={
       if(CL.estado==='nogeo')return c.estado!=='baja'&&!hasGeo(c);
       if(CL.estado==='lim')return consCardLim(c);
       if(CL.estado==='sinresp')return onlineSinResp(c);
+      if(CL.estado==='sintraf')return onlineSinTrafico(c);
       if(CL.estado==='msen')return c.estado!=='baja'&&!!CCARD.sen&&CCARD.sen.has(c.id);
       if(CL.estado==='sincontrato')return c.estado!=='baja'&&!ctVig(c.id)&&!ctRev(c.id);
       if(CL.estado==='conrevision')return !!ctRev(c.id);
@@ -9611,9 +9613,9 @@ function cdBloque(tit,h){
   if(on===-1)return `<div style="margin-top:8px"><b>${esc(tit)}</b><p class="small muted" style="margin:4px 0 0">Todavía no hay mediciones.</p></div>`;
   const prev=cae?ult[1]:ult[0],vez=e=>`<b>${cdFecha(e.ts)}</b> · ${e.dur==null?'sigue caída':'duró '+esc(cdDur(e.dur))}`;
   const ultima=!ult.length?'Sin caídas registradas desde que se empezó a medir.':cae?(prev?'La anterior: '+vez(prev)+'.':'Es la primera que se registra.'):'Última caída: '+vez(prev)+'.';
-  return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?'<span class="chip bad">Caída ahora</span>':'<span class="chip ok">En línea</span>'}</div>
+  return `<div style="margin-top:8px"><div class="between"><b>${esc(tit)}</b>${cae?`<span class="chip ${h.malo||'bad'}">${esc(h.txtOff||'Caída ahora')}</span>`:`<span class="chip ok">${esc(h.txtOn||'En línea')}</span>`}</div>
     ${h.sub?`<div class="small muted">${esc(h.sub)}</div>`:''}${h.viejo?`<div class="notice info" style="margin:6px 0">${esc(h.viejo)}</div>`:''}
-    ${cae?`<div class="notice bad" style="margin:6px 0">Sin servicio desde <b>${cdFecha(h.desde)}</b> (hace ${esc(cdDur(ahora-h.desde))})</div>`:''}
+    ${cae?`<div class="notice ${h.malo==='warn'?'info':'bad'}" style="margin:6px 0">${esc(h.txtDesde||'Sin servicio desde')} <b>${cdFecha(h.desde)}</b> (hace ${esc(cdDur(ahora-h.desde))})</div>`:''}
     <p class="small" style="margin:6px 0 2px">${ultima}</p>
     <p class="small muted" style="margin:0">${h.n} ${pl} en ${h.dias} días${h.n?' · '+esc(cdDur(h.min*6e4))+' sin servicio en total':''}</p>
     ${ult.length>1||(ult.length===1&&!cae)?`<details style="margin-top:4px"><summary class="small">Historial (${ult.length})</summary><ul class="small" style="margin:6px 0 0;padding-left:18px">${ult.map(e=>`<li>${cdFecha(e.ts)} · ${e.dur==null?'<b>sigue caída</b>':esc(cdDur(e.dur))+' sin respuesta'}</li>`).join('')}</ul></details>`:''}</div>`;
@@ -9621,11 +9623,12 @@ function cdBloque(tit,h){
 /* d = respuesta de /api/olt/cliente: la ONU del cliente (hist) y, si cuelga de un nodo medido, el nodo (el técnico no recibe datos de infraestructura) */
 function cdFichaHtml(d){
   const partes=[],cl=d&&d.cli,medRato=cl&&cl.visto?Date.now()-cl.visto:null;
-  if(cl)partes.push(cdBloque('Conexión del cliente',{on:cl.on,desde:cl.desde,n:cl.caidas,min:cl.min,dias:14,ult:cl.ult,sub:cl.ip?'Ping a '+cl.ip+' cada minuto':'',viejo:medRato==null||medRato>15*6e4?'La medición de clientes no avisa desde hace '+(medRato==null?'un buen rato':cdDur(medRato))+': este dato puede estar desactualizado.':''}));
+  const tr=cl&&cl.via==='trafico';
+  if(cl)partes.push(cdBloque(tr?'Tráfico del cliente':'Conexión del cliente',{on:cl.on,desde:cl.desde,n:cl.caidas,min:cl.min,dias:14,ult:cl.ult,sub:tr?'No contesta ping: se mira si pasa tráfico por su cola en ADMIN02 (cada 5 minutos)':cl.ip?'Ping a '+cl.ip+' cada minuto':'',...(tr?{txtOn:'Con tráfico',txtOff:'Sin tráfico',malo:'warn',txtDesde:'Sin tráfico desde'}:{}),viejo:medRato==null||medRato>15*6e4?'La medición de clientes no avisa desde hace '+(medRato==null?'un buen rato':cdDur(medRato))+': este dato puede estar desactualizado.':''}));
   if(d&&d.hist)partes.push(cdBloque('Fibra (ONU)',{on:d.hist.on,desde:d.hist.desde,n:d.hist.caidas,min:d.hist.min,dias:14,ult:d.hist.ult}));
   if(d&&d.nodo&&S.role!=='tecnico')partes.push(cdBloque('Nodo '+d.nodo.n,{on:d.nodo.on,desde:d.nodo.desde,n:d.nodo.caidas7,min:d.nodo.min7,dias:7,ult:d.nodo.ult}));
   if(!partes.length)return '';
-  return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${cl?' (el cliente se da por caído cuando no contesta el ping durante 3 minutos seguidos)':''}${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
+  return `<div class="head-row"><h3>Caídas</h3></div>${partes.join('')}<p class="small muted" style="margin:8px 0 0">La hora es la de la medición que la detectó. Un corte de luz en la casa también cuenta como caída${cl&&!tr?' (el cliente se da por caído cuando no contesta el ping durante 3 minutos seguidos)':''}${tr?'. «Sin tráfico» no es una caída confirmada: un router prendido casi siempre mueve algo, pero no siempre':''}${d.nodo&&S.role!=='tecnico'?'; si el nodo se cae, quedan sin servicio todos sus clientes':''}.</p>`;
 }
 const cdColor=p=>p<0?'var(--line)':p===0?'var(--ok)':p<90?'var(--warn)':'var(--bad)';   /* rojo solo si casi no volvió ningún ping (caída real); las pérdidas parciales van en amarillo */
 function cdTira(tira,ahora){   /* 144 tramos de 10 minutos = las últimas 24 horas; verde sin pérdidas, amarillo con pérdidas, rojo sin respuesta, gris sin datos */
@@ -10068,25 +10071,30 @@ function onlinePedir(){
   const repintar=()=>{try{if(S.tab==='clientes'&&VIEWS.clientes)VIEWS.clientes.update();}catch(e){}};
   NET.api('GET','/api/clientes/online',undefined,{noKick:true,timeout:10000}).then(d=>{
     const u=d.onu||{};
-    ONL.d={on:new Set(d.on||[]),off:new Map(d.off||[]),visto:d.visto||0,ahora:d.ahora||Date.now(),uOn:new Set(u.on||[]),uOff:new Map(u.off||[]),uVisto:u.visto||0};ONL.next=Date.now()+85e3;ONL.pide=false;repintar();
+    ONL.d={on:new Set(d.on||[]),off:new Map(d.off||[]),visto:d.visto||0,ahora:d.ahora||Date.now(),uOn:new Set(u.on||[]),uOff:new Map(u.off||[]),uVisto:u.visto||0,tOn:new Set((d.tr&&d.tr.on)||[]),tOff:new Map((d.tr&&d.tr.off)||[])};ONL.next=Date.now()+85e3;ONL.pide=false;repintar();
     if(!ONL.t)ONL.t=setTimeout(()=>{ONL.t=0;if(S.tab==='clientes')onlinePedir();},90e3);
   }).catch(()=>{ONL.next=Date.now()+60e3;ONL.pide=false;});
 }
 const onlineVigente=()=>!!ONL.d&&ONL.d.visto&&Date.now()-ONL.d.visto<15*6e4;
-/* los clientes que no contestan ping (router con el ping apagado) y tienen la ONU vinculada toman el estado de la ONU, que lee el agente de la OLT cada 10 a 20 minutos */
-const onuVigente=()=>!!ONL.d&&ONL.d.uVisto&&Date.now()-ONL.d.uVisto<40*6e4;
+/* Clientes que no contestan ping (router con el ping apagado): se mira si pasa tráfico por su cola en ADMIN02 (el programa de consumo ya la lee cada 5 minutos) y, para caídas largas, la ONU.
+   «Sin tráfico» no es una caída confirmada (un router prendido casi siempre mueve algo, pero no siempre), por eso va en amarillo y en su propio filtro.
+   La ONU la lee la OLT solo 2 veces por día: «ONU caída» sirve para cortes largos (vale hasta 14 h después de la lectura) y «ONU en línea» solo los 40 minutos que siguen a la lectura. */
+const onuCaidaVig=()=>!!ONL.d&&ONL.d.uVisto&&Date.now()-ONL.d.uVisto<14*36e5;
+const onuEnLineaVig=()=>!!ONL.d&&ONL.d.uVisto&&Date.now()-ONL.d.uVisto<40*6e4;
 const onlinePing=c=>onlineVigente()&&(ONL.d.on.has(c.id)||ONL.d.off.has(c.id));
-const onlineSinResp=c=>c.estado!=='baja'&&((onlineVigente()&&ONL.d.off.has(c.id))||(!onlinePing(c)&&onuVigente()&&ONL.d.uOff.has(c.id)));
+const onlineTrafico=c=>onlineVigente()&&(ONL.d.tOn.has(c.id)||ONL.d.tOff.has(c.id));
+const onlineSinTrafico=c=>c.estado!=='baja'&&onlineVigente()&&ONL.d.tOff.has(c.id);
+const onlineSinResp=c=>c.estado!=='baja'&&((onlineVigente()&&ONL.d.off.has(c.id))||(!onlinePing(c)&&!onlineTrafico(c)&&onuCaidaVig()&&ONL.d.uOff.has(c.id)));
 function onlineChip(c){
   if(c.estado==='baja')return '';
   if(onlineVigente()){
     if(ONL.d.off.has(c.id))return `<span class="chip bad" title="Sin respuesta al ping desde ${esc(cdFecha(ONL.d.off.get(c.id)))}">Sin respuesta · hace ${esc(cdDur(Date.now()-ONL.d.off.get(c.id)))}</span>`;
     if(ONL.d.on.has(c.id))return '<span class="chip ok">En línea</span>';
+    if(ONL.d.tOff.has(c.id))return `<span class="chip warn" title="Este cliente no contesta ping. Por su cola en ADMIN02 no pasa tráfico desde ${esc(cdFecha(ONL.d.tOff.get(c.id)))}: puede tener el router apagado, o estar sin uso. No es una caída confirmada.">Sin tráfico · hace ${esc(cdDur(Date.now()-ONL.d.tOff.get(c.id)))}</span>`;
+    if(ONL.d.tOn.has(c.id))return '<span class="chip ok" title="Este cliente no contesta ping, pero pasa tráfico por su cola en ADMIN02 (se mira cada 5 minutos).">Con tráfico</span>';
   }
-  if(onuVigente()){
-    if(ONL.d.uOff.has(c.id))return `<span class="chip bad" title="La ONU está sin conexión con la OLT desde ${esc(cdFecha(ONL.d.uOff.get(c.id)))}. Este cliente no contesta ping: el dato sale de su ONU.">ONU caída · hace ${esc(cdDur(Date.now()-ONL.d.uOff.get(c.id)))}</span>`;
-    if(ONL.d.uOn.has(c.id))return '<span class="chip ok" title="La ONU está conectada a la OLT. Este cliente no contesta ping: no se sabe si su router navega.">ONU en línea</span>';
-  }
+  if(onuCaidaVig()&&ONL.d.uOff.has(c.id))return `<span class="chip bad" title="La ONU está sin conexión con la OLT desde ${esc(cdFecha(ONL.d.uOff.get(c.id)))} (según la lectura de la OLT de hace ${esc(cdDur(Date.now()-ONL.d.uVisto))}, que se hace 2 veces por día). Este cliente no contesta ping.">ONU caída · hace ${esc(cdDur(Date.now()-ONL.d.uOff.get(c.id)))}</span>`;
+  if(onuEnLineaVig()&&ONL.d.uOn.has(c.id))return '<span class="chip ok" title="La ONU está conectada a la OLT. Este cliente no contesta ping: no se sabe si su router navega.">ONU en línea</span>';
   return '';
 }
 /* ----- consumo y señal en la tarjeta del cliente (lista de Clientes) -----
@@ -10287,7 +10295,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='6b5dfa0c60';
+const BUILD='90dc95ef5c';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
