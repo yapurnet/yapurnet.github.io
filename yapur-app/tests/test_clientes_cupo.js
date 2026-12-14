@@ -56,5 +56,34 @@ async function preparar(vars) {
     r = await call('GET', '/api/clientes/ips', undefined, c.TK);
     t('tope: la lista de IP sigue sirviendo', r.s === 200 && r.j.c.length === N, r);
   } finally { await c.srv.stop(); fs.rmSync(c.dir, { recursive: true, force: true }); }
+  /* 3) clientes que no contestan ping pero tienen la ONU vinculada: toman el estado de su ONU */
+  c = await preparar({});
+  try {
+    const items = {};
+    for (const [i, id] of ids.entries()) items[id] = { id, nombre: 'Cliente ' + id, estado: 'activo', tec: 'fibra', ip: '10.0.0.' + (i + 1), ...(i < 10 ? { equipo: 'TPLGONU' + String(1001 + i) } : {}) };
+    items.c09.equipo = 'zz-' + 'TPLGONU1010'.slice(-8);   /* la serie se compara también por los últimos 8 caracteres, como en el resto de la app */
+    items.c10 = { ...items.c10, estado: 'baja', equipo: 'TPLGONU1011' };
+    await call('PATCH', '/api/doc/clientes/c001', { data: { items } }, c.A);
+    const mp = []; for (let i = 1; i <= 60; i++) mp.push({ sn: 'TPLGONU' + String(1000 + i), port: '2/' + i });
+    const ronda = off => call('POST', '/api/olt/ingest', { lect: [], mapa: mp, off }, c.TK);
+    let r = await call('GET', '/api/clientes/online', undefined, c.A);
+    t('ONU: sin lectura de la OLT no hay clientes por ONU', r.s === 200 && r.j.onu && r.j.onu.on.length === 0 && r.j.onu.off.length === 0 && r.j.onu.visto === null, r.j.onu);
+    await ronda([]); await ronda(['TPLGONU1003']);
+    r = await call('GET', '/api/clientes/online', undefined, c.A);
+    t('ONU: una sola vuelta sin respuesta todavía no es caída (los 10 clientes con ONU, en línea)', r.j.onu.on.length === 10 && r.j.onu.off.length === 0 && typeof r.j.onu.visto === 'number', r.j.onu);
+    await call('POST', '/api/clientes/estado', { c: [['c04', 1]] }, c.TK);   /* el cliente c05 (ONU1005) contesta ping: se mide por ping, no por ONU */
+    await call('POST', '/api/clientes/estado', { c: [['c04', 1]] }, c.TK);
+    await ronda(['TPLGONU1003']);
+    r = await call('GET', '/api/clientes/online', undefined, c.A);
+    const u = r.j.onu;
+    t('ONU: dos vueltas seguidas sin respuesta = el cliente figura sin respuesta por su ONU', u.off.length === 1 && u.off[0][0] === 'c02' && Math.abs(u.off[0][1] - Date.now()) < 6e4, u);
+    t('ONU: el resto de los clientes con ONU figura en línea; el que tiene ping y el de baja no se repiten', u.on.length === 8 && !u.on.includes('c04') && !u.on.includes('c10') && u.on.includes('c09') && !u.on.includes('c20'), u.on);
+    t('ONU: los clientes sin ONU vinculada no figuran en ninguna lista', !u.on.includes('c11') && !u.off.some(x => x[0] === 'c11') && r.j.on.includes('c04'), r.j.on);
+    await ronda([]);
+    r = await call('GET', '/api/clientes/online', undefined, c.A);
+    t('ONU: cuando la ONU vuelve, el cliente pasa a en línea', r.j.onu.off.length === 0 && r.j.onu.on.includes('c02') && r.j.onu.on.length === 9, r.j.onu);
+    r = await call('GET', '/api/uso', undefined, c.A);
+    t('ONU: el estado por ONU no escribe nada en la base (solo lo que ya escribía la OLT)', r.s === 200 && !((r.j.porTipo || r.j.f || {})['GET /api/clientes/online'] || [0, 0])[1], r.j && (r.j.f || r.j.porTipo));
+  } finally { await c.srv.stop(); fs.rmSync(c.dir, { recursive: true, force: true }); }
   console.log(okN + ' ok, ' + failN + ' con fallas'); process.exit(failN ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

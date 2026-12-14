@@ -10067,16 +10067,27 @@ function onlinePedir(){
   ONL.pide=true;
   const repintar=()=>{try{if(S.tab==='clientes'&&VIEWS.clientes)VIEWS.clientes.update();}catch(e){}};
   NET.api('GET','/api/clientes/online',undefined,{noKick:true,timeout:10000}).then(d=>{
-    ONL.d={on:new Set(d.on||[]),off:new Map(d.off||[]),visto:d.visto||0,ahora:d.ahora||Date.now()};ONL.next=Date.now()+85e3;ONL.pide=false;repintar();
+    const u=d.onu||{};
+    ONL.d={on:new Set(d.on||[]),off:new Map(d.off||[]),visto:d.visto||0,ahora:d.ahora||Date.now(),uOn:new Set(u.on||[]),uOff:new Map(u.off||[]),uVisto:u.visto||0};ONL.next=Date.now()+85e3;ONL.pide=false;repintar();
     if(!ONL.t)ONL.t=setTimeout(()=>{ONL.t=0;if(S.tab==='clientes')onlinePedir();},90e3);
   }).catch(()=>{ONL.next=Date.now()+60e3;ONL.pide=false;});
 }
 const onlineVigente=()=>!!ONL.d&&ONL.d.visto&&Date.now()-ONL.d.visto<15*6e4;
-const onlineSinResp=c=>onlineVigente()&&c.estado!=='baja'&&ONL.d.off.has(c.id);
+/* los clientes que no contestan ping (router con el ping apagado) y tienen la ONU vinculada toman el estado de la ONU, que lee el agente de la OLT cada 10 a 20 minutos */
+const onuVigente=()=>!!ONL.d&&ONL.d.uVisto&&Date.now()-ONL.d.uVisto<40*6e4;
+const onlinePing=c=>onlineVigente()&&(ONL.d.on.has(c.id)||ONL.d.off.has(c.id));
+const onlineSinResp=c=>c.estado!=='baja'&&((onlineVigente()&&ONL.d.off.has(c.id))||(!onlinePing(c)&&onuVigente()&&ONL.d.uOff.has(c.id)));
 function onlineChip(c){
-  if(!onlineVigente()||c.estado==='baja')return '';
-  if(ONL.d.off.has(c.id))return `<span class="chip bad" title="Sin respuesta al ping desde ${esc(cdFecha(ONL.d.off.get(c.id)))}">Sin respuesta · hace ${esc(cdDur(Date.now()-ONL.d.off.get(c.id)))}</span>`;
-  return ONL.d.on.has(c.id)?'<span class="chip ok">En línea</span>':'';
+  if(c.estado==='baja')return '';
+  if(onlineVigente()){
+    if(ONL.d.off.has(c.id))return `<span class="chip bad" title="Sin respuesta al ping desde ${esc(cdFecha(ONL.d.off.get(c.id)))}">Sin respuesta · hace ${esc(cdDur(Date.now()-ONL.d.off.get(c.id)))}</span>`;
+    if(ONL.d.on.has(c.id))return '<span class="chip ok">En línea</span>';
+  }
+  if(onuVigente()){
+    if(ONL.d.uOff.has(c.id))return `<span class="chip bad" title="La ONU está sin conexión con la OLT desde ${esc(cdFecha(ONL.d.uOff.get(c.id)))}. Este cliente no contesta ping: el dato sale de su ONU.">ONU caída · hace ${esc(cdDur(Date.now()-ONL.d.uOff.get(c.id)))}</span>`;
+    if(ONL.d.uOn.has(c.id))return '<span class="chip ok" title="La ONU está conectada a la OLT. Este cliente no contesta ping: no se sabe si su router navega.">ONU en línea</span>';
+  }
+  return '';
 }
 /* ----- consumo y señal en la tarjeta del cliente (lista de Clientes) -----
    Se pide una sola vez el resumen de 7 días y se renueva cada 10 minutos como mucho (el programa de la EMS lo actualiza una vez por hora);
@@ -10276,7 +10287,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='a903246fd2';
+const BUILD='6b5dfa0c60';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

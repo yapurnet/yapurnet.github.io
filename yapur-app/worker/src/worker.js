@@ -2175,8 +2175,8 @@ export class YapurDB extends DurableObject {
     const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
     const todas = new Set(mapa.filter(isPlain).map(x => norm(x.sn)).filter(k => k.length >= 6)), caidas = new Set(off.map(norm));
     if (todas.size < 50 || caidas.size > todas.size * 0.3) return;
-    const filas = new Map(this.q("SELECT * FROM est WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%'").map(r => [r.k, r]));
-    const ins = (k, on, desde, miss, t0) => this.sql.exec('INSERT OR REPLACE INTO est(k,on_,desde,miss,t0,ts) VALUES(?,?,?,?,?,?)', k, on, desde, miss, t0, ts);
+    const filas = new Map(this.q("SELECT * FROM est WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%'").map(r => [r.k, r])), antes = new Map([...filas].map(([k, f]) => [k, f.on_]));
+    const ins = (k, on, desde, miss, t0) => { this.sql.exec('INSERT OR REPLACE INTO est(k,on_,desde,miss,t0,ts) VALUES(?,?,?,?,?,?)', k, on, desde, miss, t0, ts); filas.set(k, { k, on_: on, desde }); };
     for (const k of todas) {
       const f = filas.get(k), off1 = caidas.has(k);
       if (!f) { ins(k, off1 ? 0 : 1, ts, 0, null); continue; }
@@ -2189,8 +2189,11 @@ export class YapurDB extends DurableObject {
         this.sql.exec('UPDATE evt SET dur=? WHERE k=? AND ts=?', Math.max(0, ts - f.desde), k, f.desde); ins(k, 1, ts, 0, null);
       } else if (f.miss) ins(k, 1, f.desde, 0, null);
     }
-    for (const k of filas.keys()) if (!todas.has(k)) this.sql.exec('DELETE FROM est WHERE k=?', k);
+    for (const k of [...filas.keys()]) if (!todas.has(k)) { this.sql.exec('DELETE FROM est WHERE k=?', k); filas.delete(k); }
     this.sql.exec('DELETE FROM evt WHERE ts<?', ts - 60 * 864e5);
+    /* el estado de las ONU queda en memoria (lo usa la lista de Clientes, ver clientesOnu) sin volver a leer la base; la lista se arma de nuevo solo si cambió alguna */
+    this.ONU_EST = new Map([...filas].map(([k, f]) => [k, [f.on_, f.desde]]));
+    if (filas.size !== antes.size || [...filas].some(([k, f]) => antes.get(k) !== f.on_)) this.CLI_ONU = null;
   }
   /* Nodos (routers, torres, enlaces): un programa dentro de la red les hace ping cada minuto y manda cuántos paquetes volvieron. Dos pruebas seguidas sin ninguna respuesta = caída. */
   async nodosIngest(request, raw) {
@@ -2233,9 +2236,29 @@ export class YapurDB extends DurableObject {
     }
     return this.CLI_ON;
   }
+  /* Clientes que no contestan ping (muchos routers lo tienen apagado) pero tienen la ONU vinculada: se toma el estado de su ONU, que ya lee el agente de la OLT. ONU caída = sin fibra, seguro.
+     ONU en línea solo dice que la fibra está viva (no que el router conteste), por eso la app lo muestra como «ONU en línea». Los que ya tienen estado por ping no se repiten acá.
+     Se arma una vez y se guarda en memoria (15 minutos como mucho, o hasta que cambie el estado de alguna ONU); el estado de las ONU lo deja caidasONU, sin leer la base cada vez. */
+  clientesOnu() {
+    const ahora = Date.now();
+    if (this.CLI_ONU && ahora - this.CLI_ONU.t < 15 * 6e4) return this.CLI_ONU;
+    if (!this.ONU_EST) this.ONU_EST = new Map(this.q("SELECT k, on_, desde FROM est WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%'").map(r => [r.k, [r.on_, r.desde]]));
+    const ping = new Set([...this.clientesEnMemoria().on, ...this.clientesEnMemoria().off.map(x => x[0])]), { mapa } = this.oltIndice();
+    const fin = new Map(); for (const [k, c] of mapa) if (k.length >= 8 && !fin.has(k.slice(-8))) fin.set(k.slice(-8), c);
+    const por = new Map();   /* id del cliente → [ONU en línea?, desde] (si alguna de sus ONU está caída, queda caída) */
+    for (const [k, [on, desde]] of this.ONU_EST) {
+      const c = mapa.get(k) || (k.length >= 8 ? fin.get(k.slice(-8)) : null);
+      if (!c || ping.has(c.id) || on === -1) continue;
+      const a = por.get(c.id);
+      if (!a) por.set(c.id, [on === 1, desde]); else if (on !== 1 && a[0]) por.set(c.id, [false, desde]);
+    }
+    const on = [], off = [];
+    for (const [id, [e, desde]] of por) { if (e) on.push(id); else off.push([id, desde]); }
+    return (this.CLI_ONU = { t: ahora, on, off });
+  }
   clientesOnline() {
-    const m = this.clientesEnMemoria(), v = this.q1("SELECT v FROM meta WHERE k='clivisto'");
-    return { ahora: Date.now(), visto: v ? Number(v.v) || null : null, on: m.on, off: m.off };
+    const m = this.clientesEnMemoria(), v = this.q1("SELECT v FROM meta WHERE k='clivisto'"), u = this.clientesOnu();
+    return { ahora: Date.now(), visto: v ? Number(v.v) || null : null, on: m.on, off: m.off, onu: { on: u.on, off: u.off, visto: Number(this.oltRaw().visto) || null } };   /* «visto» = última lectura completa de la OLT (la app esconde el dato si es viejo) */
   }
   /* el mismo token del lector de la OLT (app_token.txt) sirve para los programas que miden: se compara su hash y se frena al que prueba muchos */
   async oltTokenOk(request) {
