@@ -343,6 +343,14 @@ const instCobrada=c=>!!c&&[...S.pagos.values()].some(p=>p.c===c.id&&p.concepto==
 /* lo que falta cobrar de la instalación cuando el cliente pagó solo una parte: el pago parcial guarda el precio de lista (lista) y el saldo es lo que queda hasta llegar a él */
 /* por cliente con el índice: rápido también en la lista de 5.000 */
 const instSaldo=c=>{if(!c)return 0;let lista=0,pagado=0;const f=p=>{if(p.c===c.id&&p.concepto==='instalacion'&&!p.anulado){pagado+=Number(p.monto)||0;if(Number(p.lista)>lista)lista=Number(p.lista);}};if(S.payByClient)(S.payByClient.get(c.id)||[]).forEach(f);else S.pagos.forEach(f);return lista>pagado+0.005?Math.round((lista-pagado)*100)/100:0;};
+/* lo que el cliente debe de la instalación: el saldo si pagó una parte, o el precio entero si la orden se cerró «sin cobrar» y todavía no hay ningún pago de instalación.
+   Va aparte de las mensualidades: no genera cortes ni figura como moroso. Sin los pagos cargados no se sabe, así que no se dice nada. */
+const instDeuda=c=>{
+  if(!c||c.estado==='baja'||!S.loaded.pagos||S.errors.pagos)return 0;
+  const s=instSaldo(c);if(s>0)return s;
+  if(!S.instSC||!S.instSC.has(c.id))return 0;
+  return (S.payByClient.get(c.id)||[]).some(p=>p.concepto==='instalacion'&&!p.anulado)?0:(precioFijo('instalacion')||0);
+};
 const instalacionAbierta=c=>!!c&&[...S.ordenes.values()].some(o=>o.clientId===c.id&&o.tipo==='instalacion'&&ORD_OPEN(o));
 /* ¿hay una instalación por hacer? (cliente «Por instalar», o con una orden de instalación abierta y sin instalación cobrada) */
 const porInstalar=c=>!!c&&!instCobrada(c)&&(c.estado==='pendiente'||instalacionAbierta(c));
@@ -1141,7 +1149,7 @@ VIEWS.miscobros={
 VIEWS.cobranzas={
   mount(el){
     if(!CB.fecha)CB.fecha=todayStr();
-    const subs=[['cobrar','Cobrar'],['caja','Caja del día'],['morosos','Morosos'],['dant','Deuda anterior'],['cortes','A cortar'],['egresos','Egresos']].filter(([k])=>k==='cobrar'?can('cobrar'):can('caja'));
+    const subs=[['cobrar','Cobrar'],['caja','Caja del día'],['morosos','Morosos'],['inst','Instalaciones'],['dant','Deuda anterior'],['cortes','A cortar'],['egresos','Egresos']].filter(([k])=>k==='cobrar'?can('cobrar'):k==='inst'?(can('cobrar')||can('caja')):can('caja'));
     if(!subs.some(s=>s[0]===CB.sub))CB.sub=subs.length?subs[0][0]:'cobrar';
     el.innerHTML=`<div class="seg" id="cb-sub">${subs.map(([k,l])=>`<button type="button" data-s="${k}" aria-pressed="${CB.sub===k}">${l}</button>`).join('')}</div><div id="cb-body" class="wrap" style="padding:0"></div>`;
     $('#cb-sub',el).addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b)return;CB.sub=b.dataset.s;$$('#cb-sub button',el).forEach(x=>x.setAttribute('aria-pressed',String(x===b)));this.draw(true);});
@@ -1155,6 +1163,7 @@ VIEWS.cobranzas={
       const pb=e.target.closest('[data-prom]');if(pb)return openPromesa(pb.dataset.prom);
       const bk=e.target.closest('[data-bulk]');if(bk)return bulkCortes(bk.dataset.bulk);
       const da=e.target.closest('[data-cobrar-da]');if(da)return openCobro(da.dataset.cobrarDa,'deuda_anterior');
+      const ci=e.target.closest('[data-cobrar-inst]');if(ci)return openCobro(ci.dataset.cobrarInst,'instalacion');
     });
     this.draw(true);
   },
@@ -1189,6 +1198,20 @@ VIEWS.cobranzas={
       egresosDraw(body,full);
     }else if(CB.sub==='cortes'){
       drawCortes(body);
+    }else if(CB.sub==='inst'){
+      if(full||!$('#cb-iq')){
+        body.innerHTML=`<p class="muted small">Instalaciones que todavía no se cobraron del todo: las que se cerraron «sin cobrar» y las cobradas en parte. Va aparte de las mensualidades: no genera cortes ni figura como moroso.</p>
+          <div class="toolbar"><div class="line"><input id="cb-iq" class="search" type="search" placeholder="Buscar por nombre, teléfono o domicilio" value="${esc(CB.iq||'')}"></div></div><div id="cb-itot" class="hint"></div><div class="list" id="cb-ilist"></div>`;
+        $('#cb-iq',body).addEventListener('input',e=>{CB.iq=e.target.value;this.draw(false);});
+      }
+      const rows=searchClients(CB.iq||'',c=>instDeuda(c)>0).sort((a,b)=>instDeuda(b)-instDeuda(a)||norm(a.nombre).localeCompare(norm(b.nombre)));
+      const todos=[...S.clientes.values()].filter(c=>instDeuda(c)>0),tot=todos.reduce((s,c)=>s+instDeuda(c),0);
+      $('#cb-itot',body).textContent=todos.length?`${todos.length} ${todos.length===1?'cliente':'clientes'} · ${fmtMoney(tot)} por cobrar`:'Todas las instalaciones están cobradas.';
+      $('#cb-ilist',body).innerHTML=rows.length?rows.slice(0,80).map(c=>{
+        const d=instDeuda(c),o=S.instSC.get(c.id),par=instSaldo(c)>0,mot=o?(SIN_COBRO[o.sinCobro]||o.sinCobro||'').replace(/^El cliente va a /,'Va a '):'';
+        return `<div class="item" style="cursor:default"><div><div class="t">${esc(c.nombre)}${c.codigo?` <span class="muted mono small">#${esc(c.codigo)}</span>`:''}</div><div class="s">${can('telefono')?esc(c.tel||'Sin teléfono')+' · ':''}${esc(c.dir||'')}</div>${par?'<div class="s small">Cobrada en parte</div>':o?`<div class="s small">${esc(mot)}${o.cierre?' · instalada el '+esc(dmy(o.cierre)):''}${o.sinCobroNota?' · '+esc(o.sinCobroNota):''}</div>`:''}</div>
+        <div class="side"><b class="tnum">${fmtMoney(d)}</b></div>
+        <div class="tags">${can('cobrar')?`<button class="btn small primary" type="button" data-cobrar-inst="${esc(c.id)}">Cobrar</button>`:''}<button class="btn small ghost" type="button" data-open-client="${esc(c.id)}">Ficha</button></div></div></div>`;}).join('')+(rows.length>80?'<div class="hint">Se muestran los primeros 80. Usá el buscador para ver el resto.</div>':''):'<div class="hint">No hay instalaciones por cobrar'+(CB.iq?' con esa búsqueda':'')+'.</div>';
     }else if(CB.sub==='dant'){
       if(full||!$('#cb-dq')){
         body.innerHTML=`<p class="muted small">Lo que cada cliente debía antes de empezar a cobrar de cero. Va aparte de las mensualidades: no genera cortes ni figura como moroso.</p>

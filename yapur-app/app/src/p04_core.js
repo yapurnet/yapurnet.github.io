@@ -168,7 +168,12 @@ function rebuildDerived(){
   S.paidIdx=new Map();S.payByClient=new Map();S.billCache=new Map();S.cutCache=new Map();
   S.payDA=new Map();S.cuentaIdx=new Map();
   S.instNov=new Set();   /* clientes cuya instalación se hizo en noviembre de 2026 (ver billing) */
-  for(const o of S.ordenes.values())if(o.tipo==='instalacion'&&o.estado==='hecha'&&String(o.cierre||o.creado||'').slice(0,7)==='2026-11')S.instNov.add(o.clientId);
+  S.instSC=new Map();    /* cliente → su orden de instalación cerrada «sin cobrar» (ver instDeuda) */
+  for(const o of S.ordenes.values()){
+    if(o.tipo!=='instalacion'||o.estado!=='hecha')continue;
+    if(String(o.cierre||o.creado||'').slice(0,7)==='2026-11')S.instNov.add(o.clientId);
+    if(o.sinCobro){const a=S.instSC.get(o.clientId);if(!a||String(o.cierre||'')>String(a.cierre||''))S.instSC.set(o.clientId,o);}
+  }
   for(const c of S.clientes.values())if(c.cuenta&&c.cuenta!==c.id){let l=S.cuentaIdx.get(c.cuenta);if(!l){l=[];S.cuentaIdx.set(c.cuenta,l);}l.push(c);}
   for(const p of S.pagos.values()){
     let l=S.payByClient.get(p.c);if(!l){l=[];S.payByClient.set(p.c,l);}l.push(p);

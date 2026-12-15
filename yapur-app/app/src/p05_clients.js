@@ -52,7 +52,7 @@ function clientRow(c){
 /* en la lista: el cliente que pagó solo una parte de la instalación */
 function instSaldoChip(c){
   if(!(can('cobrar')||can('caja'))||c.estado==='baja')return '';
-  const v=instSaldo(c);return v>0?`<span class="chip warn">Debe ${fmtMoney(v)} de instalación</span>`:'';
+  const v=instDeuda(c);return v>0?`<span class="chip warn">Debe ${fmtMoney(v)} de instalación</span>`:'';
 }
 /* en la lista: a qué cuenta pertenece cada servicio */
 function cuentaChip(c){
@@ -293,6 +293,7 @@ function openClient(id){
     ${b.sinCargo&&(can('cobrar')||can('caja')||can('precios'))?`<div class="notice info"><b>Servicio sin cargo${c.sinCargoMotivo&&isAdmin()?': '+esc(c.sinCargoMotivo):''}.</b> No genera deuda y nunca se corta por falta de pago.</div>`:''}
     ${bajaBlock(c)}
     ${deudaAntBlock(c)}
+    ${can('cobrar')&&instSaldo(c)<=0&&instDeuda(c)>0?`<div class="notice warn"><b>Instalación sin cobrar:</b> ${fmtMoney(instDeuda(c))}${S.instSC.get(c.id)&&S.instSC.get(c.id).sinCobro?' ('+esc((SIN_COBRO[S.instSC.get(c.id).sinCobro]||'').replace(/^El cliente va a /,'va a '))+')':''}.<div class="actions start" style="margin-top:8px"><button class="btn small primary" type="button" data-act="cobrar-saldo">Cobrar la instalación</button></div></div>`:''}
     ${can('cobrar')&&instSaldo(c)>0?`<div class="notice warn"><b>Instalación cobrada en parte:</b> faltan ${fmtMoney(instSaldo(c))}.<div class="actions start" style="margin-top:8px"><button class="btn small primary" type="button" data-act="cobrar-saldo">Cobrar el saldo</button></div></div>`:''}
     ${cuentaBlock(c)}
     <dl class="kv">${kv('Domicilio',esc((c.dir||'')+(c.loc?', '+c.loc:'')))}${kv('Referencia',esc(c.ref))}${kv('Teléfono',tel(c.tel))}${kv('Otro teléfono',tel(c.tel2))}${can('dni')?kv('DNI / CUIT / CUIL',esc(fmtDoc(c.dni))):''}
@@ -949,7 +950,7 @@ VIEWS.clientes={
     if(can('comodato')&&S.contratosOk)fs.push(['sincontrato','Sin contrato firmado']);
     if(can('contratosGestion')&&S.contratosOk)fs.push(['conrevision','Contrato en revisión']);
     if((can('cobrar')||can('caja')||can('precios'))&&[...S.clientes.values()].some(x=>x.sinCargo&&x.estado!=='baja'))fs.push(['sincargo','Sin cargo']);
-    if(can('caja')||can('cobrar'))fs.splice(4,0,['deuda','Con deuda'],['instsaldo','Saldo de instalación'],['dant','Deuda anterior'],['c1','Ciclo 1'],['c2','Ciclo 2']);
+    if(can('caja')||can('cobrar'))fs.splice(4,0,['deuda','Con deuda'],['instsaldo','Instalación sin cobrar'],['dant','Deuda anterior'],['c1','Ciclo 1'],['c2','Ciclo 2']);
     if(veServicios())serviciosList().filter(s=>s.activo!==false).forEach(s=>fs.push(['sv:'+s.id,s.nombre]));
     if(ipSet.size)fs.push(['iprep','IP repetida ('+ipSet.size+')']);
     if(hayLim)fs.push(['lim','Al límite del plan']);
@@ -970,7 +971,7 @@ VIEWS.clientes={
       if(CL.estado==='nonap')return c.estado!=='baja'&&c.estado!=='pendiente'&&c.tec!=='wireless'&&!(c.nap&&S.red.has(c.nap));
       if(CL.estado==='deuda')return billing(c).vencidos>0;
       if(CL.estado==='dant')return deudaAntRest(c)>0;
-      if(CL.estado==='instsaldo')return c.estado!=='baja'&&instSaldo(c)>0;
+      if(CL.estado==='instsaldo')return instDeuda(c)>0;
       if(CL.estado.startsWith('sv:'))return c.estado!=='baja'&&Array.isArray(c.extras)&&c.extras.includes(CL.estado.slice(3));
       if(CL.estado==='c1'||CL.estado==='c2')return c.estado!=='baja'&&cicloOf(c)===Number(CL.estado[1]);
       return c.estado===CL.estado;
