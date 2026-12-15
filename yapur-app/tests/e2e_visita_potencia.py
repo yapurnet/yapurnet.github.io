@@ -75,7 +75,7 @@ async def main():
     st, ul = api('GET', '/api/users', token=TA); lista = ul['users'] if isinstance(ul, dict) else ul
     juan = next(u for u in lista if u['usuario'] == 'juan')
     st, j = api('POST', '/api/olt/token', {}, TA); TK = j['token']
-    mp = [{'sn': 'TPLGMAPA%04d' % (1000 + i), 'port': '2/%d' % i} for i in range(1, 61)] + [{'sn': 'TPLGREC00002', 'port': '3/9'}, {'sn': 'TPLGREC00003', 'port': '3/10'}]
+    mp = [{'sn': 'TPLGMAPA%04d' % (1000 + i), 'port': '2/%d' % i} for i in range(1, 61)] + [{'sn': 'TPLGAEC00002', 'port': '3/9'}, {'sn': 'TPLGAEC00003', 'port': '3/10'}]
     api('POST', '/api/olt/ingest', {'lect': [], 'mapa': mp, 'off': []}, TK)
     api('PATCH', '/api/doc/red/puntos', {'data': {'items': {
         'n1': {'tipo': 'nap', 'nombre': 'N3 · Caja 1/4 pon 43', 'ref': 'Poste frente a la plaza,   esquina Mitre', 'puertos': 8, 'lat': -28.4601, 'lng': -62.8301, 'creado': 1, 'mod': 1},
@@ -87,11 +87,11 @@ async def main():
     cli('a2', 'Vecino Dos', tec='fibra', ip='10.20.43.3', nodo='PON_3_OLT_1', nap='n1', napPuerto=2, lat=-28.46, lng=-62.83)
     cli('f1', 'Lleno Uno', tec='fibra', ip='10.20.43.4', nodo='PON_3_OLT_1', nap='nf', napPuerto=1, lat=-28.46, lng=-62.83)
     cli('f2', 'Lleno Dos', tec='fibra', ip='10.20.43.5', nodo='PON_3_OLT_1', nap='nf', napPuerto=2, lat=-28.46, lng=-62.83)
-    cli('r1', 'Reclamo Uno', tec='fibra', ip='10.20.43.6', nodo='PON_3_OLT_1', equipo='TPLGREC00001')            # sin ubicación, sin caja
-    cli('r2', 'Reclamo Dos', tec='fibra', ip='10.20.43.7', nodo='PON_3_OLT_1', nap='n1', napPuerto=5, lat=-28.46, lng=-62.83, equipo='TPLGREC00002')
-    cli('r3', 'Visita Tres', tec='fibra', ip='10.20.43.8', nodo='PON_3_OLT_1', nap='n1', napPuerto=6, lat=-28.46, lng=-62.83, equipo='TPLGREC00003')
+    cli('r1', 'Reclamo Uno', tec='fibra', ip='10.20.43.6', nodo='PON_3_OLT_1', equipo='TPLGAEC00001')            # sin ubicación, sin caja
+    cli('r2', 'Reclamo Dos', tec='fibra', ip='10.20.43.7', nodo='PON_3_OLT_1', nap='n1', napPuerto=5, lat=-28.46, lng=-62.83, equipo='TPLGAEC00002')
+    cli('r3', 'Visita Tres', tec='fibra', ip='10.20.43.8', nodo='PON_3_OLT_1', nap='n1', napPuerto=6, lat=-28.46, lng=-62.83, equipo='TPLGAEC00003')
     cli('w1', 'Antena Uno', tec='wireless', ip='192.168.103.2', nodo='NODO LEO', lat=-28.46, lng=-62.83)
-    cli('r4', 'Visita Cuatro', tec='fibra', ip='10.20.43.9', nodo='PON_3_OLT_1', nap='n1', napPuerto=7, lat=-28.46, lng=-62.83, equipo='TPLGREC00004')
+    cli('r4', 'Visita Cuatro', tec='fibra', ip='10.20.43.9', nodo='PON_3_OLT_1', nap='n1', napPuerto=7, lat=-28.46, lng=-62.83, equipo='TPLGAEC00004')
     def orden(oid, cid, tipo, estado): api('PATCH', '/api/doc/ordenes/' + cur, {'data': {'items': {oid: {'tipo': tipo, 'clientId': cid, 'estado': estado, 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': juan['id']}}}}, TA)
     orden('o1', 'r1', 'falla', 'pendiente'); orden('o2', 'r2', 'falla', 'en_curso'); orden('o3', 'r3', 'visita', 'en_curso'); orden('o4', 'w1', 'falla', 'en_curso'); orden('o5', 'r4', 'falla', 'en_curso')
     def hist(cid):
