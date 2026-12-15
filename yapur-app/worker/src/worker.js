@@ -187,6 +187,8 @@ const METODOS_PAGO = ['efectivo', 'transferencia', 'mercadopago', 'otro'];
 const COMP_METODOS = ['transferencia'];
 const COMP_ID_RE = /^[a-f0-9]{20}$/;
 const COMP_MAX = 450e3;   // bytes de la foto ya comprimida (la app la reduce antes de subirla)
+/* el código de la ONU: una serie (4 letras + 8 hexadecimales, o 16 hexadecimales) o una MAC (12 hexadecimales); los técnicos escribían el modelo del equipo o «0» */
+const onuIdOk = v => { const h = String(v == null ? '' : v).trim().toUpperCase().replace(/[\s:.\-_]/g, ''); return /^[0-9A-F]{12}$/.test(h) || /^[A-Z]{4}[0-9A-F]{8}$/.test(h) || /^[0-9A-F]{16}$/.test(h); };
 const CLIENT_LOCKED = ['precio', 'planId', 'extras', 'hp', 'mesImp', 'ciclo', 'desde', 'dia', 'deudaAnt', 'cuenta'];
 const CLIENT_ALTA_CAMPO = new Set(['nombre', 'dir', 'loc', 'tel', 'tel2', 'dni', 'ref', 'lat', 'lng', 'tec', 'usuario', 'ip', 'nodo', 'equipo', 'nap', 'napPuerto', 'estado', 'creado', 'mod', 'notas', 'altaCampo']);
 const ANUL_KEYS = ['anulado', 'anuladoMotivo', 'anuladoFecha', 'anuladoPor'];
@@ -238,6 +240,7 @@ function guard(u, p, coll, existing, patch, ctx) {
       if (malMig) return malMig;
       /* «Sin cargo» (no genera deuda ni se corta) lo marca solo el administrador: ni la oficina ni los técnicos, ni al dar de alta un cliente */
       if (('sinCargo' in nw && !same(nw.sinCargo || null, prev && prev.sinCargo || null)) || ('sinCargoMotivo' in nw && !same(nw.sinCargoMotivo || null, prev && prev.sinCargoMotivo || null))) return 'Solo el administrador puede marcar un servicio sin cargo.';
+      if (!p.editarClientes && 'equipo' in nw && String(nw.equipo == null ? '' : nw.equipo).trim() && !same(nw.equipo, prev && prev.equipo) && !onuIdOk(nw.equipo)) return 'El equipo tiene que ser el código de la etiqueta (la serie, por ejemplo TPLGC70AD1B2, o la MAC), no el nombre ni el modelo.';
       if (!prev) {
         if (p.editarClientes) continue;
         /* instalaciones ocasionales en la calle: el técnico da de alta a un abonado «por instalar» con sus datos y los técnicos; nada de facturación */

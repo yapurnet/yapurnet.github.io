@@ -73,8 +73,8 @@ async def main():
         check('el puerto queda en la ficha del cliente', cl('l1').get('napPuerto') == 5, cl('l1'))
         await pg.evaluate("closeModal()")
         # ---- 3. con el puerto y la serie cargados, solo falta el DNI: lo carga en la ficha ----
-        api('PATCH', '/api/doc/clientes/' + shard('l1'), {'data': {'items': {'l1': {'equipo': 'TPLGTEST0001', 'mod': int(time.time() * 1000)}}}}, TA)
-        await pg.wait_for_function("S.clientes.get('l1').equipo === 'TPLGTEST0001'", timeout=8000)
+        api('PATCH', '/api/doc/clientes/' + shard('l1'), {'data': {'items': {'l1': {'equipo': 'TPLGAB000001', 'mod': int(time.time() * 1000)}}}}, TA)
+        await pg.wait_for_function("S.clientes.get('l1').equipo === 'TPLGAB000001'", timeout=8000)
         await pg.click('[data-oid="o1"] [data-oact=next]'); await pg.wait_for_selector('[data-falta]', timeout=8000)
         t = await pg.inner_text('[data-falta]')
         check('ahora solo falta el DNI', 'Cargar el DNI' in t and 'puerto' not in t and 'serie' not in t, t)
@@ -97,7 +97,7 @@ async def main():
         check('con «Servicio activado» en su historial', any(h.get('t') == 'activacion' and h.get('f') == hoy for h in c.get('hist', [])), c.get('hist'))
         check('la orden anota que pasó a activo (lo ve la oficina)', (o.get('auto') or {}).get('activado') is True, o.get('auto'))
         check('el técnico ya no ve «Por instalar» en su pantalla (sin recargar)', await pg.evaluate("estLabel(S.clientes.get('l1'))") == '' and not await pg.evaluate("S.clientes.get('l1').estado"), await pg.evaluate("S.clientes.get('l1').estado"))
-        check('quedaron el puerto, la serie y el DNI', c.get('napPuerto') == 5 and c.get('equipo') == 'TPLGTEST0001' and c.get('dni') == '30111222', c)
+        check('quedaron el puerto, la serie y el DNI', c.get('napPuerto') == 5 and c.get('equipo') == 'TPLGAB000001' and c.get('dni') == '30111222', c)
         # ---- 5. la oficina sí puede cerrar una instalación incompleta ----
         pm = await entrar(br, 'mauro', 'claveSegura1')
         await pm.evaluate("openFinishOrder(S.ordenes.get('o2'))"); await pm.wait_for_selector('#fform, [data-falta]', timeout=8000)
