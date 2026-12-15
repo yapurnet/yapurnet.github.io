@@ -21,7 +21,7 @@ FIXTURE = """() => {
   S.pagos.set('d1', {id: 'd1', c: 'c2', concepto: 'mensualidad', per: '2026-11', monto: 18000, fecha: '2026-11-14', hora: '10:00', recibo: 'R261114-CI2', metodo: 'efectivo'});
   S.pagos.set('d2', {id: 'd2', c: 'c2', concepto: 'mensualidad', per: '2026-12', monto: 18000, fecha: '2026-11-14', hora: '10:01', recibo: 'R261114-CI3', metodo: 'efectivo'});
   S.clientes.set('c1', {id: 'c1', nombre: 'Saslaver Ana Fiorela', codigo: '7', dni: '35843319', dir: 'Alte Brown', planId: 'p1', ciclo: 1, tel: '3844562605', extras: ['multimedia']});
-  const pg = (id, per, recibo, hora) => S.pagos.set(id, {id, c: 'c1', concepto: 'mensualidad', per, monto: 18000, fecha: '2026-11-02', hora, recibo, metodo: 'efectivo'});
+  const pg = (id, per, recibo, hora) => S.pagos.set(id, {id, c: 'c1', concepto: 'mensualidad', per, monto: priceAt(S.clientes.get('c1'), per), fecha: '2026-11-02', hora, recibo, metodo: 'efectivo'});
   pg('r1', '2026-11', 'R261102-J2R', '17:57');
   pg('r2', '2026-12', 'R261102-DIC', '17:58');
   pg('r3', '2026-10', 'R261102-DOS', '17:59'); pg('r4', '2026-11', 'R261102-DOS', '17:59');
