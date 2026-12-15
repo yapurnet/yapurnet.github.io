@@ -10,6 +10,7 @@ SEED = """async () => {
   await mk('i', 'Ibalo Ricardo', {planId: 'p1', ciclo: 2, dni: '33696670', dir: 'Circunvalación Ruta 92', loc: 'Añatuya'});
   await mk('h', 'Empresa Madre', {planId: 'p1', dni: '30-71234567-8', dir: 'Belgrano 100'});
   await mk('m', 'Sucursal Norte', {planId: 'p1', cuenta: 'h', dir: 'Norte 5'});
+  await mk('k', 'Kamila Cuotas', {planId: 'p1', dir: 'Rivadavia 20'});
 }"""
 
 async def cobrar(pg, cid, monto):
@@ -24,7 +25,7 @@ async def main():
         ctx = await br.new_context(bypass_csp=True, viewport={'width': 390, 'height': 844}); await ctx.route('**/fonts.g*/**', lambda r: r.abort())
         pg = await login(ctx, 'mauro', 'claveSegura1')
         await pg.evaluate(SEED)
-        await pg.wait_for_function("S.clientes.size >= 3 && S.planes.has('p1')", timeout=10000)
+        await pg.wait_for_function("S.clientes.size >= 4 && S.planes.has('p1')", timeout=10000)
         mes = await pg.evaluate("monthLabel(todayStr().slice(0,7))")
 
         # 1) cobra 17.000 de 18.000: avisa antes de registrar
@@ -37,15 +38,18 @@ async def main():
         await pg.wait_for_selector('.rc', timeout=8000)
         rec = await pg.evaluate("[...S.pagos.values()].find(x=>x.c==='i').recibo")
         sd = (await pg.inner_text('[data-saldo]')).replace('\xa0', ' ')
-        check('el recibo trae una sola línea: «Saldo pendiente: $ 1.000»', sd.strip() == 'Saldo pendiente: $ 1.000', sd)
+        check('debajo del total: «Entrega: $ 17.000» y «Saldo pendiente: $ 1.000»', [l.strip() for l in sd.strip().split('\n')] == ['Entrega: $ 17.000', 'Saldo pendiente: $ 1.000'], sd)
+        tot = (await pg.inner_text('.rc .tot')).replace('\xa0', ' ')
+        fila = (await pg.inner_text('.rc tbody')).replace('\xa0', ' ')
+        check('el importe total es el del plan ($ 18.000) y el renglón del mes también', '$ 18.000' in tot and '$ 18.000' in fila and '17.000' not in tot + fila, [tot, fila])
         dentro = await pg.evaluate("()=>!!document.querySelector('.rc .tot + .sdo')")
-        check('la línea va dentro del recibo, justo debajo del importe total', dentro)
+        check('las líneas van dentro del recibo, justo debajo del importe total', dentro)
         tt = await pg.evaluate("[...document.querySelectorAll('.toast')].map(t=>t.textContent).join(' | ')")
         check('al registrar el cobro avisa que queda un saldo', 'Queda un saldo' in tt and '1.000' in tt, tt)
         rt = (await pg.evaluate("(r)=>receiptText(r)", rec)).replace('\xa0', ' ')
-        check('el recibo en texto (copiar / WhatsApp sin imagen) también lo dice', 'IMPORTE TOTAL: $ 17.000\nSaldo pendiente: $ 1.000' in rt, rt[-200:])
+        check('el recibo en texto (copiar / WhatsApp sin imagen) también lo dice', 'IMPORTE TOTAL: $ 18.000\nEntrega: $ 17.000\nSaldo pendiente: $ 1.000' in rt, rt[-200:])
         alto = await pg.evaluate("(r)=>{const d=receiptData(r),a=receiptCanvas(d).height;d.saldos=[];return [a,receiptCanvas(d).height]}", rec)
-        check('el recibo como imagen (WhatsApp) lleva la línea (solo crece 18 px de recibo, a escala 2x = 36)', alto[0] - alto[1] == 36, alto)
+        check('el recibo como imagen (WhatsApp) lleva las dos líneas (34 px de recibo, a escala 2x = 68)', alto[0] - alto[1] == 68, alto)
         if os.environ.get('VIS_OUT'):
             png = await pg.evaluate("(r)=>receiptCanvas(receiptData(r)).toDataURL('image/png').split(',')[1]", rec)
             import base64; open(os.path.join(os.environ['VIS_OUT'], 'saldo_imagen.png'), 'wb').write(base64.b64decode(png))
@@ -83,7 +87,20 @@ async def main():
         check('la cuenta propone el total de los dos servicios (36.000)', (await pg.input_value('#cb-monto')) == '36000', await pg.input_value('#cb-monto'))
         await pg.fill('#cb-monto', '30000'); await pg.click('#cb-go'); await pg.wait_for_selector('.rc', timeout=8000)
         n = await pg.locator('[data-saldo]').count(); t = await pg.inner_text('[data-saldo]') if n else ''
-        check('en una cuenta el recibo suma lo que falta (6.000)', n == 1 and '6.000' in t, t)
+        t = t.replace('\xa0', ' ')
+        check('en una cuenta el recibo suma: entrega 30.000, saldo 6.000', n == 1 and 'Entrega: $ 30.000' in t and 'Saldo pendiente: $ 6.000' in t, t)
+        tot2 = (await pg.inner_text('.rc .tot')).replace('\xa0', ' ')
+        check('en una cuenta el importe total es 36.000', '$ 36.000' in tot2, tot2)
+        await pg.evaluate("closeModal()")
+
+        # 6) en cuotas: 10.000 y después 5.000 del mismo mes → importe 18.000, pagado antes 10.000, entrega 5.000, saldo 3.000
+        await cobrar(pg, 'k', 10000); await pg.click('#cb-go'); await pg.wait_for_selector('.rc', timeout=8000)
+        t1 = (await pg.inner_text('[data-saldo]')).replace('\xa0', ' ')
+        check('primera cuota: sin «Pagado antes», entrega 10.000 y saldo 8.000', 'Pagado antes' not in t1 and 'Entrega: $ 10.000' in t1 and 'Saldo pendiente: $ 8.000' in t1, t1)
+        await pg.evaluate("closeModal()")
+        await cobrar(pg, 'k', 5000); await pg.click('#cb-go'); await pg.wait_for_selector('.rc', timeout=8000)
+        t2 = (await pg.inner_text('[data-saldo]')).replace('\xa0', ' '); tot3 = (await pg.inner_text('.rc .tot')).replace('\xa0', ' ')
+        check('segunda cuota: importe 18.000, pagado antes 10.000, entrega 5.000, saldo 3.000', [l.strip() for l in t2.strip().split('\n')] == ['Pagado antes: $ 10.000', 'Entrega: $ 5.000', 'Saldo pendiente: $ 3.000'] and '$ 18.000' in tot3, [t2, tot3])
         await pg.evaluate("closeModal()")
         await br.close()
     check('sin errores de la página', not ERR, ERR[:3])
