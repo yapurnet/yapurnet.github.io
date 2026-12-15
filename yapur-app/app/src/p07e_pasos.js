@@ -92,8 +92,8 @@ function pasosPanel(k,c,o,ctx){
   }
   if(k==='onu'){
     const sn=String(c.equipo||'').trim(),bien=onuIdCheck(sn).ok;
-    if(ctx.snConf&&(!bien||ctx.editSn))return `<p><b>Paso 4.</b> ¿Es este el código de la etiqueta?</p><div class="mono" style="font-size:22px;font-weight:700;margin:8px 0;word-break:break-all">${esc(ctx.snConf)}</div><p class="small">Compará con la etiqueta, letra por letra y número por número.</p>`+fila(btn('serie-ok','','Sí, es ese',true)+btn('serie-corregir','','No: corregir'));
-    if(!bien||ctx.editSn)return onuIdPasosHTML('ps-sn',ctx.sn!=null?ctx.sn:(bien?sn:''))+(ctx.msg&&ctx.msg!==onuIdCheck(ctx.sn).msg?aviso:'')+fila(btn('serie','','Seguir',true)+(bien?btn('serie-no','','Cancelar'):''));
+    if(ctx.snConf&&(!bien||ctx.editSn))return `<p>¿Es esta la MAC de la etiqueta?</p><div class="mono" style="font-size:22px;font-weight:700;margin:8px 0;word-break:break-all">${esc(ctx.snConf)}</div><p class="small">Compará con la etiqueta.</p>`+fila(btn('serie-ok','','Sí, es ese',true)+btn('serie-corregir','','No: corregir'));
+    if(!bien||ctx.editSn)return onuIdPasosHTML('ps-sn',ctx.sn!=null?ctx.sn:(bien?sn:''))+(ctx.msg&&ctx.msg!==onuIdCheck(ctx.sn,true).msg?aviso:'')+fila(btn('serie','','Seguir',true)+(bien?btn('serie-no','','Cancelar'):''));
     if(!o.etpOnu)return `<p><b>Conectá la ONU</b> a la fibra y enchufala.</p><div class="small">Serie <span class="mono">${esc(sn)}</span> <button class="btn small ghost" type="button" data-ps="serie-cambiar">Cambiar</button></div><p style="margin-top:8px"><b>¿Ya está conectada?</b> Al avisar, la oficina la levanta y vos esperás acá.</p>`+fila(btn('onu','','Sí, la ONU está conectada',true));
     return `<p><b>Esperando que la oficina levante la ONU…</b></p><div class="small">Serie <span class="mono">${esc(sn)}</span> · avisaste a las ${esc(pasosMsgHora(o.etpOnu))} hs. Esta pantalla sigue sola apenas esté levantada.</div>`+
       (can('editarClientes')?fila(btn('lev','','Ya la levanté',true)):'')+fila(btn('onu-no','','Todavía no está conectada'));
@@ -171,10 +171,10 @@ async function pasosAccion(ctx,a,v,root){
     await saveOrder(o,{etpPot:Date.now(),etpPotRx:rx});ctx.pot='';nueva();return;
   }
   if(a==='serie'){
-    const inp=$('#ps-sn',root),chk=onuIdCheck(inp?inp.value:'');ctx.sn=inp?inp.value:'';
+    const inp=$('#ps-sn',root),chk=onuIdCheck(inp?inp.value:'',true);ctx.sn=inp?inp.value:'';
     if(!chk.ok){ctx.msg=chk.msg;return;}
     const otro=[...S.clientes.values()].find(x=>x.id!==c.id&&x.estado!=='baja'&&!guiaVacio(x.equipo)&&pasosSerie(x.equipo)===pasosSerie(chk.val));
-    if(otro&&clientVisible(otro)){ctx.msg='Ese código ya figura en '+otro.nombre+'. Revisalo.';return;}
+    if(otro&&clientVisible(otro)){ctx.msg='Esa MAC ya figura en '+otro.nombre+'. Revisala.';return;}
     ctx.snConf=chk.val;ctx.msg='';return;   /* antes de guardar, lo lee de nuevo contra la etiqueta (paso 4) */
   }
   if(a==='serie-ok'){
@@ -217,7 +217,7 @@ function abrirPasos(oid){
       });
       root.addEventListener('input',e=>{
         if(e.target.id==='ps-pot'){ctx.pot=e.target.value;pasosPotAviso(root,ctx);}
-        else if(e.target.id==='ps-sn'){ctx.sn=e.target.value;onuIdVivo(e.target);}
+        else if(e.target.id==='ps-sn'){ctx.sn=e.target.value;onuIdVivo(e.target,true);}
         else if(e.target.id==='ps-pu')ctx.pu=e.target.value;
       });
       draw();
