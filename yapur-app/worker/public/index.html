@@ -2110,7 +2110,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       ${guia?'<details class="qsec" id="cf-tecnicos" style="margin-bottom:10px"><summary>Usuario, IP, nodo, equipo y caja (corregir a mano)</summary><div class="form" style="margin-top:10px">':''}
       <div class="grid2">${F('Tecnología','cf-tec',`<select id="cf-tec"><option value="">Sin definir</option>${Object.entries(TECNOS).map(([k,v])=>opt(k,v,k===c.tec)).join('')}</select>`)}${F('Usuario (PPPoE o similar)','cf-usuario',`<input id="cf-usuario" class="mono" autocomplete="off" value="${esc(c.usuario||'')}">`)}</div>
       <div class="grid2">${F('IP del cliente','cf-ip',`<input id="cf-ip" class="mono" inputmode="decimal" autocomplete="off" placeholder="192.168.100.4" value="${esc(c.ip||'')}">`,'Es el target de su cola en MikroTik. <span id="cf-ip-h"></span>')}${nodoFieldHTML(c,'cf')}</div>
-      ${F('Equipo (serie de ONU o MAC)','cf-equipo',`<input id="cf-equipo" class="mono" value="${esc(c.equipo||'')}">`)}
+      ${F('Equipo (serie de ONU o MAC)','cf-equipo',`<input id="cf-equipo" class="mono" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(c.equipo||'')}">`,'Es el código de la etiqueta del equipo: la serie (TPLG…) o la MAC. <b>No</b> el nombre ni el modelo. <div id="cf-equipo-st" aria-live="polite"></div>')}
       ${can('red')?`<div class="notice info" id="cf-nap-antena" hidden></div><div class="fgroup" id="cf-nap-box">${napFieldHTML(c)}</div>`:''}
       ${guia?'</div></details>':''}</fieldset>
     ${full?`<fieldset class="fgroup" style="border:0;padding:0;margin:0"><legend>Facturación</legend>
@@ -2161,6 +2161,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
     };
     if(tecIn)tecIn.addEventListener('change',tecSync);
     tecSync();
+    { const eqIn=$('#cf-equipo',el);if(eqIn)eqIn.addEventListener('input',()=>onuIdVivo(eqIn)); }   /* dice en el momento si el código está bien */
     bindMoney($('#cf-precio',el),$('#cf-precio-h',el));
     const cicSel=$('#cf-ciclo',el);if(old&&cicSel&&!cicSel.disabled){const calc=()=>{const n=$('#cf-ciclo-calc',el),r=cicloCambio(old,cicSel.value);n.hidden=!r;n.textContent=r?cicloCambioTxt(r):'';};cicSel.addEventListener('change',calc);}   /* al pasar de un ciclo al otro, calcula solo lo que corresponde ajustar */
     const scChk=$('#cf-sc',el);if(scChk){const sync=()=>{$('#cf-sc-box',el).hidden=!scChk.checked;const w=$('#cf-sc-warn',el);if(w)w.hidden=!scChk.checked;};scChk.addEventListener('change',sync);sync();}
@@ -2246,6 +2247,8 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       e.preventDefault();
       const g=read();if(g.invalid)return toast('Revisá las coordenadas','bad');
       const patch={ref:v('cf-ref'),lat:g.empty?null:g.lat,lng:g.empty?null:g.lng,tec:v('cf-tec')||null,usuario:v('cf-usuario'),ip:v('cf-ip'),nodo:v('cf-nodo'),equipo:v('cf-equipo')};
+      /* el equipo tiene que ser el código de la etiqueta (serie o MAC), no el nombre o el modelo; si no se tocó, queda como estaba */
+      if(patch.equipo&&patch.equipo!==String(old&&old.equipo||'').trim()){const k=onuIdCheck(patch.equipo);if(!k.ok){const dt=$('#cf-tecnicos',el);if(dt)dt.open=true;const n=$('#cf-equipo',el);if(n)n.focus();return toast('Equipo: '+k.msg,'bad');}patch.equipo=k.val;}
       /* una IP no puede estar en dos clientes: se frena al cambiarla o cargarla (si ya venía repetida de antes se informa en Clientes → IP repetida, y no impide guardar otros datos) */
       if(patch.ip&&(v('cf-estado')||(old&&old.estado)||'')!=='baja'){
         const nuevas=ipsDe({ip:patch.ip}).filter(t=>!old||!ipsDe(old).includes(t));
@@ -2502,7 +2505,7 @@ function cmMacMal(v){
    Antena: siempre es el mismo modelo, así que ya viene puesto. Fibra: la ONU viene con el modelo de la lista y solo falta la MAC.
    Si la ficha del cliente ya tiene el «equipo» (serie o MAC), se usa para no escribirlo dos veces. */
 function cmInicial(c){
-  const eq=c&&c.equipo?cmMacFmt(cmLim(c.equipo,60)):'';
+  const eq=c&&c.equipo&&onuIdCheck(c.equipo).ok?cmMacFmt(cmLim(c.equipo,60)):'';   /* solo si ya es un código válido: un nombre o modelo no se copia como serie */
   const f=(t,d,s)=>({t,d,s:s||'',n:1,e:'nuevo',o:''});
   return c&&c.tec==='wireless'?[f('Antena',cmModeloInicial('Antena')||'CPE Ubiquiti LiteBeam Gen2',eq),f('Fuente o adaptador','Inyector de corriente PoE')]:[f('ONU',cmModeloInicial('ONU'),eq),f('Fuente o adaptador','Fuente de corriente de la ONU')];
 }
@@ -2556,13 +2559,15 @@ async function openComodatoEditor(id){
     $('#cmform',el).addEventListener('submit',async e=>{
       e.preventDefault();leer();
       rows.forEach(r=>{r.s=cmMacFmt(r.s);});
-      const list=cmLimpio(rows);
+      const list=cmLimpio(rows),prevS=new Set(cmLimpio(c.comodato).map(r=>cmMacFmt(r.s)));
       for(let i=0;i<list.length;i++){
         const r=list[i],sinMac=CM_SIN_MAC.includes(r.t),malMac=cmMacMal(r.s);
         const foco=sel=>{const x=$(sel+i,el);if(x){const d=x.closest('details');if(d)d.open=true;x.focus();}};
         if(!r.d){toast('Equipo '+(i+1)+': falta el modelo','bad');foco('#cm-d');return;}
         if(!sinMac&&!r.s){toast('Equipo '+(i+1)+' ('+r.t+'): escribí la MAC o el N° de serie','bad');foco('#cm-s');return;}
         if(malMac){toast('Equipo '+(i+1)+': '+malMac,'bad');foco('#cm-s');return;}
+        /* la ONU lleva su código de la etiqueta (serie o MAC), no el nombre del modelo; un código que ya estaba cargado se deja como estaba */
+        if(r.t==='ONU'&&r.s&&!prevS.has(r.s)){const k=onuIdCheck(r.s);if(!k.ok){toast('Equipo '+(i+1)+' (ONU): '+k.msg,'bad');foco('#cm-s');return;}r.s=k.val;}
       }
       const btn=$('button[type=submit]',el);btn.disabled=true;
       try{
@@ -3148,13 +3153,40 @@ const guiaPotHoy=c=>(Array.isArray(c.hist)?c.hist:[]).some(h=>h&&h.t==='potencia
 /* Datos del cliente que conviene tener cargados al terminar la instalación: [clave, qué hacer, ¿falta?, campo de la ficha, texto del botón].
    Cada perfil ve solo los que puede cargar (guiaCampos): el técnico no ve el DNI ni el plan, por ejemplo. */
 const guiaVacio=v=>!String(v==null?'':v).trim();
+/* El código de la ONU (su serie) o su MAC, validado. Los técnicos escribían cualquier cosa (el nombre del equipo, «0»…) y entonces la oficina no podía levantar la ONU ni la lectura de la OLT la reconocía.
+   Una serie GPON son 4 letras del fabricante + 8 caracteres hexadecimales (TPLGC70AD1B2); una MAC son 12 hexadecimales (08:8A:F1:C6:E6:40); algunos equipos muestran la serie en 16 hexadecimales.
+   Devuelve {ok, val (el código ya ordenado: mayúsculas, la MAC con dos puntos), tipo, msg (qué corregir)}. */
+function onuIdCheck(v){
+  const raw=String(v==null?'':v).trim().toUpperCase(),h=raw.replace(/[\s:.\-_]/g,'');
+  if(!h)return {ok:false,val:'',msg:'Escribí el código que figura en la etiqueta del equipo.'};
+  if(/^[0-9A-F]{12}$/.test(h))return {ok:true,val:h.match(/../g).join(':'),tipo:'MAC'};
+  if(/^[A-Z]{4}[0-9A-F]{8}$/.test(h)||/^[0-9A-F]{16}$/.test(h))return {ok:true,val:h,tipo:'serie'};
+  if(/[^0-9A-Z]/.test(h))return {ok:false,val:h,msg:'Solo van letras y números, sin símbolos.'};
+  /* un nombre o modelo: muchas letras que no son hexadecimales (G a Z) después de las 4 del principio, o solo letras */
+  if((h.slice(4).match(/[G-Z]/g)||[]).length>=3||(h.length>=6&&!/[0-9]/.test(h)))return {ok:false,val:h,msg:'Eso parece el nombre o el modelo del equipo, no el código. Buscá en la etiqueta de atrás de la ONU la serie o la MAC.'};
+  if(h.length<12)return {ok:false,val:h,msg:(12-h.length===1?'Falta 1 carácter':'Faltan '+(12-h.length)+' caracteres')+': el código tiene 12 letras y números.'};
+  if(h.length>12)return {ok:false,val:h,msg:(h.length-12===1?'Sobra 1 carácter':'Sobran '+(h.length-12)+' caracteres')+': el código tiene 12 letras y números.'};
+  return {ok:false,val:h,msg:'Hay algún carácter mal. En la serie, después de las 4 letras del principio solo van números y letras de la A a la F; en una MAC, todo son números y letras de la A a la F. ¿Escribiste una O en lugar de un 0, o una I en lugar de un 1?'};
+}
+const onuIdHint=v=>{const k=onuIdCheck(v);return k.ok?'✔ Es una '+k.tipo+': <b class="mono">'+esc(k.val)+'</b>':esc(k.msg);};
+/* mientras escribe: dice en el momento si el código está bien o qué falta */
+function onuIdVivo(inp){
+  const st=inp&&document.getElementById(inp.id+'-st');if(!st)return;
+  const vacio=!inp.value.trim(),k=onuIdCheck(inp.value);
+  st.className='hint'+(vacio||k.ok?'':' bad');st.innerHTML=vacio?'':onuIdHint(inp.value);
+}
+/* los pasos para leer el código, iguales en la guía de la ficha y en la instalación paso a paso */
+const onuIdPasosHTML=(id,valor)=>`<p><b>Paso 1.</b> Dale vuelta a la ONU y mirá la etiqueta de atrás.</p>
+  <p><b>Paso 2.</b> Buscá el código de <b>12 letras y números</b>: la <b>serie</b> (empieza con 4 letras, por ejemplo <span class="mono">TPLGC70AD1B2</span>) o la <b>MAC</b> (por ejemplo <span class="mono">08:8A:F1:C6:E6:40</span>).</p>
+  <p class="small"><b>No escribas el nombre ni el modelo</b> del equipo (como «Mercusys MF30G»): la oficina necesita el código.</p>
+  <div class="field"><label for="${id}"><b>Paso 3.</b> Escribí el código completo</label><input id="${id}" class="mono" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="30" placeholder="TPLGC70AD1B2 o 08:8A:F1:C6:E6:40" value="${esc(valor||'')}"><div class="hint${valor&&!onuIdCheck(valor).ok?' bad':''}" id="${id}-st" aria-live="polite">${valor?onuIdHint(valor):''}</div></div>`;
 const GUIA_CLI=[
   ['geo','geolocalizar al cliente',(c)=>!hasGeo(c),'cf-geo','Ubicación'],
   ['tel','cargar el teléfono',(c)=>guiaVacio(c.tel),'cf-tel','Teléfono'],
   ['dir','cargar la calle y el número',(c)=>guiaVacio(c.dir),'cf-dir','Calle y número'],
   ['plan','elegir el plan',(c)=>!c.planId,'cf-plan','Plan'],
   ['dni','cargar el DNI',(c)=>guiaVacio(c.dni)&&!c.dniOk,'cf-dni','DNI'],   /* dniOk: el técnico no recibe el DNI, solo si ya está cargado */
-  ['equipo','cargar la serie de la ONU',(c,casa)=>casa&&c.tec==='fibra'&&guiaVacio(c.equipo),'cf-equipo','Serie de la ONU'],
+  ['equipo','cargar la serie de la ONU',(c,casa)=>casa&&c.tec==='fibra'&&!onuIdCheck(c.equipo).ok,'cf-equipo','Serie de la ONU'],
   ['pot','anotar la potencia de la ONU',(c,casa)=>casa&&guiaFibra(c)&&!guiaVacio(c.equipo)&&!guiaPotHoy(c),'','Potencia']
 ];
 /* qué datos del cliente puede cargar este perfil: con la ficha abierta, los campos que el formulario muestra; en la tarjeta de la orden, según los permisos */
@@ -3314,7 +3346,7 @@ function guiaRender(el,ctx){
         }});
       }
       if(z&&ips.length)pasos.push(ipPaso());
-      if(enCasa)pasos.push({k:'serie',t:'ONU',ok:!guiaVacio(equipo),res:'ONU '+equipo,body:()=>'<div><b>Serie de la ONU.</b> Está en la etiqueta del equipo (empieza con TPLG).</div><div class="field" style="margin-top:8px"><input id="gs-sn" class="mono" autocapitalize="characters" autocomplete="off" placeholder="TPLG…" value="'+esc(ctx.sn!=null?ctx.sn:equipo)+'"></div>'+(ctx.msg&&ctx.msgDe==='serie'?'<div class="small" style="margin-top:6px"><b>'+esc(ctx.msg)+'</b></div>':'')+fila(btn('serie','','Guardar la serie',true))});
+      if(enCasa)pasos.push({k:'serie',t:'ONU',ok:onuIdCheck(equipo).ok,res:'ONU '+equipo,body:()=>onuIdPasosHTML('gs-sn',ctx.sn!=null?ctx.sn:(onuIdCheck(equipo).ok?equipo:''))+(ctx.msg&&ctx.msgDe==='serie'&&ctx.msg!==onuIdCheck(ctx.sn).msg?'<div class="small" style="margin-top:6px"><b>'+esc(ctx.msg)+'</b></div>':'')+fila(btn('serie','','Guardar el código',true))});
       fc=fc.filter(x=>x[0]!=='equipo');
     }else{
       pasos.push({k:'pon',t:'Nodo',ok:!!z,res:z?z.corto:'',body:()=>'<div><b>¿A qué nodo apunta la antena?</b></div>'+(otraZona?'<div style="margin-top:6px"><b>Ojo:</b> la IP de la ficha es de fibra ('+esc(otraZona.corto)+'), no de una antena.</div>':'')+fila(zs.map(x=>btn('zona',x.k,x.corto,z&&z.k===x.k)).join(''))});
@@ -3414,12 +3446,12 @@ function bindGuia(el,selfId){
       }
     }
     else if(a==='serie'){
-      const inp=$('#gs-sn',el),sn=pasosSerie(inp?inp.value:'');ctx.sn=inp?inp.value:'';
-      if(sn.length<6){ctx.msg='Escribí la serie completa de la etiqueta (por ejemplo TPLGC70AD1B2).';ctx.msgDe='serie';}
+      const inp=$('#gs-sn',el),chk=onuIdCheck(inp?inp.value:'');ctx.sn=inp?inp.value:'';
+      if(!chk.ok){ctx.msg=chk.msg;ctx.msgDe='serie';}
       else{
-        const otro=[...S.clientes.values()].find(x=>x.id!==selfId&&x.estado!=='baja'&&!guiaVacio(x.equipo)&&pasosSerie(x.equipo)===sn);
-        if(otro&&clientVisible(otro)){ctx.msg='Esa serie ya figura en '+otro.nombre+'. Revisala.';ctx.msgDe='serie';}
-        else{ctx.edit=null;ctx.sn=null;poner('cf-equipo',sn);}
+        const otro=[...S.clientes.values()].find(x=>x.id!==selfId&&x.estado!=='baja'&&!guiaVacio(x.equipo)&&pasosSerie(x.equipo)===pasosSerie(chk.val));
+        if(otro&&clientVisible(otro)){ctx.msg='Ese código ya figura en '+otro.nombre+'. Revisalo.';ctx.msgDe='serie';}
+        else{ctx.edit=null;ctx.sn=null;poner('cf-equipo',chk.val);}
       }
     }
     else if(a==='caja-geo'){guiaTomarGps(el,ctx,v,draw);return;}
@@ -3445,6 +3477,7 @@ function bindGuia(el,selfId){
     draw();
     if(ctx.paso!==antes)guiaMostrar();   /* el paso nuevo queda a la vista, arriba */
   });
+  box.addEventListener('input',e=>{if(e.target.id==='gs-sn'){ctx.sn=e.target.value;onuIdVivo(e.target);}});
   const cambio=()=>{ctx.cap=null;ctx.msg='';draw();};   /* otra caja: lo que se había tomado ya no corresponde */
   ['cf-tec','cf-nodo-sel'].forEach(i=>{const n=$('#'+i,el);if(n)n.addEventListener('change',draw);});
   const ns=$('#cf-nap',el);if(ns)ns.addEventListener('change',cambio);
@@ -7019,7 +7052,7 @@ function pasosEstado(c,o,ctx){
     caja:!!(pon&&c.nap&&nap&&c.napPuerto&&(hasGeo(nap)||ctx.sinGeoCaja)),
     tendido:!!o.etpTend,
     potencia:!!o.etpPot,
-    onu:!!(o.etpLev&&!guiaVacio(c.equipo)),
+    onu:!!(o.etpLev&&onuIdCheck(c.equipo).ok),
     ip:ipsDe(c).length>0};
   return PASOS.map(([k,t])=>({k,t,ok:ok[k]}));
 }
@@ -7095,9 +7128,9 @@ function pasosPanel(k,c,o,ctx){
       fila(btn('potencia','','Guardar la medida',true)+btn('potencia-sin','','No tengo medidor: seguir'));
   }
   if(k==='onu'){
-    const sn=String(c.equipo||'').trim();
-    if(!sn||ctx.editSn)return `<p><b>Serie de la ONU.</b> Está en la etiqueta del equipo (empieza con TPLG). La oficina la necesita para levantarla.</p>
-      <div class="field"><label for="ps-sn">Serie de la ONU</label><input id="ps-sn" class="mono" autocapitalize="characters" autocomplete="off" placeholder="TPLG…" value="${esc(ctx.sn!=null?ctx.sn:sn)}"></div>`+aviso+fila(btn('serie','','Guardar la serie',true)+(sn?btn('serie-no','','Cancelar'):''));
+    const sn=String(c.equipo||'').trim(),bien=onuIdCheck(sn).ok;
+    if(ctx.snConf&&(!bien||ctx.editSn))return `<p><b>Paso 4.</b> ¿Es este el código de la etiqueta?</p><div class="mono" style="font-size:22px;font-weight:700;margin:8px 0;word-break:break-all">${esc(ctx.snConf)}</div><p class="small">Compará con la etiqueta, letra por letra y número por número.</p>`+fila(btn('serie-ok','','Sí, es ese',true)+btn('serie-corregir','','No: corregir'));
+    if(!bien||ctx.editSn)return onuIdPasosHTML('ps-sn',ctx.sn!=null?ctx.sn:(bien?sn:''))+(ctx.msg&&ctx.msg!==onuIdCheck(ctx.sn).msg?aviso:'')+fila(btn('serie','','Seguir',true)+(bien?btn('serie-no','','Cancelar'):''));
     if(!o.etpOnu)return `<p><b>Conectá la ONU</b> a la fibra y enchufala.</p><div class="small">Serie <span class="mono">${esc(sn)}</span> <button class="btn small ghost" type="button" data-ps="serie-cambiar">Cambiar</button></div><p style="margin-top:8px"><b>¿Ya está conectada?</b> Al avisar, la oficina la levanta y vos esperás acá.</p>`+fila(btn('onu','','Sí, la ONU está conectada',true));
     return `<p><b>Esperando que la oficina levante la ONU…</b></p><div class="small">Serie <span class="mono">${esc(sn)}</span> · avisaste a las ${esc(pasosMsgHora(o.etpOnu))} hs. Esta pantalla sigue sola apenas esté levantada.</div>`+
       (can('editarClientes')?fila(btn('lev','','Ya la levanté',true)):'')+fila(btn('onu-no','','Todavía no está conectada'));
@@ -7175,14 +7208,19 @@ async function pasosAccion(ctx,a,v,root){
     await saveOrder(o,{etpPot:Date.now(),etpPotRx:rx});ctx.pot='';nueva();return;
   }
   if(a==='serie'){
-    const inp=$('#ps-sn',root),sn=pasosSerie(inp?inp.value:'');ctx.sn=inp?inp.value:'';
-    if(sn.length<6){ctx.msg='Escribí la serie completa de la etiqueta (por ejemplo TPLGC70AD1B2).';return;}
-    const otro=[...S.clientes.values()].find(x=>x.id!==c.id&&x.estado!=='baja'&&!guiaVacio(x.equipo)&&pasosSerie(x.equipo)===sn);
-    if(otro&&clientVisible(otro)){ctx.msg='Esa serie ya figura en '+otro.nombre+'. Revisala.';return;}
-    await cli({equipo:sn});ctx.editSn=false;ctx.sn=null;nueva();return;
+    const inp=$('#ps-sn',root),chk=onuIdCheck(inp?inp.value:'');ctx.sn=inp?inp.value:'';
+    if(!chk.ok){ctx.msg=chk.msg;return;}
+    const otro=[...S.clientes.values()].find(x=>x.id!==c.id&&x.estado!=='baja'&&!guiaVacio(x.equipo)&&pasosSerie(x.equipo)===pasosSerie(chk.val));
+    if(otro&&clientVisible(otro)){ctx.msg='Ese código ya figura en '+otro.nombre+'. Revisalo.';return;}
+    ctx.snConf=chk.val;ctx.msg='';return;   /* antes de guardar, lo lee de nuevo contra la etiqueta (paso 4) */
   }
-  if(a==='serie-cambiar'){ctx.editSn=true;ctx.sn=null;return;}
-  if(a==='serie-no'){ctx.editSn=false;ctx.sn=null;nueva();return;}
+  if(a==='serie-ok'){
+    const sn=ctx.snConf;if(!sn)return;
+    await cli({equipo:sn});ctx.editSn=false;ctx.sn=null;ctx.snConf=null;nueva();return;
+  }
+  if(a==='serie-corregir'){ctx.snConf=null;return;}
+  if(a==='serie-cambiar'){ctx.editSn=true;ctx.sn=null;ctx.snConf=null;return;}
+  if(a==='serie-no'){ctx.editSn=false;ctx.sn=null;ctx.snConf=null;nueva();return;}
   if(a==='onu'){await saveOrder(o,{etpOnu:Date.now(),etpOnuPor:S.tecId||null});return;}
   if(a==='onu-no'){await saveOrder(o,{etpOnu:null});return;}
   if(a==='lev'){if(!can('editarClientes'))return;await saveOrder(o,{etpLev:Date.now()});toast('ONU levantada');return;}
@@ -7199,7 +7237,7 @@ async function pasosAccion(ctx,a,v,root){
 }
 function abrirPasos(oid){
   const o=S.ordenes.get(oid);if(!o)return;
-  const ctx={oid,msg:'',cap:null,capKind:'',capId:'',buscando:false,umbral:null,pot:'',sn:null,pu:'',verPon:false,sinGeoCaja:false,editSn:false,ip:''};
+  const ctx={oid,msg:'',cap:null,capKind:'',capId:'',buscando:false,umbral:null,pot:'',sn:null,snConf:null,pu:'',verPon:false,sinGeoCaja:false,editSn:false,ip:''};
   let subs=[];
   openModal({title:'Instalación paso a paso',html:'<div class="stack" id="ps-root"></div>',onClose:()=>{subs.forEach(f=>f());subs=[];},
     onMount(el){
@@ -7216,7 +7254,7 @@ function abrirPasos(oid){
       });
       root.addEventListener('input',e=>{
         if(e.target.id==='ps-pot'){ctx.pot=e.target.value;pasosPotAviso(root,ctx);}
-        else if(e.target.id==='ps-sn')ctx.sn=e.target.value;
+        else if(e.target.id==='ps-sn'){ctx.sn=e.target.value;onuIdVivo(e.target);}
         else if(e.target.id==='ps-pu')ctx.pu=e.target.value;
       });
       draw();
@@ -10390,7 +10428,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='d5894b4714';
+const BUILD='1e14d466f1';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

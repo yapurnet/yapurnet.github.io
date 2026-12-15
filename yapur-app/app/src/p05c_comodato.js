@@ -109,7 +109,7 @@ function cmMacMal(v){
    Antena: siempre es el mismo modelo, así que ya viene puesto. Fibra: la ONU viene con el modelo de la lista y solo falta la MAC.
    Si la ficha del cliente ya tiene el «equipo» (serie o MAC), se usa para no escribirlo dos veces. */
 function cmInicial(c){
-  const eq=c&&c.equipo?cmMacFmt(cmLim(c.equipo,60)):'';
+  const eq=c&&c.equipo&&onuIdCheck(c.equipo).ok?cmMacFmt(cmLim(c.equipo,60)):'';   /* solo si ya es un código válido: un nombre o modelo no se copia como serie */
   const f=(t,d,s)=>({t,d,s:s||'',n:1,e:'nuevo',o:''});
   return c&&c.tec==='wireless'?[f('Antena',cmModeloInicial('Antena')||'CPE Ubiquiti LiteBeam Gen2',eq),f('Fuente o adaptador','Inyector de corriente PoE')]:[f('ONU',cmModeloInicial('ONU'),eq),f('Fuente o adaptador','Fuente de corriente de la ONU')];
 }
@@ -163,13 +163,15 @@ async function openComodatoEditor(id){
     $('#cmform',el).addEventListener('submit',async e=>{
       e.preventDefault();leer();
       rows.forEach(r=>{r.s=cmMacFmt(r.s);});
-      const list=cmLimpio(rows);
+      const list=cmLimpio(rows),prevS=new Set(cmLimpio(c.comodato).map(r=>cmMacFmt(r.s)));
       for(let i=0;i<list.length;i++){
         const r=list[i],sinMac=CM_SIN_MAC.includes(r.t),malMac=cmMacMal(r.s);
         const foco=sel=>{const x=$(sel+i,el);if(x){const d=x.closest('details');if(d)d.open=true;x.focus();}};
         if(!r.d){toast('Equipo '+(i+1)+': falta el modelo','bad');foco('#cm-d');return;}
         if(!sinMac&&!r.s){toast('Equipo '+(i+1)+' ('+r.t+'): escribí la MAC o el N° de serie','bad');foco('#cm-s');return;}
         if(malMac){toast('Equipo '+(i+1)+': '+malMac,'bad');foco('#cm-s');return;}
+        /* la ONU lleva su código de la etiqueta (serie o MAC), no el nombre del modelo; un código que ya estaba cargado se deja como estaba */
+        if(r.t==='ONU'&&r.s&&!prevS.has(r.s)){const k=onuIdCheck(r.s);if(!k.ok){toast('Equipo '+(i+1)+' (ONU): '+k.msg,'bad');foco('#cm-s');return;}r.s=k.val;}
       }
       const btn=$('button[type=submit]',el);btn.disabled=true;
       try{

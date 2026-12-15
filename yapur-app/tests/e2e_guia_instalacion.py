@@ -155,7 +155,7 @@ async def main():
         check('la ficha trae una IP de antena: avisa que no es del PON y sugiere la IP libre de 10.20.43.X (la .2 y la .3 están usadas)', 'la IP que hay no es de PON 3' in t and '10.20.43.X' in t and 'Usar la IP libre 10.20.43.4' in t, t)
         await pg.click('#cf-guia [data-g=ip]')
         t = await guia(pg)
-        check('ya en la casa, el paso que sigue es la serie de la ONU', 'Serie de la ONU' in t and 'IP 10.20.43.4' in t, t)
+        check('ya en la casa, el paso que sigue es el código de la ONU (paso a paso)', 'Paso 3' in t and '12 letras y números' in t and 'IP 10.20.43.4' in t, t)
         await pg.fill('#gs-sn', 'tplg c70ad1b2'); await pg.click('#cf-guia [data-g=serie]')
         check('la serie se limpia (mayúsculas, sin espacios) y se carga en el equipo', await pg.input_value('#cf-equipo') == 'TPLGC70AD1B2', await pg.input_value('#cf-equipo'))
         t = await guia(pg)
@@ -194,7 +194,7 @@ async def main():
         check('si el cliente no tiene ubicación, le avisa que con ella las ordena por cercanía', 'Con la ubicación de la casa cargada' in t, t)
 
         # ---- en la casa del cliente («Llegué, empiezo») y al terminar: ahí sí se pide la IP ----
-        cli('k', 'Julio Kramer', estado='pendiente', tec='fibra', nodo='PON_3_OLT_1', nap='n1', napPuerto=6, lat=-28.4603, lng=-62.8303, dni='30111222', equipo='TPLGK0000001')
+        cli('k', 'Julio Kramer', estado='pendiente', tec='fibra', nodo='PON_3_OLT_1', nap='n1', napPuerto=6, lat=-28.4603, lng=-62.8303, dni='30111222', equipo='TPLGA0000001')
         api('PATCH', '/api/doc/ordenes/' + cur, {'data': {'items': {'o3': {'tipo': 'instalacion', 'clientId': 'k', 'estado': 'en_camino', 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': juan['id']}}}}, TA)
         await pj.evaluate("closeModal()")
         await pj.click('#tabs [data-tab=ordenes]'); await pj.wait_for_selector('[data-oid="o3"] [data-oact=next]', timeout=10000)

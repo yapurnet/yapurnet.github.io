@@ -15,7 +15,7 @@ function pasosEstado(c,o,ctx){
     caja:!!(pon&&c.nap&&nap&&c.napPuerto&&(hasGeo(nap)||ctx.sinGeoCaja)),
     tendido:!!o.etpTend,
     potencia:!!o.etpPot,
-    onu:!!(o.etpLev&&!guiaVacio(c.equipo)),
+    onu:!!(o.etpLev&&onuIdCheck(c.equipo).ok),
     ip:ipsDe(c).length>0};
   return PASOS.map(([k,t])=>({k,t,ok:ok[k]}));
 }
@@ -91,9 +91,9 @@ function pasosPanel(k,c,o,ctx){
       fila(btn('potencia','','Guardar la medida',true)+btn('potencia-sin','','No tengo medidor: seguir'));
   }
   if(k==='onu'){
-    const sn=String(c.equipo||'').trim();
-    if(!sn||ctx.editSn)return `<p><b>Serie de la ONU.</b> Está en la etiqueta del equipo (empieza con TPLG). La oficina la necesita para levantarla.</p>
-      <div class="field"><label for="ps-sn">Serie de la ONU</label><input id="ps-sn" class="mono" autocapitalize="characters" autocomplete="off" placeholder="TPLG…" value="${esc(ctx.sn!=null?ctx.sn:sn)}"></div>`+aviso+fila(btn('serie','','Guardar la serie',true)+(sn?btn('serie-no','','Cancelar'):''));
+    const sn=String(c.equipo||'').trim(),bien=onuIdCheck(sn).ok;
+    if(ctx.snConf&&(!bien||ctx.editSn))return `<p><b>Paso 4.</b> ¿Es este el código de la etiqueta?</p><div class="mono" style="font-size:22px;font-weight:700;margin:8px 0;word-break:break-all">${esc(ctx.snConf)}</div><p class="small">Compará con la etiqueta, letra por letra y número por número.</p>`+fila(btn('serie-ok','','Sí, es ese',true)+btn('serie-corregir','','No: corregir'));
+    if(!bien||ctx.editSn)return onuIdPasosHTML('ps-sn',ctx.sn!=null?ctx.sn:(bien?sn:''))+(ctx.msg&&ctx.msg!==onuIdCheck(ctx.sn).msg?aviso:'')+fila(btn('serie','','Seguir',true)+(bien?btn('serie-no','','Cancelar'):''));
     if(!o.etpOnu)return `<p><b>Conectá la ONU</b> a la fibra y enchufala.</p><div class="small">Serie <span class="mono">${esc(sn)}</span> <button class="btn small ghost" type="button" data-ps="serie-cambiar">Cambiar</button></div><p style="margin-top:8px"><b>¿Ya está conectada?</b> Al avisar, la oficina la levanta y vos esperás acá.</p>`+fila(btn('onu','','Sí, la ONU está conectada',true));
     return `<p><b>Esperando que la oficina levante la ONU…</b></p><div class="small">Serie <span class="mono">${esc(sn)}</span> · avisaste a las ${esc(pasosMsgHora(o.etpOnu))} hs. Esta pantalla sigue sola apenas esté levantada.</div>`+
       (can('editarClientes')?fila(btn('lev','','Ya la levanté',true)):'')+fila(btn('onu-no','','Todavía no está conectada'));
@@ -171,14 +171,19 @@ async function pasosAccion(ctx,a,v,root){
     await saveOrder(o,{etpPot:Date.now(),etpPotRx:rx});ctx.pot='';nueva();return;
   }
   if(a==='serie'){
-    const inp=$('#ps-sn',root),sn=pasosSerie(inp?inp.value:'');ctx.sn=inp?inp.value:'';
-    if(sn.length<6){ctx.msg='Escribí la serie completa de la etiqueta (por ejemplo TPLGC70AD1B2).';return;}
-    const otro=[...S.clientes.values()].find(x=>x.id!==c.id&&x.estado!=='baja'&&!guiaVacio(x.equipo)&&pasosSerie(x.equipo)===sn);
-    if(otro&&clientVisible(otro)){ctx.msg='Esa serie ya figura en '+otro.nombre+'. Revisala.';return;}
-    await cli({equipo:sn});ctx.editSn=false;ctx.sn=null;nueva();return;
+    const inp=$('#ps-sn',root),chk=onuIdCheck(inp?inp.value:'');ctx.sn=inp?inp.value:'';
+    if(!chk.ok){ctx.msg=chk.msg;return;}
+    const otro=[...S.clientes.values()].find(x=>x.id!==c.id&&x.estado!=='baja'&&!guiaVacio(x.equipo)&&pasosSerie(x.equipo)===pasosSerie(chk.val));
+    if(otro&&clientVisible(otro)){ctx.msg='Ese código ya figura en '+otro.nombre+'. Revisalo.';return;}
+    ctx.snConf=chk.val;ctx.msg='';return;   /* antes de guardar, lo lee de nuevo contra la etiqueta (paso 4) */
   }
-  if(a==='serie-cambiar'){ctx.editSn=true;ctx.sn=null;return;}
-  if(a==='serie-no'){ctx.editSn=false;ctx.sn=null;nueva();return;}
+  if(a==='serie-ok'){
+    const sn=ctx.snConf;if(!sn)return;
+    await cli({equipo:sn});ctx.editSn=false;ctx.sn=null;ctx.snConf=null;nueva();return;
+  }
+  if(a==='serie-corregir'){ctx.snConf=null;return;}
+  if(a==='serie-cambiar'){ctx.editSn=true;ctx.sn=null;ctx.snConf=null;return;}
+  if(a==='serie-no'){ctx.editSn=false;ctx.sn=null;ctx.snConf=null;nueva();return;}
   if(a==='onu'){await saveOrder(o,{etpOnu:Date.now(),etpOnuPor:S.tecId||null});return;}
   if(a==='onu-no'){await saveOrder(o,{etpOnu:null});return;}
   if(a==='lev'){if(!can('editarClientes'))return;await saveOrder(o,{etpLev:Date.now()});toast('ONU levantada');return;}
@@ -195,7 +200,7 @@ async function pasosAccion(ctx,a,v,root){
 }
 function abrirPasos(oid){
   const o=S.ordenes.get(oid);if(!o)return;
-  const ctx={oid,msg:'',cap:null,capKind:'',capId:'',buscando:false,umbral:null,pot:'',sn:null,pu:'',verPon:false,sinGeoCaja:false,editSn:false,ip:''};
+  const ctx={oid,msg:'',cap:null,capKind:'',capId:'',buscando:false,umbral:null,pot:'',sn:null,snConf:null,pu:'',verPon:false,sinGeoCaja:false,editSn:false,ip:''};
   let subs=[];
   openModal({title:'Instalación paso a paso',html:'<div class="stack" id="ps-root"></div>',onClose:()=>{subs.forEach(f=>f());subs=[];},
     onMount(el){
@@ -212,7 +217,7 @@ function abrirPasos(oid){
       });
       root.addEventListener('input',e=>{
         if(e.target.id==='ps-pot'){ctx.pot=e.target.value;pasosPotAviso(root,ctx);}
-        else if(e.target.id==='ps-sn')ctx.sn=e.target.value;
+        else if(e.target.id==='ps-sn'){ctx.sn=e.target.value;onuIdVivo(e.target);}
         else if(e.target.id==='ps-pu')ctx.pu=e.target.value;
       });
       draw();

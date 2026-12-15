@@ -704,7 +704,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       ${guia?'<details class="qsec" id="cf-tecnicos" style="margin-bottom:10px"><summary>Usuario, IP, nodo, equipo y caja (corregir a mano)</summary><div class="form" style="margin-top:10px">':''}
       <div class="grid2">${F('Tecnología','cf-tec',`<select id="cf-tec"><option value="">Sin definir</option>${Object.entries(TECNOS).map(([k,v])=>opt(k,v,k===c.tec)).join('')}</select>`)}${F('Usuario (PPPoE o similar)','cf-usuario',`<input id="cf-usuario" class="mono" autocomplete="off" value="${esc(c.usuario||'')}">`)}</div>
       <div class="grid2">${F('IP del cliente','cf-ip',`<input id="cf-ip" class="mono" inputmode="decimal" autocomplete="off" placeholder="192.168.100.4" value="${esc(c.ip||'')}">`,'Es el target de su cola en MikroTik. <span id="cf-ip-h"></span>')}${nodoFieldHTML(c,'cf')}</div>
-      ${F('Equipo (serie de ONU o MAC)','cf-equipo',`<input id="cf-equipo" class="mono" value="${esc(c.equipo||'')}">`)}
+      ${F('Equipo (serie de ONU o MAC)','cf-equipo',`<input id="cf-equipo" class="mono" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(c.equipo||'')}">`,'Es el código de la etiqueta del equipo: la serie (TPLG…) o la MAC. <b>No</b> el nombre ni el modelo. <div id="cf-equipo-st" aria-live="polite"></div>')}
       ${can('red')?`<div class="notice info" id="cf-nap-antena" hidden></div><div class="fgroup" id="cf-nap-box">${napFieldHTML(c)}</div>`:''}
       ${guia?'</div></details>':''}</fieldset>
     ${full?`<fieldset class="fgroup" style="border:0;padding:0;margin:0"><legend>Facturación</legend>
@@ -755,6 +755,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
     };
     if(tecIn)tecIn.addEventListener('change',tecSync);
     tecSync();
+    { const eqIn=$('#cf-equipo',el);if(eqIn)eqIn.addEventListener('input',()=>onuIdVivo(eqIn)); }   /* dice en el momento si el código está bien */
     bindMoney($('#cf-precio',el),$('#cf-precio-h',el));
     const cicSel=$('#cf-ciclo',el);if(old&&cicSel&&!cicSel.disabled){const calc=()=>{const n=$('#cf-ciclo-calc',el),r=cicloCambio(old,cicSel.value);n.hidden=!r;n.textContent=r?cicloCambioTxt(r):'';};cicSel.addEventListener('change',calc);}   /* al pasar de un ciclo al otro, calcula solo lo que corresponde ajustar */
     const scChk=$('#cf-sc',el);if(scChk){const sync=()=>{$('#cf-sc-box',el).hidden=!scChk.checked;const w=$('#cf-sc-warn',el);if(w)w.hidden=!scChk.checked;};scChk.addEventListener('change',sync);sync();}
@@ -840,6 +841,8 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       e.preventDefault();
       const g=read();if(g.invalid)return toast('Revisá las coordenadas','bad');
       const patch={ref:v('cf-ref'),lat:g.empty?null:g.lat,lng:g.empty?null:g.lng,tec:v('cf-tec')||null,usuario:v('cf-usuario'),ip:v('cf-ip'),nodo:v('cf-nodo'),equipo:v('cf-equipo')};
+      /* el equipo tiene que ser el código de la etiqueta (serie o MAC), no el nombre o el modelo; si no se tocó, queda como estaba */
+      if(patch.equipo&&patch.equipo!==String(old&&old.equipo||'').trim()){const k=onuIdCheck(patch.equipo);if(!k.ok){const dt=$('#cf-tecnicos',el);if(dt)dt.open=true;const n=$('#cf-equipo',el);if(n)n.focus();return toast('Equipo: '+k.msg,'bad');}patch.equipo=k.val;}
       /* una IP no puede estar en dos clientes: se frena al cambiarla o cargarla (si ya venía repetida de antes se informa en Clientes → IP repetida, y no impide guardar otros datos) */
       if(patch.ip&&(v('cf-estado')||(old&&old.estado)||'')!=='baja'){
         const nuevas=ipsDe({ip:patch.ip}).filter(t=>!old||!ipsDe(old).includes(t));
