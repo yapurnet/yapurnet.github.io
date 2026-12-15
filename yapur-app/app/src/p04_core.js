@@ -388,10 +388,14 @@ function cutLine(c){
   if(s.k==='suspendido')return {cls:'bad',txt:`Suspendido por falta de pago${c.corteMora?' desde el '+dmy(c.corteMora):''}. Debe ${fmtMoney(b.deuda)}.`};
   if(s.k==='cortar')return {cls:'bad',txt:`Hay que cortarlo (desde el ${dmy(s.desde)}). ${s.motivo}.`};
   if(s.k==='promesa')return {cls:'',txt:`Promesa de pago hasta el ${dmy(s.hasta)}. Si no paga, se suspende el ${dmy(s.desde)}.`};
-  if(s.k==='vencido')return {cls:'',txt:`Pasó el plazo (${dm(s.first.due)}). Se corta el ${dmy(s.corte)} si no paga.`};
-  if(s.k==='plazo')return {cls:'info',txt:`${monthLabel(s.first.per)}: paga del ${dm(s.first.desde)} al ${dm(s.first.due)}. Corte el ${dmy(s.corte)}.`};
+  const pt=parcialTxt(s.first);
+  if(s.k==='vencido')return {cls:pt?'warn':'',txt:`Pasó el plazo (${dm(s.first.due)}).${pt?' '+monthLabel(s.first.per)+': '+pt+'.':''} Se corta el ${dmy(s.corte)} si no paga.`};
+  if(s.k==='plazo')return {cls:pt?'warn':'info',txt:pt?`${monthLabel(s.first.per)}: ${pt}. Tiene hasta el ${dm(s.first.due)} para completarlo. Corte el ${dmy(s.corte)}.`:`${monthLabel(s.first.per)}: paga del ${dm(s.first.desde)} al ${dm(s.first.due)}. Corte el ${dmy(s.corte)}.`};
   return null;
 }
+/* un mes pagado en parte (p = renglón de billing().periods): «pagó $17.000 de $18.000: falta $1.000» */
+const parcialTxt=p=>p&&p.paid>0&&p.rest>0?`pagó ${fmtMoney(p.paid)} de ${fmtMoney(p.price)}: falta ${fmtMoney(p.rest)}`:'';
+const mesCorto=ym=>monthLabel(ym).replace(/ de \d{4}$/,'').toLowerCase();
 const billChip=c=>{const d=deudaAntChip(c),b=billChip0(c);return (d?b.replace('>Al día<','>Mes al día<'):b)+d;};
 function billChip0(c){
   if(!(can('cobrar')||can('caja')))return '';
@@ -401,8 +405,8 @@ function billChip0(c){
   if(b.price<=0)return '<span class="chip warn">Sin precio</span>';
   if(s.k==='cortar')return `<span class="chip bad">A cortar · ${fmtMoney(b.deuda)}</span>`;
   if(s.k==='promesa')return `<span class="chip warn">Promesa hasta ${dm(s.hasta)}</span>`;
-  if(b.vencidos>0)return `<span class="chip bad">Debe ${b.vencidos} ${b.vencidos===1?'mes':'meses'} · ${fmtMoney(b.deuda)}</span>`;
-  if(s.k==='plazo')return '<span class="chip info">Mes a vencer</span>';
+  if(b.vencidos>0){const f=b.periods.find(p=>p.rest>0);return f&&b.vencidos===1&&f.paid>0?`<span class="chip bad">Falta ${fmtMoney(b.deuda)} de ${mesCorto(f.per)}</span>`:`<span class="chip bad">Debe ${b.vencidos} ${b.vencidos===1?'mes':'meses'} · ${fmtMoney(b.deuda)}</span>`;}
+  if(s.k==='plazo')return s.first&&s.first.paid>0&&s.first.rest>0?`<span class="chip warn">Falta ${fmtMoney(s.first.rest)} de ${mesCorto(s.first.per)}</span>`:'<span class="chip info">Mes a vencer</span>';
   return '<span class="chip ok">Al día</span>';
 }
 
