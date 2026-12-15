@@ -212,6 +212,60 @@ async function senalLeerAhora(id,box,{btn,st,q}){
   }catch(err){msg(err.message,true);return null;}
   finally{btn.disabled=false;}
 }
+/* ----- atajo en la caja: «Leer potencia de la caja» pide a la OLT la potencia de todas las ONU de la caja de una vez y las muestra en una lista, por puerto ----- */
+const SENAL_FALLO_CORTO={'no-esta':'No está en la OLT','ambigua':'Serie ambigua','sin-potencia':'Sin señal: apagada o sin fibra','olt':'La OLT no contestó'};
+async function senalLeerCaja(napId){
+  const p=redGet(napId);if(!p)return;
+  const cl=napClients(napId).filter(clientVisible).sort((a,b)=>((parseInt(a.napPuerto,10)||999)-(parseInt(b.napPuerto,10)||999))||String(a.nombre).localeCompare(String(b.nombre))).slice(0,16);   /* el servidor atiende hasta 20 pedidos a la vez */
+  if(!cl.length){toast('Esta caja no tiene clientes','bad');return;}
+  const filas=cl.map(c=>({c,est:'esp',txt:'En espera',cls:'quiet',desde:0}));
+  let vivo=true,corriendo=false,umbral=null;
+  const dormir=ms=>new Promise(r=>setTimeout(r,ms));
+  openModal({title:'Potencia de la caja',html:`<div class="stack"><div><b style="overflow-wrap:anywhere">${esc(p.nombre)}</b> · ${cl.length} ${cl.length===1?'cliente':'clientes'}</div>
+    <div class="list" id="sc-l"></div><p class="small muted" id="sc-r" aria-live="polite"></p>
+    <div class="actions"><button class="btn" type="button" id="sc-de" disabled>Leer de nuevo</button></div></div>`,
+    onClose:()=>{vivo=false;setTimeout(()=>{if(redGet(napId))openRed(napId);},0);},
+    onMount(el){
+      const lista=$('#sc-l',el),res=$('#sc-r',el),de=$('#sc-de',el);
+      const dibuja=()=>{lista.innerHTML=filas.map(f=>`<div class="item" data-sc="${esc(f.c.id)}"><div><div class="t">${f.c.napPuerto?'Puerto '+esc(f.c.napPuerto)+' · ':''}${esc(f.c.nombre)}</div></div><div class="side"><span class="chip ${f.cls}">${esc(f.txt)}</span></div></div>`).join('');};
+      const fin=(f,txt,cls)=>{f.est='fin';f.txt=txt;f.cls=cls;};
+      const leer=async()=>{
+        if(corriendo)return;corriendo=true;de.disabled=true;res.textContent='Pidiendo la lectura…';
+        filas.forEach(f=>{f.est='pide';f.txt='Pidiendo…';f.cls='quiet';f.rx=null;});dibuja();
+        let lector=null;
+        for(const f of filas){   /* 1) se piden todas */
+          if(!vivo)return;
+          try{const r=await NET.api('POST','/api/olt/leer-ahora',{cid:f.c.id});f.desde=r.desde;f.est='lee';f.txt='Leyendo…';lector=r.lector||lector;}
+          catch(err){fin(f,/ONU vinculada/.test(String(err.message||''))?'Sin la MAC de la ONU en la ficha':'No se pudo pedir','bad');}
+          dibuja();
+        }
+        if(lector&&lector.en_linea===false){
+          filas.filter(f=>f.est==='lee').forEach(f=>fin(f,'Lector desconectado','bad'));dibuja();
+          res.textContent='El lector de la OLT no está conectado'+(lector.hace!=null?' (última consulta hace '+senalSeg(lector.hace)+')':'')+'. Avisale a la oficina.';
+          corriendo=false;de.disabled=false;return;
+        }
+        const t0=Date.now(),tope=Math.min(150,45+8*filas.length)*1000;
+        while(vivo&&filas.some(f=>f.est==='lee')&&Date.now()-t0<tope){   /* 2) se esperan las lecturas, una por una */
+          await dormir(2000);if(!vivo)return;
+          res.textContent='Leyendo… '+Math.round((Date.now()-t0)/1000)+' s';
+          for(const f of filas.filter(x=>x.est==='lee')){
+            if(!vivo)return;
+            let n;try{n=await NET.api('GET','/api/olt/cliente/'+encodeURIComponent(f.c.id));}catch(err){continue;}
+            if(n.umbral!=null)umbral=n.umbral;
+            if(n.fallo&&n.fallo.ts>=f.desde)fin(f,SENAL_FALLO_CORTO[n.fallo.motivo]||SENAL_FALLO_CORTO['sin-potencia'],'bad');
+            else if(n.ts>=f.desde&&n.rx!=null&&!n.manual){f.rx=n.rx;const u=n.umbral!=null?n.umbral:umbral;fin(f,n.rx+' dBm',u==null?'':n.rx<u?'bad':n.rx<u+3?'warn':'ok');}
+          }
+          dibuja();
+        }
+        filas.filter(f=>f.est==='lee').forEach(f=>fin(f,'No llegó la lectura','bad'));dibuja();
+        const ok=filas.filter(f=>f.rx!=null),mala=filas.filter(f=>f.cls==='bad'&&f.rx!=null);
+        res.textContent=ok.length+' de '+filas.length+(filas.length===1?' leída':' leídas')+(mala.length?' · '+mala.length+' con mala señal':'')+'.';
+        SENAL.t=0;corriendo=false;de.disabled=false;
+      };
+      de.addEventListener('click',leer);
+      dibuja();leer();
+    }});
+}
 /* ----- el técnico en el cliente: ver la última potencia de su ONU y cargar la que midió (EMS o medidor) ----- */
 async function openSenalCliente(id){
   const c=S.clientes.get(id);if(!c)return;

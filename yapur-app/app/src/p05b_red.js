@@ -289,7 +289,7 @@ function openRed(id){
   const iluminadaChip=nap?` <span class="chip ${p.iluminada?'ok':'quiet'}">${p.iluminada?'Iluminada':'Sin empalmar'}</span>`:'';
   const html=`
     <div class="head-row"><div><span class="chip ${nap?'accent':hasSalidas?'quiet':'info'}">${esc(RED_TIPO[p.tipo]||p.tipo)}</span>${usoChip}${iluminadaChip}</div>
-      <div class="actions start">${can('red')?'<button class="btn small" type="button" data-act="editar">Editar</button>':''}${can('red')&&nap?`<button class="btn small ghost" type="button" data-act="iluminada">${p.iluminada?'Marcar sin empalmar':'Marcar iluminada'}</button>`:''}${can('red')&&p.tipo!=='olt'?'<button class="btn small ghost" type="button" data-act="clonar">Clonar con todo lo que cuelga</button>':''}</div></div>
+      <div class="actions start">${can('red')?'<button class="btn small" type="button" data-act="editar">Editar</button>':''}${can('red')&&nap?`<button class="btn small ghost" type="button" data-act="iluminada">${p.iluminada?'Marcar sin empalmar':'Marcar iluminada'}</button>`:''}${nap&&vis.length&&(can('ubicacion')||can('red'))?'<button class="btn small" type="button" data-act="potencia">Leer potencia de la caja</button>':''}${can('red')&&p.tipo!=='olt'?'<button class="btn small ghost" type="button" data-act="clonar">Clonar con todo lo que cuelga</button>':''}</div></div>
     <h2 style="overflow-wrap:anywhere">${esc(p.nombre)}</h2>
     <dl class="kv">${kv('Referencia',esc(p.ref))}${kv('Fibra',esc(p.fibra))}${split&&cant?kv('Relación','1x'+cant):''}${olt&&cant?kv('Puertos',String(cant)):''}${kv('Sale de',par?`<button class="btn small ghost" type="button" data-red="${esc(par.id)}">${esc(par.nombre)}</button>`:'')}${kv('Llega por',llega.map(x=>`<button class="btn small ghost" type="button" data-red="${esc(x.e.id)}">${esc(x.e.nombre)} · ${x.e.tipo==='splitter'||x.e.tipo==='olt'?'salida':'pelo'} ${x.n}${x.pon?' · PON '+x.pon:''}</button>`).join(' '))}${kv('Puertos sin usar',esc(libres))}${kv('Notas',esc(p.notas))}</dl>
     ${p.tipo==='empalme'?empalmeFichaHTML(p):hasSalidas?salidasFichaHTML(p):''}
@@ -314,6 +314,7 @@ function openRed(id){
       else if(a.dataset.act==='ubicacion')openRedGeo(p.id);
       else if(a.dataset.act==='clonar')openRedClonar(p.id);
       else if(a.dataset.act==='iluminada')toggleIluminada(p.id);
+      else if(a.dataset.act==='potencia')senalLeerCaja(p.id);
     });
   }});
 }
