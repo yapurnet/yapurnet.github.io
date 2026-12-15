@@ -43,12 +43,15 @@ function saldosDeRecibo(ps){
   }
   return out.sort((a,b)=>a.per.localeCompare(b.per));
 }
-/* los renglones de «saldo pendiente» del recibo: uno por mes (y servicio); si son más de dos, uno solo con el total, para que el recibo siga entrando en media hoja */
+/* los renglones de «saldo pendiente» del recibo: uno por mes (y servicio); si son más de dos, uno solo con el total, para que la nota no crezca */
 function saldoLineas(sd){
   if(!sd||!sd.length)return [];
   if(sd.length>2)return [{t:'Saldo pendiente: '+fmtMoney(sd.reduce((t,x)=>t+x.falta,0)),s:sd.length+' mensualidades con saldo: '+sd.map(x=>mesCorto(x.per)+' '+fmtMoney(x.falta)).join(' · ')}];
   return sd.map(x=>({t:'Saldo pendiente'+(x.svc?' · '+x.svc:'')+': '+fmtMoney(x.falta),s:monthLabel(x.per)+': precio del mes '+fmtMoney(x.precio)+' · pagado hasta hoy '+fmtMoney(x.pagado)}));
 }
+/* el saldo NO va dentro del recibo (el recibo queda como el papel): se muestra suelto debajo, y se suma al texto y al epígrafe de WhatsApp */
+function saldoNota(d){return saldoLineas(d.saldos).map(x=>x.t+' ('+x.s+')').join('\n');}
+function saldoCorto(d){const sd=d.saldos||[];return sd.length?'Saldo pendiente'+(sd.length===1?' de '+mesCorto(sd[0].per):'')+': '+fmtMoney(sd.reduce((t,x)=>t+x.falta,0)):'';}
 function receiptData(recibo){
   const ps0=paymentsOfReceipt(recibo);if(!ps0.length)return null;
   /* un recibo de una cuenta con varios servicios lleva los datos de la cuenta principal y el nombre de cada servicio en su renglón */
@@ -96,13 +99,12 @@ function receiptText(recibo){
   L.push('');
   d.lineas.forEach(l=>L.push(l.desc+(l.cant>1?'  x'+l.cant:'')+'  '+fmtMoney(l.unit*l.cant)));
   L.push('','IMPORTE TOTAL: '+fmtMoney(d.total));
-  saldoLineas(d.saldos).forEach(x=>L.push('',x.t.toUpperCase(),x.s));
   if(e.alias.length)L.push('',...e.alias.map(a=>'Alias: '+a));
   if(d.anulado)L.push('','*** RECIBO ANULADO ***');
   return L.join('\n');
 }
 /* el recibo como en el papel: encabezado, datos del cliente, tabla y total */
-const RC_CSS='.rc{background:#fff;color:#111;border:1px solid #222;font:13px/1.45 system-ui,sans-serif;max-width:640px;margin:0 auto;position:relative}.rc *{box-sizing:border-box}.rc .h{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:10px 12px;border-bottom:1px solid #222}.rc .h b{font-size:15px}.rc .tt{text-align:center;font-weight:700;letter-spacing:.04em}.rc .nv{font-size:11px;text-align:right}.rc .b{padding:8px 12px;border-bottom:1px solid #222;overflow-wrap:anywhere}.rc .b div{margin:1px 0}.rc table{width:100%;table-layout:fixed;border-collapse:collapse}.rc .w1{width:12%}.rc .w2{width:20%}.rc .w3{width:19%}.rc th,.rc td{padding:5px 8px;border-bottom:1px solid #ccc;text-align:left;vertical-align:top}.rc th{background:#eee;font-size:11px;text-transform:uppercase}.rc .r{text-align:right;white-space:nowrap}.rc .tot{display:flex;justify-content:flex-end;gap:14px;padding:8px 12px;font-size:15px;font-weight:700;border-bottom:1px solid #222}.rc .al{padding:8px 12px;font-size:12px}.rc .an{position:absolute;inset:40% 0 auto;text-align:center;font-size:34px;font-weight:800;color:#c00;transform:rotate(-12deg);opacity:.55;pointer-events:none}@media (max-width:520px){.rc{font-size:12.5px}.rc .h{display:block}.rc .tt,.rc .nv{text-align:left;margin-top:4px}.rc .cp{display:none}.rc .w1{width:13%}.rc .w2,.rc .w3{width:27%}.rc th,.rc td{padding:5px 5px}}'+'.rc .sd{padding:5px 12px;border-top:1px solid #ccc;font-size:10.5px;line-height:1.35;color:#777}.rc .sd b{font-size:11.5px;font-weight:600;color:#444}';
+const RC_CSS='.rc{background:#fff;color:#111;border:1px solid #222;font:13px/1.45 system-ui,sans-serif;max-width:640px;margin:0 auto;position:relative}.rc *{box-sizing:border-box}.rc .h{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:10px 12px;border-bottom:1px solid #222}.rc .h b{font-size:15px}.rc .tt{text-align:center;font-weight:700;letter-spacing:.04em}.rc .nv{font-size:11px;text-align:right}.rc .b{padding:8px 12px;border-bottom:1px solid #222;overflow-wrap:anywhere}.rc .b div{margin:1px 0}.rc table{width:100%;table-layout:fixed;border-collapse:collapse}.rc .w1{width:12%}.rc .w2{width:20%}.rc .w3{width:19%}.rc th,.rc td{padding:5px 8px;border-bottom:1px solid #ccc;text-align:left;vertical-align:top}.rc th{background:#eee;font-size:11px;text-transform:uppercase}.rc .r{text-align:right;white-space:nowrap}.rc .tot{display:flex;justify-content:flex-end;gap:14px;padding:8px 12px;font-size:15px;font-weight:700;border-bottom:1px solid #222}.rc .al{padding:8px 12px;font-size:12px}.rc .an{position:absolute;inset:40% 0 auto;text-align:center;font-size:34px;font-weight:800;color:#c00;transform:rotate(-12deg);opacity:.55;pointer-events:none}@media (max-width:520px){.rc{font-size:12.5px}.rc .h{display:block}.rc .tt,.rc .nv{text-align:left;margin-top:4px}.rc .cp{display:none}.rc .w1{width:13%}.rc .w2,.rc .w3{width:27%}.rc th,.rc td{padding:5px 5px}}';
 function receiptHTML(d){
   const e=d.emisor,c=d.cliente;
   return `<style>${RC_CSS}</style><div class="rc">
@@ -116,7 +118,6 @@ function receiptHTML(d){
     <table><thead><tr><th>Producto / Servicio</th><th class="r w1">Cant.</th><th class="cp w2">Condición de pago</th><th class="r w3">Precio unit.</th><th class="r w3">Subtotal</th></tr></thead><tbody>
       ${d.lineas.map(l=>`<tr><td>${esc(l.desc)}</td><td class="r">${l.cant}</td><td class="cp">${esc(l.cond)}</td><td class="r">${esc(fmtMoney(l.unit))}</td><td class="r">${esc(fmtMoney(l.unit*l.cant))}</td></tr>`).join('')}</tbody></table>
     <div class="tot"><span>Importe total:</span><span>${esc(fmtMoney(d.total))}</span></div>
-    ${saldoLineas(d.saldos).map(x=>`<div class="sd" data-saldo><b>${esc(x.t)}</b><br>${esc(x.s)}</div>`).join('')}
     ${e.alias.length?`<div class="al">${e.alias.map(a=>`<div>Alias: ${esc(a)}</div>`).join('')}</div>`:''}
     ${d.anulado?'<div class="an">ANULADO</div>':''}</div>`;
 }
@@ -137,7 +138,7 @@ function receiptCanvas(d){
       }));
       if(cur.length)out.push(cur);return out;
     };
-    const text=(lines,x0,y0,s,lh,col)=>{if(paint)lines.forEach((ln,i)=>ln.forEach(([t,b,px])=>{font(s,b);x.textBaseline='middle';x.textAlign='left';x.fillStyle=col||'#111';x.fillText(t,x0+px,y0+i*lh+lh/2);}));return lines.length*lh;};
+    const text=(lines,x0,y0,s,lh)=>{if(paint)lines.forEach((ln,i)=>ln.forEach(([t,b,px])=>{font(s,b);x.textBaseline='middle';x.textAlign='left';x.fillStyle='#111';x.fillText(t,x0+px,y0+i*lh+lh/2);}));return lines.length*lh;};
     const rule=(yy,col)=>{if(paint){x.fillStyle=col||LN;x.fillRect(0,yy,W,1);}};
     const P=10;
     /* encabezado: emisor | RECIBO | original, no válido como factura */
@@ -177,7 +178,6 @@ function receiptCanvas(d){
     /* total */
     if(paint){x.fillStyle='#111';x.textBaseline='middle';x.textAlign='right';font(17,true);x.fillText(fmtMoney(d.total),W-P-4,y+19);const tw=x.measureText(fmtMoney(d.total)).width;font(15,true);x.fillText('Importe total:',W-P-4-tw-14,y+19);}
     y+=38;rule(y);y+=1;
-    if(d.saldos&&d.saldos.length){y+=5;saldoLineas(d.saldos).forEach(sd=>{y+=text(wrap([[sd.t,true]],W-P*2,11.5),P,y,11.5,16,'#444');y+=text(wrap([[sd.s,false]],W-P*2,10.5),P,y,10.5,14,'#777')+3;});y+=2;rule(y,'#ccc');y+=1;}
     if(e.alias.length){y+=7;e.alias.forEach(a=>{y+=text(wrap([['Alias: '+a,false]],W-P*2,12),P,y,12,16);});y+=7;}
     if(paint&&d.anulado){x.save();x.translate(W/2,y/2);x.rotate(-0.21);x.globalAlpha=.55;x.fillStyle='#c00';x.textAlign='center';x.textBaseline='middle';font(56,true);x.fillText('ANULADO',0,0);x.restore();}
     return y;
@@ -217,7 +217,7 @@ document.addEventListener('click',e=>{
   e.preventDefault();abrirWhatsAppWeb(a.href);
 });
 function mandarReciboWA(ev,d,tel,href){
-  const nombre='Recibo-'+(d.anulado?'ANULADO-':'')+String(d.nro).replace(/[^A-Za-z0-9_-]/g,'')+'.png',cap=(d.anulado?'RECIBO ANULADO (sin validez) ':'Recibo ')+d.nro+' · '+(d.cliente.nombre||'')+' · '+fmtMoney(d.total);   /* el texto que acompaña la imagen dice a nombre de quién es: el abonado */
+  const nombre='Recibo-'+(d.anulado?'ANULADO-':'')+String(d.nro).replace(/[^A-Za-z0-9_-]/g,'')+'.png',cap=(d.anulado?'RECIBO ANULADO (sin validez) ':'Recibo ')+d.nro+' · '+(d.cliente.nombre||'')+' · '+fmtMoney(d.total)+(saldoCorto(d)?' · '+saldoCorto(d):'');   /* el texto que acompaña la imagen dice a nombre de quién es: el abonado */
   mandarImagenWA(ev,tel,href,nombre,cap,()=>receiptCanvas(d));
 }
 /* manda una imagen (recibo o factura) por WhatsApp según dónde esté la app; hacerCanvas devuelve el canvas o una promesa de él.
@@ -268,10 +268,11 @@ function printReceipt(d){
 }
 function openReceipt(recibo){
   const d=receiptData(recibo);if(!d)return toast('No se encontró el recibo','bad');
-  const txt=receiptText(recibo),ps=paymentsOfReceipt(recibo),c0=S.clientes.get(ps[0].c),gm=c0&&new Set(ps.map(x=>x.c)).size>1?cuentaMiembros(c0):[],c=gm.length?(gm.find(x=>x.tel)||gm[0]):c0,pc=ps.find(x=>x.comp);   /* recibo de una cuenta: el WhatsApp de la principal, o el de algún servicio */
+  const txt=receiptText(recibo)+(saldoNota(d)?'\n\n'+saldoNota(d):''),ps=paymentsOfReceipt(recibo),c0=S.clientes.get(ps[0].c),gm=c0&&new Set(ps.map(x=>x.c)).size>1?cuentaMiembros(c0):[],c=gm.length?(gm.find(x=>x.tel)||gm[0]):c0,pc=ps.find(x=>x.comp);   /* recibo de una cuenta: el WhatsApp de la principal, o el de algún servicio */
   const w=(ps.find(x=>x.wa)||{}).wa||null,oficina=can('cobrar')||can('caja'),solo=soloCampo();
   const sale=solo&&S.ajustes.waActivo&&!waFalla(w);   /* al técnico le sale solo: no tiene que mandarlo él (el cliente lo recibiría dos veces) */
   openModal({title:'Recibo '+recibo,html:`${receiptHTML(d)}
+    ${saldoLineas(d.saldos).map(x=>`<div class="hint" data-saldo style="margin-top:10px"><b>${esc(x.t)}</b> · ${esc(x.s)}</div>`).join('')}
     ${sale&&!d.anulado?'<div class="notice ok" style="margin-top:12px">El recibo le llega solo al cliente por WhatsApp.</div>':''}
     ${oficina||solo?waEstadoHTML(w):''}
     ${arcaReciboHTML(ps)}
@@ -466,7 +467,7 @@ function openCobro(clientId,con1,pre){
         // El recibo se muestra con los datos recién escritos aunque la suscripción tarde en llegar.
         ids.forEach(k=>{S.pagos.set(k,Object.assign({},items[k],{id:k,_doc:doc}));});rebuildDerived();dataChanged('pagos');
         const sdo=saldosDeRecibo(paymentsOfReceipt(recibo));
-        if(sdo.length)toast('Queda un saldo de '+fmtMoney(sdo.reduce((t,x)=>t+x.falta,0))+' de '+(sdo.length===1?mesCorto(sdo[0].per):'la mensualidad')+': figura en el recibo','',5200);
+        if(sdo.length)toast('Queda un saldo de '+fmtMoney(sdo.reduce((t,x)=>t+x.falta,0))+' de '+(sdo.length===1?mesCorto(sdo[0].per):'la mensualidad')+'. Figura debajo del recibo','',5200);
         openReceipt(recibo);
         const c2=S.clientes.get(c.id);if(!campo&&c2)await reconectarAlPagar(c2);
       }catch(err){dbError(err);go.disabled=false;}
