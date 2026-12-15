@@ -411,6 +411,7 @@ function guardRed(u, p, old, items) {
     }
     if ('puertos' in nw && nw.puertos !== null && !(Number.isInteger(nw.puertos) && nw.puertos >= 1 && nw.puertos <= 288)) return 'Los puertos tienen que ser un número entre 1 y 288.';
     if ('padre' in nw && nw.padre !== null && (typeof nw.padre !== 'string' || !ID_RE.test(nw.padre) || nw.padre === id)) return 'El punto del que sale no es válido.';
+    if ('padre' in nw && u.role !== 'admin' && prev && prev.tipo === 'nap' && prev.padre && nw.padre !== prev.padre) return 'Solo el administrador puede pasar una caja a otro splitter.';
     for (const k of ['ref', 'notas']) if (k in nw && nw[k] !== null && (typeof nw[k] !== 'string' || nw[k].length > 500)) return 'El texto es demasiado largo.';
     if (EMP_KEYS.some(k => k in nw)) {
       if (tipo !== 'empalme') return 'Los datos de pelos y PON son solo de las botellas de empalme.';

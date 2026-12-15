@@ -3825,7 +3825,7 @@ function openRed(id){
   const iluminadaChip=nap?` <span class="chip ${p.iluminada?'ok':'quiet'}">${p.iluminada?'Iluminada':'Sin empalmar'}</span>`:'';
   const html=`
     <div class="head-row"><div><span class="chip ${nap?'accent':hasSalidas?'quiet':'info'}">${esc(RED_TIPO[p.tipo]||p.tipo)}</span>${usoChip}${iluminadaChip}</div>
-      <div class="actions start">${can('red')?'<button class="btn small" type="button" data-act="editar">Editar</button>':''}${can('red')&&nap?`<button class="btn small ghost" type="button" data-act="iluminada">${p.iluminada?'Marcar sin empalmar':'Marcar iluminada'}</button>`:''}${nap&&vis.length&&(can('ubicacion')||can('red'))?'<button class="btn small" type="button" data-act="potencia">Leer potencia de la caja</button>':''}${can('red')&&p.tipo!=='olt'?'<button class="btn small ghost" type="button" data-act="clonar">Clonar con todo lo que cuelga</button>':''}</div></div>
+      <div class="actions start">${can('red')?'<button class="btn small" type="button" data-act="editar">Editar</button>':''}${isAdmin()&&nap?'<button class="btn small ghost" type="button" data-act="mover">Mover caja</button>':''}${can('red')&&nap?`<button class="btn small ghost" type="button" data-act="iluminada">${p.iluminada?'Marcar sin empalmar':'Marcar iluminada'}</button>`:''}${nap&&vis.length&&(can('ubicacion')||can('red'))?'<button class="btn small" type="button" data-act="potencia">Leer potencia de la caja</button>':''}${can('red')&&p.tipo!=='olt'?'<button class="btn small ghost" type="button" data-act="clonar">Clonar con todo lo que cuelga</button>':''}</div></div>
     <h2 style="overflow-wrap:anywhere">${esc(p.nombre)}</h2>
     <dl class="kv">${kv('Referencia',esc(p.ref))}${kv('Fibra',esc(p.fibra))}${split&&cant?kv('Relación','1x'+cant):''}${olt&&cant?kv('Puertos',String(cant)):''}${kv('Sale de',par?`<button class="btn small ghost" type="button" data-red="${esc(par.id)}">${esc(par.nombre)}</button>`:'')}${kv('Llega por',llega.map(x=>`<button class="btn small ghost" type="button" data-red="${esc(x.e.id)}">${esc(x.e.nombre)} · ${x.e.tipo==='splitter'||x.e.tipo==='olt'?'salida':'pelo'} ${x.n}${x.pon?' · PON '+x.pon:''}</button>`).join(' '))}${kv('Puertos sin usar',esc(libres))}${kv('Notas',esc(p.notas))}</dl>
     ${p.tipo==='empalme'?empalmeFichaHTML(p):hasSalidas?salidasFichaHTML(p):''}
@@ -3851,6 +3851,7 @@ function openRed(id){
       else if(a.dataset.act==='clonar')openRedClonar(p.id);
       else if(a.dataset.act==='iluminada')toggleIluminada(p.id);
       else if(a.dataset.act==='potencia')senalLeerCaja(p.id);
+      else if(a.dataset.act==='mover')openRedMover(p.id);
     });
   }});
 }
@@ -4206,6 +4207,84 @@ function openRedGeo(id){
     });
   }});
 }
+/* ----- mover cajas a otro splitter (solo el administrador) -----
+   La caja cambia de «Sale de» y, si su nombre lleva el número de su splitter («Caja 1/4 pon 42 Primaria» sale del «Splitter 1/4 pon 42»), se renombra con el del
+   destino. Si el splitter de origen tenía anotada la salida que lleva a la caja, esa nota pasa a la salida que se elija en el destino. Los clientes se quedan en la caja.
+   Se pueden pasar juntas la primaria y la secundaria (u otras cajas del mismo splitter) en una sola escritura. */
+const redSufijo=p=>{const m=p&&/\bSplitter\s+(.+)$/i.exec(String(p.nombre||''));return m?m[1].trim():'';};
+const redNombreMovido=(caja,viejo,nuevo)=>{const a=redSufijo(viejo),b=redSufijo(nuevo);return a&&b&&a!==b&&String(caja.nombre).includes(a)?String(caja.nombre).replace(a,b).slice(0,60):caja.nombre;};
+function openRedMover(id){
+  const p=redGet(id);if(!p||p.tipo!=='nap')return;
+  if(!isAdmin())return toast('Solo el administrador puede mover cajas','bad');
+  const viejo=p.padre?redGet(p.padre):null;
+  const hermanas=p.padre?redKids(p.padre).filter(k=>k.tipo==='nap'&&k.id!==p.id).sort(redCmp):[];
+  const gemela=t=>String(t).replace(/Primaria|Secundaria/,m=>m==='Primaria'?'Secundaria':'Primaria');
+  const todas=[p,...hermanas],sel=new Set([p.id]);
+  hermanas.forEach(k=>{if(gemela(p.nombre)!==p.nombre&&k.nombre===gemela(p.nombre))sel.add(k.id);});   /* la primaria y la secundaria van juntas */
+  const destinos=redList().filter(x=>(x.tipo==='splitter'||x.tipo==='empalme'||x.tipo==='olt')&&x.id!==p.padre).sort(redTipoCmp);
+  /* la salida del splitter (o puerto de la OLT) de origen que hoy dice llevar a la caja */
+  const enlaceViejo=k=>{if(!viejo||!(viejo.tipo==='splitter'||viejo.tipo==='olt'))return null;const n=Object.keys(viejo.salidas||{}).find(m=>{const x=salidaEntry(viejo,m);return x&&x.a===k.id&&salidaEst(viejo,m)!=='libre';});return n?{n:Number(n),x:salidaEntry(viejo,n)}:null;};
+  let dest='',ren=true;const pick=new Map();
+  const html=`<div class="stack"><p>Pasá <b>${esc(p.nombre)}</b> a otro splitter. Los clientes se quedan en la caja.</p>
+    ${viejo?`<div class="small muted">Hoy sale de <b>${esc(viejo.nombre)}</b>.</div>`:''}
+    <div class="field"><label for="mv-dest">Pasarla a *</label><select id="mv-dest"><option value="">Elegí a dónde sale…</option>${destinos.map(x=>opt(x.id,x.nombre+' · '+(RED_TIPO[x.tipo]||x.tipo))).join('')}</select></div>
+    <div id="mv-filas" class="stack"></div>
+    <label class="per"><input id="mv-ren" type="checkbox" checked><span class="grow">Cambiar también el número en el nombre<br><span class="small muted">Si dice «Caja 1/4…» y el destino es el 2/4, pasa a «Caja 2/4…».</span></span></label>
+    <div class="hint" id="mv-aviso" role="status"></div>
+    <div class="actions"><button class="btn ghost" type="button" id="mv-cancel">Cancelar</button><button class="btn primary" type="button" id="mv-ok" disabled>Mover</button></div></div>`;
+  openModal({title:'Mover caja',html,onMount(el){
+    const filas=$('#mv-filas',el),ok=$('#mv-ok',el),aviso=$('#mv-aviso',el);
+    const elegidas=()=>todas.filter(k=>sel.has(k.id));
+    const nuevoNombre=k=>ren&&dest?redNombreMovido(k,viejo,redGet(dest)):k.nombre;
+    const libreEn=(d,n,k)=>{const x=salidaEntry(d,n);return salidaEst(d,n)==='libre'||(x&&x.a===k.id);};
+    const predeterminar=()=>{
+      pick.clear();const d=dest?redGet(dest):null;if(!d||!redCantidad(d))return;
+      const usados=new Set();
+      elegidas().forEach(k=>{const ev=enlaceViejo(k);if(ev&&ev.n<=redCantidad(d)&&libreEn(d,ev.n,k)&&!usados.has(ev.n)){pick.set(k.id,String(ev.n));usados.add(ev.n);}});
+    };
+    const dibuja=()=>{
+      const d=dest?redGet(dest):null,cant=d?redCantidad(d):0,lab=d&&d.tipo==='olt'?'Puerto':'Salida';
+      filas.innerHTML=todas.map(k=>{
+        const nn=nuevoNombre(k),on=sel.has(k.id);
+        return `<div class="stack" data-mvfila="${esc(k.id)}" style="gap:6px"><label class="per"><input type="checkbox" data-mv="${esc(k.id)}"${on?' checked':''}${k.id===p.id?' disabled':''}><span class="grow"><b>${esc(k.nombre)}</b>${on&&nn!==k.nombre?`<br><span class="small">pasa a <b>${esc(nn)}</b></span>`:''}</span></label>
+          ${on&&cant?`<select data-mvs="${esc(k.id)}" aria-label="${lab} de ${esc(d.nombre)} por la que sale ${esc(k.nombre)}"><option value="">No indicar ${lab==='Puerto'?'el puerto':'la salida'}</option>${Array.from({length:cant},(_,i)=>i+1).map(n=>{const x=salidaEntry(d,n),oc=!libreEn(d,n,k);return `<option value="${n}"${oc?' disabled':''}${pick.get(k.id)===String(n)?' selected':''}>${lab} ${n}${oc?' · ocupada'+(x&&x.a&&redHas(x.a)?' por '+esc(redName(x.a)):''):''}</option>`;}).join('')}</select>`:''}</div>`;
+      }).join('');
+      const n=elegidas().length;
+      ok.disabled=!dest;ok.textContent=n===1?'Mover la caja':'Mover '+n+' cajas';
+      const choca=d?elegidas().filter(k=>{const nn=norm(nuevoNombre(k));return redKids(dest).some(h=>h.tipo==='nap'&&norm(h.nombre)===nn&&!sel.has(h.id));}):[];
+      aviso.textContent=choca.length?'Ojo: en el destino ya hay '+(choca.length===1?'una caja que se llama':'cajas que se llaman')+' igual que '+choca.map(k=>'«'+nuevoNombre(k)+'»').join(', ')+'. Podés seguir, pero van a quedar repetidas hasta que cambies una.':'';
+    };
+    $('#mv-dest',el).addEventListener('change',e=>{dest=e.target.value;predeterminar();dibuja();});
+    $('#mv-ren',el).addEventListener('change',e=>{ren=e.target.checked;dibuja();});
+    filas.addEventListener('change',e=>{
+      const c=e.target.closest('[data-mv]'),s=e.target.closest('[data-mvs]');
+      if(c){if(c.checked)sel.add(c.dataset.mv);else{sel.delete(c.dataset.mv);pick.delete(c.dataset.mv);}dibuja();}
+      else if(s){pick.set(s.dataset.mvs,s.value);}
+    });
+    $('#mv-cancel',el).addEventListener('click',()=>openRed(id));
+    ok.addEventListener('click',async()=>{
+      const d=dest?redGet(dest):null;if(!d)return toast('Elegí a dónde pasa la caja','bad');
+      const mov=elegidas(),usadas=new Set();
+      for(const k of mov){const n=pick.get(k.id);if(n){if(usadas.has(n))return toast('Dos cajas no pueden salir por la misma salida','bad');usadas.add(n);}}
+      const items={},nuevas={},viejas={},ahora=Date.now();
+      mov.forEach(k=>{
+        items[k.id]={padre:d.id,mod:ahora};
+        const nn=nuevoNombre(k);if(nn!==k.nombre)items[k.id].nombre=nn;
+        const ev=enlaceViejo(k);if(ev)viejas[ev.n]=null;
+        const n=pick.get(k.id);if(n)nuevas[n]={e:'conectado',a:k.id,n:(ev&&ev.x.n)||''};
+      });
+      if(viejo&&Object.keys(viejas).length)items[viejo.id]={salidas:viejas,mod:ahora};
+      if(Object.keys(nuevas).length)items[d.id]={salidas:nuevas,mod:ahora};
+      ok.disabled=true;
+      try{
+        await putMany('red','puntos',items);
+        await esperarRed(p.id,q=>q.padre===d.id);
+        toast(mov.length===1?'Caja pasada a «'+d.nombre+'»':mov.length+' cajas pasadas a «'+d.nombre+'»');openRed(id);
+      }catch(err){ok.disabled=false;dbError(err);}
+    });
+    dibuja();
+  }});
+}
 /* ----- clonar una rama completa (splitter, botella o caja, con todo lo que cuelga de ella) -----
    Sirve para repetir rápido un esquema ya armado (por ejemplo, la rama de un puerto PON) en otro punto de la red: arma
    una copia de cada punto de la rama (mismo tipo, puertos, relación del splitter, pelos del empalme) con un nombre
@@ -4289,6 +4368,7 @@ function openRedForm(id,tipoNuevo){
   const p=old||{tipo:tipoNuevo==='empalme'?'empalme':tipoNuevo==='splitter'?'splitter':tipoNuevo==='olt'?'olt':'nap',puertos:tipoNuevo==='nap'||!tipoNuevo?16:null};
   const bloqueados=old?redDescendants(old.id):new Set();
   const padres=redList().filter(x=>(x.tipo==='empalme'||x.tipo==='splitter'||x.tipo==='olt')&&(!old||(x.id!==old.id&&!bloqueados.has(x.id)))).sort(redTipoCmp);
+  const bloqueaPadre=!!old&&old.tipo==='nap'&&!!old.padre&&!isAdmin();   /* mover una caja de splitter es del administrador */
   const html=`<form class="form" id="rform" novalidate>
     <div class="grid2">${F('Qué es','rf-tipo',`<select id="rf-tipo"${old?' disabled':''}>${can('redSplitters')?opt('olt','OLT (origen de la fibra)',p.tipo==='olt'):''}${opt('nap','Caja NAP (de acá salen los clientes)',p.tipo==='nap')}${can('redSplitters')?opt('splitter','Splitter (divide la señal)',p.tipo==='splitter'):''}${opt('empalme','Botella de empalme',p.tipo==='empalme')}</select>`)}
     ${F('Nombre o número *','rf-nombre',`<input id="rf-nombre" value="${esc(p.nombre||'')}" autocomplete="off" placeholder="NAP-12">`)}</div>
@@ -4296,7 +4376,7 @@ function openRedForm(id,tipoNuevo){
     <div id="rf-rel-w">${F('Relación (salidas)','rf-rel',`<select id="rf-rel"><option value="">Elegí…</option>${RATIOS_SPLIT.map(n=>opt(n,'1x'+n,p.rel===n)).join('')}</select>`,'Cuántas salidas tiene el splitter.')}</div>
     <div id="rf-oltp-w">${F('Cantidad de puertos','rf-oltp',`<input id="rf-oltp" type="number" min="1" max="288" step="1" inputmode="numeric" value="${p.tipo==='olt'&&p.puertos?esc(p.puertos):''}">`,'Puertos GPON de la OLT (4, 8, 16, 24…). Cada uno sale con su propia fibra.')}</div></div>
     <div id="rf-ponc-w">${F('PON del que sale','rf-ponc',`<select id="rf-ponc"><option value="">Que lo deduzca el sistema</option>${GUIA_PONS.map(x=>opt(x.n,x.corto,Number(p.pon)===x.n)).join('')}</select>`,'Con esto el técnico ve solo las cajas de su PON. Si lo dejás así, se deduce de la botella o de los clientes que ya tiene.')}</div>
-    <div class="grid2" id="rf-padre-w">${F('Sale de','rf-padre',`<select id="rf-padre"><option value="">No indicar</option>${redRefOculta(p.padre)?opt(p.padre,REF_OCULTA_TXT,true):''}${padres.map(x=>opt(x.id,x.nombre+' · '+(RED_TIPO[x.tipo]||x.tipo),x.id===p.padre)).join('')}</select>`,'La OLT, la botella de empalme o el splitter del que sale la señal.')}</div>
+    <div class="grid2" id="rf-padre-w">${F('Sale de','rf-padre',`<select id="rf-padre"${bloqueaPadre?' disabled':''}><option value="">No indicar</option>${redRefOculta(p.padre)?opt(p.padre,REF_OCULTA_TXT,true):''}${padres.map(x=>opt(x.id,x.nombre+' · '+(RED_TIPO[x.tipo]||x.tipo),x.id===p.padre)).join('')}</select>`,bloqueaPadre?'Solo el administrador puede pasar una caja a otro splitter (botón «Mover caja» en su ficha).':'La OLT, la botella de empalme o el splitter del que sale la señal.')}</div>
     <div id="rf-emp-w">
     ${F('Qué fibra es','rf-fibra',`<input id="rf-fibra" maxlength="120" autocomplete="off" value="${esc(p.fibra||'')}" placeholder="Fibra de 24 pelos, tendido desde ADMIN02">`)}
     <div class="grid2">${F('Cantidad de pelos','rf-hilos',`<input id="rf-hilos" type="number" min="1" max="288" step="1" inputmode="numeric" value="${p.hilos?esc(p.hilos):(old?'':24)}">`,'Los que tiene el cable (12, 24, 48…).')}
@@ -10514,7 +10594,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='83e71bffd3';
+const BUILD='1af4b7a4c9';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
