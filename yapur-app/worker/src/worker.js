@@ -1897,7 +1897,7 @@ export class YapurDB extends DurableObject {
   /* El nombre completo y el domicilio de una persona a partir de su DNI (o CUIT/CUIL), del padrón de ARCA. Es para cargar clientes: solo la oficina y el administrador, con tope de consultas,
      y de ARCA se toma únicamente el nombre y el domicilio fiscal (nada de situación impositiva). El domicilio es una sugerencia: la ficha lo deja corregir. */
   async padronBuscar(u, doc) {
-    if (u.role !== 'admin' && !effPerms(u).editarClientes) throw httpErr(403, 'No tenés permiso.', 'permission_denied');
+    if (u.role !== 'admin' && !effPerms(u).editarClientes && !effPerms(u).ventasOtra) throw httpErr(403, 'No tenés permiso.', 'permission_denied');   /* quien factura la otra actividad también busca el nombre por DNI o CUIT */
     const ahora = Date.now(), usos = ((this.padronUsos = this.padronUsos || new Map()).get(u.id) || []).filter(x => x > ahora - 10 * 60e3);
     if (usos.length >= 40) throw httpErr(429, 'Hiciste muchas búsquedas seguidas. Esperá unos minutos.');
     const d = String(doc || '').replace(/\D/g, ''), esCuit = d.length === 11;
