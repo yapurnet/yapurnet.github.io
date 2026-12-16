@@ -341,6 +341,9 @@ async function call(method, p, body, token) {
     t('MAC de la etiqueta con otro último byte (…4F): la ficha encuentra la serie …48 de la OLT', r.j.sn === 'TPLGB0949148' && r.j.port === '1/10' && r.j.rx === -30, r.j);
     r = await call('GET', '/api/olt/cliente/p2', undefined, T);
     t('MAC escrita en el campo Equipo (…1A): encuentra la serie …18', r.j.sn === 'MERGF1C6B918' && r.j.port === '1/111', r.j);
+    await call('PATCH', '/api/doc/clientes/c002', { data: { items: { p5: { id: 'p5', nombre: 'Cambio De Onu', estado: 'activo', equipo: '08:8A:F1:C6:B9:1A', comodato: [{ t: 'ONU', d: 'XN020', s: '6C:5A:B0:94:91:4F', n: 1, e: 'nuevo', o: '' }] } } } }, A);
+    r = await call('GET', '/api/olt/cliente/p5', undefined, T);
+    t('si «Equipo» y el comodato son ONU distintas, manda «Equipo» (la que se anotó al cambiarla)', r.j.sn === 'MERGF1C6B918', r.j);
     r = await call('POST', '/api/olt/leer-ahora', { cid: 'p1' }, T);
     t('«Leer ahora» pide a la OLT la serie real, no la MAC', r.s === 200 && r.j.sn === 'TPLGB0949148' && r.j.port === '1/10' && r.j.buscando === false, r);
     r = await call('GET', '/api/olt', undefined, O);

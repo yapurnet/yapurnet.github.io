@@ -2093,8 +2093,7 @@ export class YapurDB extends DurableObject {
     const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), keys = Object.keys(mapa);
     const eq = norm(c.equipo), vi = this.oltVinc()[c.id] || '';
     const cand = [eq, vi, ...(Array.isArray(c.comodato) ? c.comodato : []).filter(e => isPlain(e) && /onu/i.test(String(e.t || ''))).map(e => norm(e.s))].filter(x => x.length >= 6);
-    for (const k of cand) if (mapa[k] !== undefined) return k;
-    for (const k of cand) { const h = onuAprox(keys, k); if (h) return h; }
+    for (const k of cand) { if (mapa[k] !== undefined) return k; const h = onuAprox(keys, k); if (h) return h; }   /* en orden: el campo Equipo manda sobre el vínculo manual y el comodato */
     /* todavía no está en la lista de la OLT (ONU recién puesta): si solo hay una MAC, se pide la serie que le corresponde para que el lector la busque */
     const f = eq.length >= 6 ? eq : vi || cand.find(onuEsMac) || '';
     return onuBase(f);
