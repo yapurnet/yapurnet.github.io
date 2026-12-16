@@ -134,6 +134,19 @@ function onuIdCheck(v,soloMac){
   if(h.length>12)return {ok:false,val:h,msg:(h.length-12===1?'Sobra 1 carácter':'Sobran '+(h.length-12)+' caracteres')+': '+que+' tiene 12 letras y números.'};
   return {ok:false,val:h,msg:'Hay algún carácter mal: la MAC solo tiene números y letras de la A a la F. ¿Escribiste una O en lugar de un 0, o una I en lugar de un 1?'};
 }
+/* ¿son la misma ONU? La MAC de la etiqueta (…4F) y la serie que ve la OLT (…48) no terminan igual: la serie es la MAC base (los 3 últimos bits en cero). Igual que en el servidor (onuIgual). */
+const onuMisma=(a,b)=>{
+  const x=String(a||'').toUpperCase().replace(/[^0-9A-Z]/g,''),y=String(b||'').toUpperCase().replace(/[^0-9A-Z]/g,'');
+  if(x.length<8||y.length<8)return false;
+  if(x.slice(-8)===y.slice(-8))return true;
+  const mac=k=>/^[0-9A-F]{12}$/.test(k),fin=k=>{const t=k.slice(-8);return /^[0-9A-F]{8}$/.test(t)?t.slice(0,6)+(parseInt(t.slice(6),16)&0xF8).toString(16).padStart(2,'0'):t;};
+  return (mac(x)||mac(y))&&fin(x)===fin(y);
+};
+/* Si en el comodato se carga una ONU nueva (que no es la que figura en «Equipo»), el campo «Equipo» pasa a ser la nueva: es el que usa el lector de la OLT; si no, seguía leyendo la ONU vieja. */
+function onuEquipoDeComodato(c,list,prev){
+  const nu=(list||[]).find(r=>r.t==='ONU'&&r.s&&onuIdCheck(r.s).ok&&!(prev||[]).some(p=>onuMisma(p.s,r.s)));
+  return nu&&!onuMisma(c.equipo,nu.s)?{equipo:onuIdCheck(nu.s).val}:{};
+}
 const onuIdHint=(v,soloMac)=>{const k=onuIdCheck(v,soloMac);return k.ok?'✔ <b class="mono">'+esc(k.val)+'</b>':esc(k.msg);};
 /* mientras escribe: dice en el momento si el código está bien o qué falta */
 function onuIdVivo(inp,soloMac){

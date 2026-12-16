@@ -2584,9 +2584,10 @@ async function openComodatoEditor(id){
       }
       const btn=$('button[type=submit]',el);btn.disabled=true;
       try{
-        await saveClient(c,{comodato:list});S.clientes.set(id,Object.assign({},c,{comodato:list},{mod:Date.now()}));dataChanged('clientes');
+        const extra=onuEquipoDeComodato(c,list,cmLimpio(c.comodato)),patch=Object.assign({comodato:list},extra);   /* ONU nueva: también pasa a ser el «Equipo» de la ficha */
+        await saveClient(c,patch);S.clientes.set(id,Object.assign({},c,patch,{mod:Date.now()}));dataChanged('clientes');
         list.forEach(r=>{if(r.d&&cmLista(r.t).includes(r.d))cmUltPoner(r.t,r.d);});
-        toast(list.length?'Equipos guardados':'Se quitaron los equipos');closeModal();openClient(id);
+        toast(list.length?'Equipos guardados'+(extra.equipo?'. La ONU nueva quedó también como «Equipo» del cliente.':''):'Se quitaron los equipos');closeModal();openClient(id);
       }
       catch(err){btn.disabled=false;dbError(err);}
     });
@@ -3182,6 +3183,19 @@ function onuIdCheck(v,soloMac){
   if(h.length<12)return {ok:false,val:h,msg:(12-h.length===1?'Falta 1 carácter':'Faltan '+(12-h.length)+' caracteres')+': '+que+' tiene 12 letras y números.'};
   if(h.length>12)return {ok:false,val:h,msg:(h.length-12===1?'Sobra 1 carácter':'Sobran '+(h.length-12)+' caracteres')+': '+que+' tiene 12 letras y números.'};
   return {ok:false,val:h,msg:'Hay algún carácter mal: la MAC solo tiene números y letras de la A a la F. ¿Escribiste una O en lugar de un 0, o una I en lugar de un 1?'};
+}
+/* ¿son la misma ONU? La MAC de la etiqueta (…4F) y la serie que ve la OLT (…48) no terminan igual: la serie es la MAC base (los 3 últimos bits en cero). Igual que en el servidor (onuIgual). */
+const onuMisma=(a,b)=>{
+  const x=String(a||'').toUpperCase().replace(/[^0-9A-Z]/g,''),y=String(b||'').toUpperCase().replace(/[^0-9A-Z]/g,'');
+  if(x.length<8||y.length<8)return false;
+  if(x.slice(-8)===y.slice(-8))return true;
+  const mac=k=>/^[0-9A-F]{12}$/.test(k),fin=k=>{const t=k.slice(-8);return /^[0-9A-F]{8}$/.test(t)?t.slice(0,6)+(parseInt(t.slice(6),16)&0xF8).toString(16).padStart(2,'0'):t;};
+  return (mac(x)||mac(y))&&fin(x)===fin(y);
+};
+/* Si en el comodato se carga una ONU nueva (que no es la que figura en «Equipo»), el campo «Equipo» pasa a ser la nueva: es el que usa el lector de la OLT; si no, seguía leyendo la ONU vieja. */
+function onuEquipoDeComodato(c,list,prev){
+  const nu=(list||[]).find(r=>r.t==='ONU'&&r.s&&onuIdCheck(r.s).ok&&!(prev||[]).some(p=>onuMisma(p.s,r.s)));
+  return nu&&!onuMisma(c.equipo,nu.s)?{equipo:onuIdCheck(nu.s).val}:{};
 }
 const onuIdHint=(v,soloMac)=>{const k=onuIdCheck(v,soloMac);return k.ok?'✔ <b class="mono">'+esc(k.val)+'</b>':esc(k.msg);};
 /* mientras escribe: dice en el momento si el código está bien o qué falta */
@@ -10611,7 +10625,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='5bce8748c5';
+const BUILD='26cc9abc68';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

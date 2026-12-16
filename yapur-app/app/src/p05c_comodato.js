@@ -175,9 +175,10 @@ async function openComodatoEditor(id){
       }
       const btn=$('button[type=submit]',el);btn.disabled=true;
       try{
-        await saveClient(c,{comodato:list});S.clientes.set(id,Object.assign({},c,{comodato:list},{mod:Date.now()}));dataChanged('clientes');
+        const extra=onuEquipoDeComodato(c,list,cmLimpio(c.comodato)),patch=Object.assign({comodato:list},extra);   /* ONU nueva: también pasa a ser el «Equipo» de la ficha */
+        await saveClient(c,patch);S.clientes.set(id,Object.assign({},c,patch,{mod:Date.now()}));dataChanged('clientes');
         list.forEach(r=>{if(r.d&&cmLista(r.t).includes(r.d))cmUltPoner(r.t,r.d);});
-        toast(list.length?'Equipos guardados':'Se quitaron los equipos');closeModal();openClient(id);
+        toast(list.length?'Equipos guardados'+(extra.equipo?'. La ONU nueva quedó también como «Equipo» del cliente.':''):'Se quitaron los equipos');closeModal();openClient(id);
       }
       catch(err){btn.disabled=false;dbError(err);}
     });
