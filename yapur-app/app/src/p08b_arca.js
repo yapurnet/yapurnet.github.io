@@ -234,12 +234,16 @@ const VENTA_PAGO={contado:'Contado',transferencia:'Transferencia',debito:'Tarjet
 function ventaFE(v,nc){return nc?Object.assign({},v.nc,{esNc:true,orig:v.fe}):v.fe;}
 function ventaVer(v,nc,onAnular){
   const fe=ventaFE(v,nc),R=S.ajustes.recibo||{};
-  const txt=`${R.leyenda||R.razon||'YAPUR'} · ${FE_NOMBRE[fe.tipo]} ${FE_LETRA[fe.tipo]} ${feNro(fe)} por ${fePesos(fe.total)}. CAE ${fe.cae}.`;
+  const cab=`${R.leyenda||R.razon||'YAPUR'} · ${FE_NOMBRE[fe.tipo]} ${FE_LETRA[fe.tipo]} ${feNro(fe)}`,txt=`${cab} por ${fePesos(fe.total)}. CAE ${fe.cae}.`,
+    cap=`${cab} · ${fe.nombre?fe.nombre+' · ':''}${fePesos(fe.total)}`,
+    archivo='Factura-'+(fe.esNc?'NC-':'')+FE_LETRA[fe.tipo]+'-'+feNro(fe).replace(/[^0-9-]/g,'')+'.png';
   openModal({title:(nc?'Nota de crédito ':'Factura ')+feNro(fe),wide:true,html:`${facturaHTML(fe,[])}
-    <div class="actions start" style="margin-top:12px"><button class="btn primary" type="button" id="fe-print">Imprimir o guardar como PDF</button><button class="btn" type="button" id="fe-copy">Copiar datos</button>${!nc&&!v.nc?'<button class="btn danger" type="button" id="fe-nc">Anular con nota de crédito</button>':''}<button class="btn ghost" type="button" data-close>Cerrar</button></div>`,
+    <div class="actions start" style="margin-top:12px"><button class="btn primary" type="button" id="fe-print">Imprimir o guardar como PDF</button><a class="btn" id="fe-wa" data-wa-img target="_blank" rel="noopener" href="${waUrl('',txt)}">Mandar por WhatsApp</a><button class="btn" type="button" id="fe-copy">Copiar datos</button>${!nc&&!v.nc?'<button class="btn danger" type="button" id="fe-nc">Anular con nota de crédito</button>':''}<button class="btn ghost" type="button" data-close>Cerrar</button></div>`,
     onMount(el){
       $('#fe-print',el).addEventListener('click',()=>imprimirHTML(facturaHTML(fe,[],true),'Factura '+feNro(fe)));
       $('#fe-copy',el).addEventListener('click',()=>copyText(txt,'Datos de la factura'));
+      /* la venta no tiene cliente cargado (no hay teléfono): se manda la factura como imagen y en WhatsApp se elige a quién */
+      const wa=$('#fe-wa',el);if(wa)wa.addEventListener('click',ev=>mandarImagenWA(ev,'',wa.href,archivo,cap,()=>facturaCanvas(fe,[])));
       const b=$('#fe-nc',el);if(b)b.addEventListener('click',async()=>{
         if(!await askConfirm('Se emite una nota de crédito contra ARCA por '+fePesos(fe.total)+' y la venta queda anulada. No se puede deshacer.','Anular venta'))return;
         b.disabled=true;
