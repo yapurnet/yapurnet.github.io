@@ -3542,7 +3542,7 @@ async function potGuardar(c,o,pot){
 }
 
 /* ===== red: cajas NAP y botellas de empalme ===== */
-const RED={q:'',tipo:'todos',sort:'nombre',me:null,limit:60,orden:false,pares:true,ocupado:false};
+const RED={q:'',tipo:'todos',sort:'nombre',me:null,limit:60,orden:false,pares:true,ocupado:false,ponOrd:'todos'};
 const RED_TIPO={nap:'Caja NAP',empalme:'Botella de empalme',splitter:'Splitter',olt:'OLT'};
 const RED_TIPO_ORDEN={olt:0,nap:1,splitter:2,empalme:3};
 const redTipoCmp=(a,b)=>(RED_TIPO_ORDEN[a.tipo]??9)-(RED_TIPO_ORDEN[b.tipo]??9)||redCmp(a,b);
@@ -3596,11 +3596,17 @@ function redUnidades(pares){
   });
   return us;
 }
-/* sube (dir -1) o baja (dir +1) la unidad de esa caja un lugar. Cada caja guarda su lugar en «orden» (10, 20, 30…): solo se escriben las que cambian de lugar. */
+/* de qué PON es una unidad de cajas (0 si no se sabe): lo mismo que usa la guía de instalación */
+const redPonUnidad=u=>{for(const p of u){const n=guiaPonDeCaja(p.id);if(n)return n;}return 0;};
+/* las unidades que se ven al ordenar: todas, las de un PON (1 a 8) o las que no dicen de qué PON son ('sin') */
+const redVisibles=(us,sel)=>sel==='todos'?us:us.filter(u=>{const n=redPonUnidad(u);return sel==='sin'?!n:n===Number(sel);});
+/* sube (dir -1) o baja (dir +1) la unidad de esa caja un lugar. Con un PON elegido se mueve entre las cajas de ese PON (cambia de lugar con la que tiene arriba o abajo de ese mismo PON,
+   aunque en la lista de todas haya cajas de otros PON en el medio, que no se tocan). Cada caja guarda su lugar en «orden» (10, 20, 30…): solo se escriben las que cambian de lugar. */
 async function redMoverOrden(id,dir){
   if(!isAdmin()||RED.ocupado)return false;
-  const us=redUnidades(RED.pares),i=us.findIndex(u=>u.some(x=>x.id===id)),j=i+dir;
-  if(i<0||j<0||j>=us.length)return false;
+  const us=redUnidades(RED.pares),vis=redVisibles(us,RED.ponOrd),iv=vis.findIndex(u=>u.some(x=>x.id===id)),jv=iv+dir;
+  if(iv<0||jv<0||jv>=vis.length)return false;
+  const i=us.indexOf(vis[iv]),j=us.indexOf(vis[jv]);
   [us[i],us[j]]=[us[j],us[i]];
   const items={},ahora=Date.now();
   us.flat().forEach((p,k)=>{const o=(k+1)*10;if(p.orden!==o)items[p.id]={orden:o,mod:ahora};});
@@ -3767,7 +3773,7 @@ VIEWS.red={
     $('#rd-csv',el).addEventListener('click',exportRed);
     const ordBtn=$('#rd-ord',el);if(ordBtn)ordBtn.addEventListener('click',()=>{RED.orden=true;RED.tipo='nap';RED.q='';RED.sort='nombre';$('#rd-q',el).value='';RED.limit=1000;this.update();});
     $('#rd-ordbar',el).addEventListener('change',e=>{if(e.target.id==='ob-pares'){RED.pares=e.target.checked;this.update();}});
-    $('#rd-ordbar',el).addEventListener('click',e=>{if(e.target.closest('#ob-listo')){RED.orden=false;RED.limit=60;this.update();}});
+    $('#rd-ordbar',el).addEventListener('click',e=>{const op=e.target.closest('[data-op]');if(op){RED.ponOrd=op.dataset.op;this.update();return;}if(e.target.closest('#ob-listo')){RED.orden=false;RED.limit=60;this.update();}});
     const plano=$('#rd-plano',el);if(plano)plano.addEventListener('click',openRedPlano);
     $('#rd-name',el).addEventListener('click',()=>{RED.sort='nombre';$('#rd-near-st').textContent='';this.update();});
     const near=$('#rd-near',el),st=$('#rd-near-st',el);
@@ -3798,13 +3804,20 @@ VIEWS.red={
     const nm=$('#rd-name');if(nm)nm.hidden=RED.sort!=='cerca';
     if(RED.orden&&!isAdmin())RED.orden=false;
     const bar=$('#rd-ordbar');
+    let usAll=null,cuentaPon=null;
+    if(RED.orden){
+      usAll=redUnidades(RED.pares);cuentaPon={todos:0,sin:0};
+      usAll.forEach(u=>{const n=redPonUnidad(u),k=u.length;cuentaPon.todos+=k;if(n)cuentaPon[n]=(cuentaPon[n]||0)+k;else cuentaPon.sin+=k;});
+      if(RED.ponOrd!=='todos'&&!cuentaPon[RED.ponOrd])RED.ponOrd='todos';   /* el PON elegido ya no tiene cajas */
+    }
     if(bar){
       bar.hidden=!RED.orden;const tb=seg.closest('.toolbar');if(tb)tb.hidden=!!RED.orden;
-      if(RED.orden)bar.innerHTML=`<b>Ordenar cajas</b><p class="small">Tocá ▲ o ▼ para subir o bajar una caja. El orden queda así para todos.</p><label class="per"><input id="ob-pares" type="checkbox"${RED.pares?' checked':''}><span class="grow">De a pares: la primaria y la secundaria se mueven juntas</span></label><div class="actions start"><button class="btn primary" type="button" id="ob-listo">Listo</button></div>`;
+      const ponBtns=RED.orden?[['todos','Todos']].concat(PON_LISTA.filter(n=>cuentaPon[n]).map(n=>[String(n),'PON '+n])).concat(cuentaPon.sin?[['sin','Sin PON']]:[]).map(([k,l])=>`<button type="button" data-op="${k}" aria-pressed="${RED.ponOrd===k}">${l} · ${cuentaPon[k]}</button>`).join(''):'';
+      if(RED.orden)bar.innerHTML=`<b>Ordenar cajas</b><p class="small">Elegí un PON para ver solo sus cajas. Tocá ▲ o ▼ para subir o bajar una caja. El orden queda así para todos.</p><div class="seg" id="ob-pon">${ponBtns}</div><label class="per"><input id="ob-pares" type="checkbox"${RED.pares?' checked':''}><span class="grow">De a pares: la primaria y la secundaria se mueven juntas</span></label><div class="actions start"><button class="btn primary" type="button" id="ob-listo">Listo</button></div>`;
     }
     if(RED.orden){
-      const us=redUnidades(RED.pares),n=us.reduce((s,u)=>s+u.length,0);
-      $('#rd-count').textContent=n+' '+(n===1?'caja':'cajas');
+      const us=redVisibles(usAll,RED.ponOrd),n=us.reduce((s,u)=>s+u.length,0);
+      $('#rd-count').textContent=n+' '+(n===1?'caja':'cajas')+(RED.ponOrd==='todos'?'':RED.ponOrd==='sin'?' sin PON':' del PON '+RED.ponOrd);
       $('#rd-list').innerHTML=us.length?us.map((u,ui)=>u.map(p=>redRowOrden(p,u,n,ui,us.length)).join('')).join(''):'<div class="empty"><b>Todavía no hay cajas NAP</b></div>';
       return;
     }
@@ -10571,7 +10584,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='496e11a54f';
+const BUILD='899d902be5';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};
