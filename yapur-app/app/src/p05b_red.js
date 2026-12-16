@@ -1,5 +1,5 @@
 /* ===== red: cajas NAP y botellas de empalme ===== */
-const RED={q:'',tipo:'todos',sort:'nombre',me:null,limit:60};
+const RED={q:'',tipo:'todos',sort:'nombre',me:null,limit:60,orden:false,pares:true,ocupado:false};
 const RED_TIPO={nap:'Caja NAP',empalme:'Botella de empalme',splitter:'Splitter',olt:'OLT'};
 const RED_TIPO_ORDEN={olt:0,nap:1,splitter:2,empalme:3};
 const redTipoCmp=(a,b)=>(RED_TIPO_ORDEN[a.tipo]??9)-(RED_TIPO_ORDEN[b.tipo]??9)||redCmp(a,b);
@@ -38,7 +38,34 @@ const redList=()=>[...S.red.values()].filter(p=>!redOculto(p));
 const redRefOculta=id=>!!id&&!can('redSplitters')&&!redHas(id);
 const REF_OCULTA_TXT='Otro punto de la red (no lo ve tu perfil)';
 const redName=id=>{const p=id&&redGet(id);return p?p.nombre:'';};
-const redCmp=(a,b)=>norm(a.nombre).localeCompare(norm(b.nombre),'es',{numeric:true});
+/* el orden de las cajas: el que fija el administrador con «Ordenar cajas» (campo «orden»); las que no tienen lugar fijado van después, por nombre */
+const redNombreCmp=(a,b)=>norm(a.nombre).localeCompare(norm(b.nombre),'es',{numeric:true});
+const redCmp=(a,b)=>{const x=Number.isFinite(a.orden),y=Number.isFinite(b.orden);return x&&y?(a.orden-b.orden||redNombreCmp(a,b)):x?-1:y?1:redNombreCmp(a,b);};
+/* la gemela de una caja: «Caja 1/4 Primaria» ↔ «Caja 1/4 Secundaria» */
+const redGemela=(p,lista)=>{const t=String(p.nombre).replace(/Primaria|Secundaria/,m=>m==='Primaria'?'Secundaria':'Primaria');return t!==p.nombre?lista.find(x=>x.id!==p.id&&x.nombre===t)||null:null;};
+/* las cajas agrupadas en unidades de movimiento (de a pares: la primaria y la secundaria juntas; si no, de a una), en el orden actual */
+function redUnidades(pares){
+  const todas=redList().filter(p=>p.tipo==='nap').sort(redCmp),visto=new Set(),us=[];
+  todas.forEach(p=>{
+    if(visto.has(p.id))return;
+    const g=pares?redGemela(p,todas):null,u=g&&!visto.has(g.id)?[p,g].sort(redCmp):[p];
+    u.forEach(x=>visto.add(x.id));us.push(u);
+  });
+  return us;
+}
+/* sube (dir -1) o baja (dir +1) la unidad de esa caja un lugar. Cada caja guarda su lugar en «orden» (10, 20, 30…): solo se escriben las que cambian de lugar. */
+async function redMoverOrden(id,dir){
+  if(!isAdmin()||RED.ocupado)return false;
+  const us=redUnidades(RED.pares),i=us.findIndex(u=>u.some(x=>x.id===id)),j=i+dir;
+  if(i<0||j<0||j>=us.length)return false;
+  [us[i],us[j]]=[us[j],us[i]];
+  const items={},ahora=Date.now();
+  us.flat().forEach((p,k)=>{const o=(k+1)*10;if(p.orden!==o)items[p.id]={orden:o,mod:ahora};});
+  RED.ocupado=true;
+  try{await putMany('red','puntos',items);return true;}
+  catch(err){dbError(err);return false;}
+  finally{RED.ocupado=false;}
+}
 /* distancia en metros entre dos puntos con lat/lng (fórmula del haversine) */
 function distM(a,b){
   const R=6371000,r=x=>parseFloat(x)*Math.PI/180;
@@ -151,6 +178,11 @@ function redRow(p,d){
     <div class="side">${use}</div>
     <div class="tags">${nap&&!p.iluminada?'<span class="chip quiet">Sin empalmar</span>':''}${hasGeo(p)?'':'<span class="chip warn">Sin ubicación</span>'}${d!=null?`<span class="chip info">a ${esc(fmtDist(d))}</span>`:''}</div></button>`;
 }
+function redRowOrden(p,u,n,ui,nu){
+  const gem=u.length>1;
+  return `<div class="item ocj${ui%2?' alt':''}" data-ord="${esc(p.id)}"><button type="button" class="ocj-main" data-open-red="${esc(p.id)}"><span class="t">${esc(p.nombre)}</span><span class="s">${esc([p.ref,p.padre?'Sale de '+redName(p.padre):''].filter(Boolean).join(' · ')||'Sin referencia')}</span></button>
+    <div class="ocj-btns"><button class="btn small" type="button" data-mup="${esc(p.id)}"${ui===0?' disabled':''} aria-label="Subir ${gem?'el par de ':''}${esc(p.nombre)}">▲</button><button class="btn small" type="button" data-mdown="${esc(p.id)}"${ui===nu-1?' disabled':''} aria-label="Bajar ${gem?'el par de ':''}${esc(p.nombre)}">▼</button></div></div>`;
+}
 function redRows(){
   const parts=norm(RED.q).trim().split(/\s+/).filter(Boolean);
   let l=redList().filter(p=>{
@@ -181,8 +213,8 @@ VIEWS.red={
     el.innerHTML=`<div class="toolbar"><div class="line"><input class="search" id="rd-q" type="search" placeholder="Buscar caja o empalme por nombre o referencia" autocomplete="off" aria-label="Buscar en la red" value="${esc(RED.q)}"></div>
       <div class="line"><button class="btn primary" type="button" id="rd-new-nap">Nueva caja NAP</button>${can('redSplitters')?'<button class="btn" type="button" id="rd-new-split">Nuevo splitter</button>':''}<button class="btn" type="button" id="rd-new-emp">Nueva botella de empalme</button>${can('redSplitters')?'<button class="btn" type="button" id="rd-new-olt">Nueva OLT</button>':''}</div>
       <div class="seg" id="rd-seg"></div>
-      <div class="line"><button class="btn small" type="button" id="rd-near">Ordenar por cercanía (GPS)</button><button class="btn small ghost" type="button" id="rd-name" hidden>Ordenar por nombre</button><button class="btn small ghost" type="button" id="rd-csv">Descargar lista</button>${planoModo()==='full'?'<button class="btn small ghost" type="button" id="rd-plano">Ver plano de la red</button>':(planoModo()==='cajas'?'<button class="btn small ghost" type="button" id="rd-plano">Ver cajas NAP</button>':'')}</div>
-      <div class="hint" id="rd-near-st"></div></div><div id="rd-count" class="hint"></div><div class="list" id="rd-list"></div>`;
+      <div class="line"><button class="btn small" type="button" id="rd-near">Ordenar por cercanía (GPS)</button>${isAdmin()?'<button class="btn small" type="button" id="rd-ord">Ordenar cajas</button>':''}<button class="btn small ghost" type="button" id="rd-name" hidden>Ordenar por nombre</button><button class="btn small ghost" type="button" id="rd-csv">Descargar lista</button>${planoModo()==='full'?'<button class="btn small ghost" type="button" id="rd-plano">Ver plano de la red</button>':(planoModo()==='cajas'?'<button class="btn small ghost" type="button" id="rd-plano">Ver cajas NAP</button>':'')}</div>
+      <div class="hint" id="rd-near-st"></div></div><div id="rd-ordbar" class="notice info" hidden></div><div id="rd-count" class="hint"></div><div class="list" id="rd-list"></div>`;
     $('#rd-q',el).addEventListener('input',e=>{RED.q=e.target.value;RED.limit=60;this.update();});
     $('#rd-new-nap',el).addEventListener('click',()=>openRedForm(null,'nap'));
     const nSplit=$('#rd-new-split',el);if(nSplit)nSplit.addEventListener('click',()=>openRedForm(null,'splitter'));
@@ -190,6 +222,9 @@ VIEWS.red={
     const nOlt=$('#rd-new-olt',el);if(nOlt)nOlt.addEventListener('click',()=>openRedForm(null,'olt'));
     $('#rd-seg',el).addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;RED.tipo=b.dataset.f;RED.limit=60;this.update();});
     $('#rd-csv',el).addEventListener('click',exportRed);
+    const ordBtn=$('#rd-ord',el);if(ordBtn)ordBtn.addEventListener('click',()=>{RED.orden=true;RED.tipo='nap';RED.q='';RED.sort='nombre';$('#rd-q',el).value='';RED.limit=1000;this.update();});
+    $('#rd-ordbar',el).addEventListener('change',e=>{if(e.target.id==='ob-pares'){RED.pares=e.target.checked;this.update();}});
+    $('#rd-ordbar',el).addEventListener('click',e=>{if(e.target.closest('#ob-listo')){RED.orden=false;RED.limit=60;this.update();}});
     const plano=$('#rd-plano',el);if(plano)plano.addEventListener('click',openRedPlano);
     $('#rd-name',el).addEventListener('click',()=>{RED.sort='nombre';$('#rd-near-st').textContent='';this.update();});
     const near=$('#rd-near',el),st=$('#rd-near-st',el);
@@ -204,6 +239,9 @@ VIEWS.red={
       },e=>{st.className='hint bad';st.textContent=gpsErrorText(e);}).finally(()=>{redRun=null;const n=$('#rd-near');if(n)n.textContent=RED.sort==='cerca'?'Actualizar mi ubicación':'Ordenar por cercanía (GPS)';});
     });
     $('#rd-list',el).addEventListener('click',e=>{
+      const mv=e.target.closest('[data-mup],[data-mdown]');
+      if(mv){const id=mv.dataset.mup||mv.dataset.mdown,dir=mv.dataset.mup?-1:1;
+        return redMoverOrden(id,dir).then(ok=>{if(!ok)return;this.update();requestAnimationFrame(()=>{const n=$('#rd-list [data-'+(dir<0?'mup':'mdown')+'="'+id+'"]:not([disabled])')||$('#rd-list [data-'+(dir<0?'mdown':'mup')+'="'+id+'"]');if(n){n.focus({preventScroll:true});n.scrollIntoView({block:'nearest'});}});});}
       const b=e.target.closest('[data-open-red]');if(b)return openRed(b.dataset.openRed);
       if(e.target.closest('[data-more]')){RED.limit+=60;this.update();}
     });
@@ -215,6 +253,18 @@ VIEWS.red={
     if(!fs.some(([k])=>k===RED.tipo))RED.tipo='todos';
     seg.innerHTML=fs.map(([k,l])=>`<button type="button" data-f="${k}" aria-pressed="${RED.tipo===k}">${l}</button>`).join('');
     const nm=$('#rd-name');if(nm)nm.hidden=RED.sort!=='cerca';
+    if(RED.orden&&!isAdmin())RED.orden=false;
+    const bar=$('#rd-ordbar');
+    if(bar){
+      bar.hidden=!RED.orden;const tb=seg.closest('.toolbar');if(tb)tb.hidden=!!RED.orden;
+      if(RED.orden)bar.innerHTML=`<b>Ordenar cajas</b><p class="small">Tocá ▲ o ▼ para subir o bajar una caja. El orden queda así para todos.</p><label class="per"><input id="ob-pares" type="checkbox"${RED.pares?' checked':''}><span class="grow">De a pares: la primaria y la secundaria se mueven juntas</span></label><div class="actions start"><button class="btn primary" type="button" id="ob-listo">Listo</button></div>`;
+    }
+    if(RED.orden){
+      const us=redUnidades(RED.pares),n=us.reduce((s,u)=>s+u.length,0);
+      $('#rd-count').textContent=n+' '+(n===1?'caja':'cajas');
+      $('#rd-list').innerHTML=us.length?us.map((u,ui)=>u.map(p=>redRowOrden(p,u,n,ui,us.length)).join('')).join(''):'<div class="empty"><b>Todavía no hay cajas NAP</b></div>';
+      return;
+    }
     const rows=redRows();
     $('#rd-count').textContent=S.loaded.red?`${rows.length} ${rows.length===1?'punto':'puntos'}`:'Cargando…';
     const list=$('#rd-list');

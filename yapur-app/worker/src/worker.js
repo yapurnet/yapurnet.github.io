@@ -376,7 +376,7 @@ const RED_INTERNOS = ['splitter', 'olt'];
    Solo viajan las coordenadas, nunca nombres ni datos del cliente. Nominatim pide no pasar de 1 consulta por segundo y llevar un User-Agent que identifique la aplicación. */
 const GEO_BASE = 'https://nominatim.openstreetmap.org';
 const GEO_UA = 'YAPUR.NET-gestion/1.0 (proveedor de internet, Anatuya, Santiago del Estero, Argentina)';
-const RED_KEYS = ['tipo', 'nombre', 'lat', 'lng', 'puertos', 'padre', 'ref', 'notas', 'creado', 'mod', 'fibra', 'hilos', 'xtubo', 'pons', 'hacer', 'pelos', 'rel', 'salidas', 'iluminada', 'pon'];
+const RED_KEYS = ['tipo', 'nombre', 'lat', 'lng', 'puertos', 'padre', 'ref', 'notas', 'creado', 'mod', 'fibra', 'hilos', 'xtubo', 'pons', 'hacer', 'pelos', 'rel', 'salidas', 'iluminada', 'pon', 'orden'];
 /* solo de las botellas de empalme: qué fibra es, cuántos pelos tiene y de a cuántos por tubo, qué PON están vivos, qué hay que hacer y qué lleva cada pelo */
 const EMP_KEYS = ['fibra', 'hilos', 'xtubo', 'pons', 'hacer', 'pelos'];
 const PELO_ESTADOS = ['libre', 'empalmado', 'reservado', 'danado'];
@@ -429,6 +429,11 @@ function guardRed(u, p, old, items) {
     if ('pon' in nw) {   /* de qué PON sale una caja NAP: lo ven todos los que ven la caja, para mostrarle al técnico solo las de su PON */
       if (tipo !== 'nap') return 'El PON de salida es solo de las cajas NAP.';
       if (nw.pon !== null && !(Number.isInteger(nw.pon) && nw.pon >= 1 && nw.pon <= 32)) return 'El PON de la caja no es válido.';
+    }
+    if ('orden' in nw) {   /* el lugar de la caja en la lista: lo fija el administrador con «Ordenar cajas» */
+      if (tipo !== 'nap') return 'El orden es solo de las cajas NAP.';
+      if (nw.orden !== null && !(Number.isInteger(nw.orden) && nw.orden >= 0 && nw.orden <= 1000000)) return 'El orden de la caja no es válido.';
+      if (u.role !== 'admin' && nw.orden !== (prev && prev.orden !== undefined ? prev.orden : null)) return 'Solo el administrador puede cambiar el orden de las cajas.';
     }
     if ('iluminada' in nw) {
       if (tipo !== 'nap') return 'El estado iluminada/sin empalmar es solo de las cajas NAP.';
