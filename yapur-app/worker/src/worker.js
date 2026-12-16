@@ -49,6 +49,13 @@ const PERM_DEF = {
 };
 const ROLES = ['admin', 'oficina', 'tecnico'];
 const isPlain = o => o && typeof o === 'object' && !Array.isArray(o);
+/* ONU: la etiqueta trae la MAC (…4F) y la OLT conoce la serie (…48), que es la MAC base: la de la etiqueta con los 3 últimos bits en cero (4F, 4A o 48 → 48).
+   Por eso una MAC escrita desde la etiqueta no termina siempre igual que la serie de la OLT: se compara igual, o igual en esa MAC base (solo si uno de los dos es una MAC de 12 dígitos). */
+const onuEsMac = k => /^[0-9A-F]{12}$/.test(k);
+const onuFin = k => { const t = String(k || '').slice(-8); return /^[0-9A-F]{8}$/.test(t) ? t.slice(0, 6) + (parseInt(t.slice(6), 16) & 0xF8).toString(16).padStart(2, '0').toUpperCase() : t; };
+const onuBase = k => onuEsMac(k) ? k.slice(0, 4) + onuFin(k) : k;   /* la serie que le corresponde a esa MAC (el lector la busca por los últimos 8 caracteres) */
+const onuIgual = (a, b) => a.length >= 8 && b.length >= 8 && (a.slice(-8) === b.slice(-8) || ((onuEsMac(a) || onuEsMac(b)) && onuFin(a) === onuFin(b)));
+const onuAprox = (items, k, key = x => x) => { if (k.length < 8) return undefined; const it = items.filter(x => key(x).length >= 8); return it.find(x => key(x).slice(-8) === k.slice(-8)) ?? it.find(x => onuIgual(key(x), k)); };
 const BAD_KEY = new Set(['__proto__', 'constructor', 'prototype']);
 const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
 const normUser = s => String(s || '').trim().toLowerCase();
@@ -2080,15 +2087,17 @@ export class YapurDB extends DurableObject {
     this.sql.exec('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', 'oltvinc', JSON.stringify(v));
     return { ok: true, sn: hit[0], port: mapa[hit[0]] || '' };
   }
-  /* serie de la ONU (como la conoce la OLT) de un cliente: campo Equipo, vínculo hecho a mano o ONU del comodato (la MAC termina igual que la serie: TPLGB09491A0 ↔ 6C:5A:B0:94:91:A0) */
+  /* serie de la ONU (como la conoce la OLT) de un cliente: campo Equipo, vínculo hecho a mano o ONU del comodato (la MAC de la etiqueta y la serie terminan casi igual: TPLGB0949148 ↔ 6C:5A:B0:94:91:4F) */
   oltSnDe(c, mapa) {
     mapa = mapa || this.oltMapa();
     const norm = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), keys = Object.keys(mapa);
     const eq = norm(c.equipo), vi = this.oltVinc()[c.id] || '';
     const cand = [eq, vi, ...(Array.isArray(c.comodato) ? c.comodato : []).filter(e => isPlain(e) && /onu/i.test(String(e.t || ''))).map(e => norm(e.s))].filter(x => x.length >= 6);
     for (const k of cand) if (mapa[k] !== undefined) return k;
-    for (const k of cand) { const h = k.length >= 8 ? keys.find(x => x.length >= 8 && (x.endsWith(k.slice(-8)) || k.endsWith(x.slice(-8)))) : null; if (h) return h; }
-    return (eq.length >= 6 ? eq : vi) || '';
+    for (const k of cand) { const h = onuAprox(keys, k); if (h) return h; }
+    /* todavía no está en la lista de la OLT (ONU recién puesta): si solo hay una MAC, se pide la serie que le corresponde para que el lector la busque */
+    const f = eq.length >= 6 ? eq : vi || cand.find(onuEsMac) || '';
+    return onuBase(f);
   }
   /* palabras de un nombre sin acentos ni mayúsculas, y parecido entre dos nombres (el orden da igual; una letra de diferencia en palabras de 5 o más se acepta: «Aveldano» ≈ «Avendaño») */
   oltToks(t, sinParen) {
@@ -2150,7 +2159,7 @@ export class YapurDB extends DurableObject {
     }
     const res = { seguras: [], dudosas: [], sinNombre: [], yaTenian: 0 }, nuevos = {};
     for (const o of this.q("SELECT * FROM onus WHERE k NOT LIKE 'CLI%'")) {
-      if (serieDe.has(o.k) || (o.k.length >= 8 && [...serieDe.keys()].some(k => k.endsWith(o.k.slice(-8)) || o.k.endsWith(k.slice(-8))))) { res.yaTenian++; continue; }
+      if (serieDe.has(o.k) || (o.k.length >= 8 && [...serieDe.keys()].some(k => onuIgual(k, o.k)))) { res.yaTenian++; continue; }
       const ot = new Set(toks(o.name, true)), otf = new Set(toks(o.name, false));
       if (ot.size < 2) { res.sinNombre.push({ k: o.k, port: o.port, name: o.name }); continue; }
       const puerto = String(o.port || '').split('/')[0];
@@ -2256,10 +2265,10 @@ export class YapurDB extends DurableObject {
     if (this.CLI_ONU && ahora - this.CLI_ONU.t < 15 * 6e4) return this.CLI_ONU;
     if (!this.ONU_EST) this.ONU_EST = new Map(this.q("SELECT k, on_, desde FROM est WHERE k NOT LIKE 'N:%' AND k NOT LIKE 'C:%'").map(r => [r.k, [r.on_, r.desde]]));
     const cm = this.clientesEnMemoria(), ping = new Set([...cm.on, ...cm.off.map(x => x[0]), ...cm.tr.on, ...cm.tr.off.map(x => x[0])]), { mapa } = this.oltIndice();
-    const fin = new Map(); for (const [k, c] of mapa) if (k.length >= 8 && !fin.has(k.slice(-8))) fin.set(k.slice(-8), c);
+    const fin = new Map(), fin2 = new Map(); for (const [k, c] of mapa) if (k.length >= 8) { if (!fin.has(k.slice(-8))) fin.set(k.slice(-8), c); if (onuEsMac(k) && !fin2.has(onuFin(k))) fin2.set(onuFin(k), c); }
     const por = new Map();   /* id del cliente → [ONU en línea?, desde] (si alguna de sus ONU está caída, queda caída) */
     for (const [k, [on, desde]] of this.ONU_EST) {
-      const c = mapa.get(k) || (k.length >= 8 ? fin.get(k.slice(-8)) : null);
+      const c = mapa.get(k) || (k.length >= 8 ? fin.get(k.slice(-8)) || fin2.get(onuFin(k)) : null);
       if (!c || ping.has(c.id) || on === -1) continue;
       const a = por.get(c.id);
       if (!a) por.set(c.id, [on === 1, desde]); else if (on !== 1 && a[0]) por.set(c.id, [false, desde]);
@@ -2565,7 +2574,7 @@ export class YapurDB extends DurableObject {
     return { mapa, porId };
   }
   /* a qué cliente pertenece una ONU leída (por la serie, el comodato, un vínculo hecho a mano o una medida cargada a mano) */
-  oltDeOnu(o, mapa, porId) { return (o.k.startsWith('CLI') && porId.get(o.k.slice(3))) || mapa.get(o.k) || (o.k.length >= 8 ? [...mapa].find(([k]) => k.endsWith(o.k.slice(-8)) || o.k.endsWith(k.slice(-8)))?.[1] : null) || null; }
+  oltDeOnu(o, mapa, porId) { return (o.k.startsWith('CLI') && porId.get(o.k.slice(3))) || mapa.get(o.k) || (o.k.length >= 8 ? onuAprox([...mapa], o.k, e => e[0])?.[1] : null) || null; }
   /* Para cada ONU sin cliente: qué clientes pueden ser, DESCARTANDO a los que ya tienen su ONU (serie en la ficha, ONU del comodato, vínculo hecho a mano o ya cruzados con una ONU que hoy lee la OLT).
      Cuenta el parecido del nombre que tiene la ONU en la OLT con el de la ficha, que el cliente sea del mismo PON (su IP 10.20.4P.x, o el nodo de la ficha), que el final de su IP sea el número de la ONU
      en ese PON (10.20.43.46 ↔ puerto 3/46: suele coincidir, no siempre) y que sea el único cliente del PON sin ONU. Devuelve hasta 3 por ONU y, por PON, cuántas ONU y cuántos clientes quedan sin pareja. */
