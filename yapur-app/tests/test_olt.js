@@ -330,6 +330,28 @@ async function call(method, p, body, token) {
     t('la ficha encuentra la ONU por la MAC del comodato (TPLGB09491A0 ↔ 6C:5A:B0:94:91:A0)', r.j.sn === 'TPLGB09491A0' && r.j.port === '3/102' && r.j.rx === -21.4, r.j);
     r = await call('POST', '/api/olt/leer-ahora', { cid: 'm1' }, T);
     t('«Leer ahora» también la encuentra por el comodato', r.s === 200 && r.j.sn === 'TPLGB09491A0', r);
+    /* MAC de la etiqueta ≠ serie de la OLT: la serie es la MAC base (últimos 3 bits en cero), así que 6C:5A:B0:94:91:4F ↔ TPLGB0949148 y 08:8A:F1:C6:B9:1A ↔ MERGF1C6B918 */
+    await call('PATCH', '/api/doc/clientes/c002', { data: { items: {
+      p1: { id: 'p1', nombre: 'Llarrull Facundo', estado: 'activo', comodato: [{ t: 'ONU', d: 'XN020', s: '6C:5A:B0:94:91:4F', n: 1, e: 'nuevo', o: '' }] },
+      p2: { id: 'p2', nombre: 'Martinez Mario', estado: 'activo', equipo: '08:8A:F1:C6:B9:1A' },
+      p3: { id: 'p3', nombre: 'Vecino Etiqueta', estado: 'activo', comodato: [{ t: 'ONU', d: 'XN020', s: '6C:5A:B0:94:91:50', n: 1, e: 'nuevo', o: '' }] },
+      p4: { id: 'p4', nombre: 'Recien Puesta', estado: 'activo', comodato: [{ t: 'ONU', d: 'XN020', s: '2C:3A:E8:77:00:5B', n: 1, e: 'nuevo', o: '' }] } } } }, A);
+    await call('POST', '/api/olt/ingest', { lect: [{ sn: 'TPLGB0949148', rx: -30, port: '1/10' }, { sn: 'MERGF1C6B918', rx: -31, port: '1/111' }] }, TK);
+    r = await call('GET', '/api/olt/cliente/p1', undefined, T);
+    t('MAC de la etiqueta con otro último byte (…4F): la ficha encuentra la serie …48 de la OLT', r.j.sn === 'TPLGB0949148' && r.j.port === '1/10' && r.j.rx === -30, r.j);
+    r = await call('GET', '/api/olt/cliente/p2', undefined, T);
+    t('MAC escrita en el campo Equipo (…1A): encuentra la serie …18', r.j.sn === 'MERGF1C6B918' && r.j.port === '1/111', r.j);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'p1' }, T);
+    t('«Leer ahora» pide a la OLT la serie real, no la MAC', r.s === 200 && r.j.sn === 'TPLGB0949148' && r.j.port === '1/10' && r.j.buscando === false, r);
+    r = await call('GET', '/api/olt', undefined, O);
+    t('la lista de señal cruza esas ONU con su cliente', (r.j.lista.find(o => o.k === 'TPLGB0949148') || {}).cn === 'Llarrull Facundo' && (r.j.lista.find(o => o.k === 'MERGF1C6B918') || {}).cn === 'Martinez Mario', r.j.lista.map(o => [o.k, o.cn]));
+    r = await call('GET', '/api/olt/cliente/p3', undefined, T);
+    t('una MAC de otra ONU vecina (…50) no se confunde con …48', r.j.sn !== 'TPLGB0949148', r.j);
+    r = await call('POST', '/api/olt/leer-ahora', { cid: 'p4' }, T);
+    t('ONU recién puesta que la app no conoce: se pide con la serie que le corresponde a la MAC (…58)', r.s === 200 && r.j.sn === '2C3AE8770058' && r.j.buscando === true, r);
+    r = await call('POST', '/api/olt/ingest', { lect: [{ sn: 'TPLGE8770058', rx: -21.5, port: '4/7' }] }, TK);
+    r = await call('GET', '/api/olt/cliente/p4', undefined, T);
+    t('cuando el lector la encuentra, la ficha la cruza con la MAC y muestra la potencia', r.j.sn === 'TPLGE8770058' && r.j.port === '4/7' && r.j.rx === -21.5, r.j);
     /* «Leer ahora» de una ONU recién instalada (la lista completa se actualiza cada 12 horas: la app todavía no la conoce) */
     r = await call('PATCH', '/api/doc/clientes/c001', { data: { items: { q1: { id: 'q1', nombre: 'Instalacion Sin Equipo', estado: 'activo' }, q2: { id: 'q2', nombre: 'Instalacion Con Equipo', estado: 'activo', equipo: 'TPLGNUEVA001' } } } }, A);
     r = await call('POST', '/api/olt/leer-ahora', { cid: 'q1' }, T);
