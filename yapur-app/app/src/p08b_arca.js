@@ -281,7 +281,7 @@ function ventaNueva(recargar){
   openModal({title:'Nueva venta',html:`<p class="small muted">Se emite una factura real por el punto de venta de la otra actividad. Una vez emitida no se modifica: si hay un error se anula con una nota de crédito.</p>
     ${F('Descripción','vt-det','<input id="vt-det" maxlength="100" value="VENTA">')}
     ${F('DNI o CUIT del cliente','vt-doc','<input id="vt-doc" inputmode="numeric" maxlength="13">','Si queda vacío sale a «Consumidor final». Con CUIT: a un Responsable Inscripto le sale Factura A; con Consumidor final, Exento o No categorizado sale Factura B.')}
-    ${F('Nombre o razón social','vt-nom','<input id="vt-nom" maxlength="100" placeholder="Consumidor final">','ARCA no completa el nombre desde acá: escribilo si querés que figure.')}
+    ${F('Nombre o razón social','vt-nom','<input id="vt-nom" maxlength="100" placeholder="Consumidor final">')}<div class="hint" id="vt-nom-h" role="status" style="margin-top:-8px">Con el DNI o el CUIT el nombre se completa solo desde ARCA. Si queda vacío sale «Consumidor final».</div>
     <div id="vt-cuit" hidden>${F('Condición del cliente frente al IVA','vt-iva','<select id="vt-iva"><option value="5">Consumidor final</option><option value="1">Responsable Inscripto</option><option value="6">Monotributista</option><option value="4">IVA Sujeto Exento</option><option value="7">No categorizado</option></select>')}
       <div id="vt-tipo-box">${F('Tipo de factura','vt-tipo','<select id="vt-tipo"><option value="1">Factura A (IVA discriminado)</option><option value="6">Factura B</option></select>')}</div></div>
     ${F('Importe (con IVA incluido)','vt-monto','<input id="vt-monto" inputmode="decimal" placeholder="0,00">')}
@@ -293,6 +293,29 @@ function ventaNueva(recargar){
       let ult='',ivaAnt='';
       const sync=()=>{const d=doc.value.replace(/\D/g,'');$('#vt-cuit',el).hidden=d.length!==11;if(d.length===11&&d!==ult)iva.value=['20','23','24','27'].includes(d.slice(0,2))?'5':'1';ult=d;const v=iva.value,ab=['1','6'].includes(v),ts=$('#vt-tipo',el);$('#vt-tipo-box',el).hidden=!ab;if(!ab)ts.value='6';else if(v!==ivaAnt)ts.value='1';ts.options[1].disabled=v==='1';ivaAnt=v;$('#vt-tj',el).hidden=!['debito','credito'].includes(pago.value);};
       [doc,iva,pago].forEach(x=>x.addEventListener('input',sync));sync();
+      /* con el DNI (o CUIT/CUIL) escrito busca el nombre en el padrón de ARCA: lo completa solo si el nombre está vacío (o es uno que puso ARCA antes), y si ya hay otro lo ofrece */
+      const nomIn=$('#vt-nom',el),nomH=$('#vt-nom-h',el),base=nomH.textContent;let tm=0,visto='',auto='',tk=0;
+      const poner=n=>{nomIn.value=n;auto=n;};
+      const mostrar=(ps,d)=>{
+        nomH.className='hint';
+        if(!ps.length){nomH.textContent='ARCA no tiene a nadie con ese '+(d.length===11?'CUIT/CUIL':'DNI')+'. Escribí el nombre a mano o dejalo vacío: sale «Consumidor final».';return;}
+        const vacio=!nomIn.value.trim()||nomIn.value===auto;
+        if(ps.length===1&&vacio){poner(ps[0].nombre);nomH.className='hint ok';nomH.textContent='✔ Nombre completado desde ARCA: '+ps[0].nombre+'. Revisalo con el cliente.';return;}
+        if(ps.length===1&&norm(nomIn.value)===norm(ps[0].nombre)){nomH.className='hint ok';nomH.textContent='✔ El nombre coincide con ARCA.';return;}
+        nomH.innerHTML=(ps.length===1?'ARCA dice:':'Hay '+ps.length+' personas con ese número, elegí una:')+ps.map((p,i)=>' <button type="button" class="btn small" data-pn="'+i+'">'+esc(p.nombre)+(ps.length>1?' ('+esc(p.doc)+')':'')+'</button>').join('');
+        nomH.onclick=e=>{const b=e.target.closest('[data-pn]');if(!b)return;poner(ps[Number(b.dataset.pn)].nombre);nomH.className='hint ok';nomH.textContent='✔ Nombre completado desde ARCA: '+nomIn.value+'.';};
+      };
+      const buscar=async d=>{
+        if(d===visto)return;visto=d;const mi=++tk;nomH.className='hint';nomH.onclick=null;nomH.textContent='Buscando el nombre en ARCA…';
+        try{const r=await NET.api('GET','/api/padron?doc='+d,undefined,{noKick:true,timeout:30000});if(mi!==tk)return;mostrar(r.personas||[],d);}
+        catch(e){if(mi!==tk)return;visto='';nomH.className='hint bad';nomH.textContent=((e&&e.message)||'No se pudo buscar el nombre en ARCA.')+' Escribí el nombre a mano o dejalo vacío: sale «Consumidor final».';}
+      };
+      doc.addEventListener('input',()=>{
+        clearTimeout(tm);const d=docDigits(doc.value);
+        if(d!==visto&&auto&&nomIn.value===auto){nomIn.value='';auto='';}   /* el nombre que puso ARCA era de otro número: no se factura a nombre de otro */
+        if(!(d.length===8||d.length===7||(d.length===11&&cuitOk(doc.value)))){tk++;visto='';nomH.className='hint';nomH.onclick=null;nomH.textContent=base;return;}
+        tm=setTimeout(()=>buscar(d),d.length===7?1200:300);
+      });
       $('#vt-go',el).addEventListener('click',async ev=>{
         const b=ev.currentTarget,dn=doc.value.replace(/\D/g,''),monto=num($('#vt-monto',el).value);
         if(dn&&dn.length!==11&&(dn.length<7||dn.length>8))return toast('El DNI tiene 7 u 8 números y el CUIT 11.','bad');
