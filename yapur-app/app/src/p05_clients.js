@@ -297,7 +297,7 @@ function openClient(id){
     ${can('cobrar')&&instSaldo(c)>0?`<div class="notice warn"><b>Instalación cobrada en parte:</b> faltan ${fmtMoney(instSaldo(c))}.<div class="actions start" style="margin-top:8px"><button class="btn small primary" type="button" data-act="cobrar-saldo">Cobrar el saldo</button></div></div>`:''}
     ${cuentaBlock(c)}
     <dl class="kv">${kv('Domicilio',esc((c.dir||'')+(c.loc?', '+c.loc:'')))}${kv('Referencia',esc(c.ref))}${kv('Teléfono',tel(c.tel))}${kv('Otro teléfono',tel(c.tel2))}${can('dni')?kv('DNI / CUIT / CUIL',esc(fmtDoc(c.dni))):''}
-      ${kv('Plan',pl?esc(pl.nombre)+' · '+esc(planSpeed(pl))+(can('precios')?' · '+fmtMoney(priceBase(c))+'/mes':''):(puedePlan(c)?'<span class="muted">Todavía sin elegir</span>':''))}${extrasVis(c).length?kv('Servicios adicionales',extrasVis(c).map(s=>esc(s.nombre)+(can('precios')?' · '+fmtMoney(planNow(s))+'/mes':'')).join('<br>')):''}${can('precios')&&extrasVis(c).length?kv('Total por mes','<b>'+fmtMoney(b.price)+'</b>'):''}${kv('Tecnología',esc(TECNOS[c.tec]||''))}${kv('Usuario',c.usuario?`<span class="mono">${esc(c.usuario)}</span>`:'')}${kv('IP',c.ip?ipLinks(c):'')}${kv('Nodo o torre',esc(c.nodo))}${kv('Caja NAP',napLine(c))}${kv('Equipo',c.equipo?`<span class="mono">${esc(c.equipo)}</span>`:'')}
+      ${kv('Plan',pl?esc(pl.nombre)+' · '+esc(planSpeed(pl))+(can('precios')?' · '+fmtMoney(priceBase(c))+'/mes':''):(puedePlan(c)?'<span class="muted">Todavía sin elegir</span>':''))}${extrasVis(c).length?kv('Servicios adicionales',extrasVis(c).map(s=>esc(s.nombre)+(can('precios')?' · '+fmtMoney(planNow(s))+'/mes':'')).join('<br>')):''}${can('precios')&&extrasVis(c).length?kv('Total por mes','<b>'+fmtMoney(b.price)+'</b>'):''}${kv('Tecnología',esc(TECNOS[c.tec]||''))}${kv('Usuario',c.usuario?`<span class="mono">${esc(c.usuario)}</span>`:'')}${kv('IP',c.ip?ipLinks(c):'')}${kv('Router',ipRouter(c))}${kv('Nodo o torre',esc(c.nodo))}${kv('Caja NAP',napLine(c))}${kv('Equipo',c.equipo?`<span class="mono">${esc(c.equipo)}</span>`:'')}
       ${kv('Alta',esc(dmy(c.alta)))}${can('cobrar')||can('caja')?kv('Ciclo de cobro','Ciclo '+cicloOf(c)+': '+esc(cicloTxt(cicloOf(c)))):''}${kv('Notas',esc(c.notas))}</dl>
     <div class="geo"><div class="legend small muted">Cómo llegar</div><div class="actions start">${geoActions(c)}${can('ubicacion')?`<button class="btn small ghost" type="button" data-act="ubicacion">${hasGeo(c)?'Cambiar ubicación':'Cargar ubicación'}</button>`:''}</div></div>
     ${pingBlock(c)}
@@ -400,6 +400,14 @@ function ipLinks(c){
   const ips=ipsDe(c);
   if(!ips.length)return `<span class="mono">${esc(c.ip)}</span>`;
   return ips.map(ip=>`<a class="mono" href="http://${ip}" target="_blank" rel="noopener" title="Abrir la antena o el router">${ip}</a>`).join(' · ');
+}
+/* el router del cliente detrás de su antena: la IP es la de la antena y al router se entra por un puerto redirigido (http://IP:8080, :8888…).
+   Con el puerto guardado en la ficha (Editar → «Puerto del router») sale un solo enlace; si no, en las antenas se ofrecen los dos que más se usan. En fibra la IP ya es la del router. */
+function ipRouter(c){
+  const ips=ipsDe(c);if(ips.length!==1||c.estado==='baja')return '';
+  const ip=ips[0],p=Number(c.rtPuerto)||0,lk=n=>`<a class="mono" href="http://${ip}:${n}" target="_blank" rel="noopener" title="Abrir el panel del router">${ip}:${n}</a>`;
+  if(p>=1&&p<=65535)return lk(p);
+  return c.tec==='wireless'?lk(8080)+' · '+lk(8888)+'<div class="hint">Probá cuál abre el panel del router y guardalo en Editar → Puerto del router.</div>':'';
 }
 /* ===== una IP no puede estar en dos clientes =====
    Los cortes automáticos y la cola del router trabajan por IP: si dos clientes comparten una, cortar a uno corta también al otro.
@@ -711,6 +719,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       ${guia?'<details class="qsec" id="cf-tecnicos" style="margin-bottom:10px"><summary>Usuario, IP, nodo, equipo y caja (corregir a mano)</summary><div class="form" style="margin-top:10px">':''}
       <div class="grid2">${F('Tecnología','cf-tec',`<select id="cf-tec"><option value="">Sin definir</option>${Object.entries(TECNOS).map(([k,v])=>opt(k,v,k===c.tec)).join('')}</select>`)}${F('Usuario (PPPoE o similar)','cf-usuario',`<input id="cf-usuario" class="mono" autocomplete="off" value="${esc(c.usuario||'')}">`)}</div>
       <div class="grid2">${F('IP del cliente','cf-ip',`<input id="cf-ip" class="mono" inputmode="decimal" autocomplete="off" placeholder="192.168.100.4" value="${esc(c.ip||'')}">`,'Es el target de su cola en MikroTik. <span id="cf-ip-h"></span>')}${nodoFieldHTML(c,'cf')}</div>
+      ${F('Puerto del router (opcional)','cf-rtp',`<input id="cf-rtp" class="mono" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="8080" value="${esc(c.rtPuerto||'')}">`,'Si el router del cliente está detrás de la antena: el puerto con el que se entra a su panel (8080, 8888, 80…). Vacío: en la ficha se ofrecen el 8080 y el 8888.')}
       ${F('Equipo (serie de ONU o MAC)','cf-equipo',`<input id="cf-equipo" class="mono" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(c.equipo||'')}">`,'Es el código de la etiqueta del equipo: la serie (TPLG…) o la MAC. <b>No</b> el nombre ni el modelo. <div id="cf-equipo-st" aria-live="polite"></div>')}
       ${can('red')?`<div class="notice info" id="cf-nap-antena" hidden></div><div class="fgroup" id="cf-nap-box">${napFieldHTML(c)}</div>`:''}
       ${guia?'</div></details>':''}</fieldset>
@@ -847,7 +856,8 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
     $('#cform',el).addEventListener('submit',async e=>{
       e.preventDefault();
       const g=read();if(g.invalid)return toast('Revisá las coordenadas','bad');
-      const patch={ref:v('cf-ref'),lat:g.empty?null:g.lat,lng:g.empty?null:g.lng,tec:v('cf-tec')||null,usuario:v('cf-usuario'),ip:v('cf-ip'),nodo:v('cf-nodo'),equipo:v('cf-equipo')};
+      const rtp=v('cf-rtp').replace(/\s/g,'');if(rtp&&(!/^\d{1,5}$/.test(rtp)||Number(rtp)<1||Number(rtp)>65535)){const n=$('#cf-rtp',el);if(n)n.focus();return toast('Puerto del router: es un número del 1 al 65535 (por ejemplo 8080).','bad');}
+      const patch={ref:v('cf-ref'),lat:g.empty?null:g.lat,lng:g.empty?null:g.lng,tec:v('cf-tec')||null,usuario:v('cf-usuario'),ip:v('cf-ip'),nodo:v('cf-nodo'),equipo:v('cf-equipo'),rtPuerto:rtp?Number(rtp):null};
       /* el equipo tiene que ser el código de la etiqueta (serie o MAC), no el nombre o el modelo; si no se tocó, queda como estaba */
       if(patch.equipo&&patch.equipo!==String(old&&old.equipo||'').trim()){const k=onuIdCheck(patch.equipo);if(!k.ok){const dt=$('#cf-tecnicos',el);if(dt)dt.open=true;const n=$('#cf-equipo',el);if(n)n.focus();return toast('Equipo: '+k.msg,'bad');}patch.equipo=k.val;}
       /* una IP no puede estar en dos clientes: se frena al cambiarla o cargarla (si ya venía repetida de antes se informa en Clientes → IP repetida, y no impide guardar otros datos) */

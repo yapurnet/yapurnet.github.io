@@ -241,6 +241,7 @@ function guard(u, p, coll, existing, patch, ctx) {
     for (const id of Object.keys(items)) {
       const nw = items[id], prev = old[id];
       if (!isPlain(nw)) return 'Formato inválido.';
+      if ('rtPuerto' in nw && nw.rtPuerto != null && !(Number.isInteger(nw.rtPuerto) && nw.rtPuerto >= 1 && nw.rtPuerto <= 65535)) return 'El puerto del router tiene que ser un número del 1 al 65535.';
       const malComodato = guardComodato(p, nw, prev);
       if (malComodato) return malComodato;
       const malMig = guardMigraciones(u, nw, prev);
