@@ -1715,7 +1715,7 @@ function openClient(id){
     ${can('cobrar')&&instSaldo(c)>0?`<div class="notice warn"><b>Instalación cobrada en parte:</b> faltan ${fmtMoney(instSaldo(c))}.<div class="actions start" style="margin-top:8px"><button class="btn small primary" type="button" data-act="cobrar-saldo">Cobrar el saldo</button></div></div>`:''}
     ${cuentaBlock(c)}
     <dl class="kv">${kv('Domicilio',esc((c.dir||'')+(c.loc?', '+c.loc:'')))}${kv('Referencia',esc(c.ref))}${kv('Teléfono',tel(c.tel))}${kv('Otro teléfono',tel(c.tel2))}${can('dni')?kv('DNI / CUIT / CUIL',esc(fmtDoc(c.dni))):''}
-      ${kv('Plan',pl?esc(pl.nombre)+' · '+esc(planSpeed(pl))+(can('precios')?' · '+fmtMoney(priceBase(c))+'/mes':''):(puedePlan(c)?'<span class="muted">Todavía sin elegir</span>':''))}${extrasVis(c).length?kv('Servicios adicionales',extrasVis(c).map(s=>esc(s.nombre)+(can('precios')?' · '+fmtMoney(planNow(s))+'/mes':'')).join('<br>')):''}${can('precios')&&extrasVis(c).length?kv('Total por mes','<b>'+fmtMoney(b.price)+'</b>'):''}${kv('Tecnología',esc(TECNOS[c.tec]||''))}${kv('Usuario',c.usuario?`<span class="mono">${esc(c.usuario)}</span>`:'')}${kv('IP',c.ip?`<span class="mono">${esc(c.ip)}</span>`:'')}${kv('Nodo o torre',esc(c.nodo))}${kv('Caja NAP',napLine(c))}${kv('Equipo',c.equipo?`<span class="mono">${esc(c.equipo)}</span>`:'')}
+      ${kv('Plan',pl?esc(pl.nombre)+' · '+esc(planSpeed(pl))+(can('precios')?' · '+fmtMoney(priceBase(c))+'/mes':''):(puedePlan(c)?'<span class="muted">Todavía sin elegir</span>':''))}${extrasVis(c).length?kv('Servicios adicionales',extrasVis(c).map(s=>esc(s.nombre)+(can('precios')?' · '+fmtMoney(planNow(s))+'/mes':'')).join('<br>')):''}${can('precios')&&extrasVis(c).length?kv('Total por mes','<b>'+fmtMoney(b.price)+'</b>'):''}${kv('Tecnología',esc(TECNOS[c.tec]||''))}${kv('Usuario',c.usuario?`<span class="mono">${esc(c.usuario)}</span>`:'')}${kv('IP',c.ip?ipLinks(c):'')}${kv('Nodo o torre',esc(c.nodo))}${kv('Caja NAP',napLine(c))}${kv('Equipo',c.equipo?`<span class="mono">${esc(c.equipo)}</span>`:'')}
       ${kv('Alta',esc(dmy(c.alta)))}${can('cobrar')||can('caja')?kv('Ciclo de cobro','Ciclo '+cicloOf(c)+': '+esc(cicloTxt(cicloOf(c)))):''}${kv('Notas',esc(c.notas))}</dl>
     <div class="geo"><div class="legend small muted">Cómo llegar</div><div class="actions start">${geoActions(c)}${can('ubicacion')?`<button class="btn small ghost" type="button" data-act="ubicacion">${hasGeo(c)?'Cambiar ubicación':'Cargar ubicación'}</button>`:''}</div></div>
     ${pingBlock(c)}
@@ -1813,6 +1813,12 @@ function ipUnica(t){
   const ip=m.slice(1).map(Number).join('.');
   return ip==='0.0.0.0'||ip.startsWith('127.')?'':ip;
 }
+/* la IP de la ficha es un enlace: al tocarla se abre la página de la antena o del router del cliente (http://IP, desde la red de la empresa). Si hay varias IP, cada una es su enlace. */
+function ipLinks(c){
+  const ips=ipsDe(c);
+  if(!ips.length)return `<span class="mono">${esc(c.ip)}</span>`;
+  return ips.map(ip=>`<a class="mono" href="http://${ip}" target="_blank" rel="noopener" title="Abrir la antena o el router">${ip}</a>`).join(' · ');
+}
 /* ===== una IP no puede estar en dos clientes =====
    Los cortes automáticos y la cola del router trabajan por IP: si dos clientes comparten una, cortar a uno corta también al otro.
    La ficha de un cliente puede traer varias IP separadas por coma, espacio o punto y coma. Un cliente dado de baja ya no ocupa su IP (queda libre para el que lo reemplaza). */
@@ -1857,7 +1863,7 @@ function pingBlock(c){
   if(!ip)return `<div class="hint" id="png-box">Para probar la conexión, el cliente tiene que tener <b>una sola IP</b> cargada en su ficha.</div>`;
   pingArmar();
   return `<div class="card flat" id="png-box"><div class="head-row"><h3>Conexión</h3><button class="btn small" type="button" data-act="ping" id="png-btn">Probar conexión</button></div>
-    <div id="png-out" class="hint" aria-live="polite">Un router de la empresa hace el ping a <span class="mono">${esc(ip)}</span> y te dice si responde.</div></div>`;
+    <div id="png-out" class="hint" aria-live="polite">Un router de la empresa hace el ping a <span class="mono">${esc(ip)}</span> y te dice si responde. Tocá la IP de arriba para abrir su antena o router.</div></div>`;
 }
 /* tarjeta «Caídas» de la ficha: se pide al servidor al abrirla (son pocas filas) y solo se muestra si hay algo para mostrar (la ONU del cliente o su nodo medido) */
 function caidasBlock(c){
@@ -10625,7 +10631,7 @@ VIEWS.resumen={
       aparece «Hay una versión nueva» con el botón Actualizar (recarga y listo; en el APK no hace falta reinstalar nada).
    2) APK nuevo (solo dentro del APK): el flujo que compila el APK publica yapur-version.json en el sitio de GitHub.
       Si el APK instalado es anterior, aparece «Hay un APK nuevo» con el botón Descargar. */
-const BUILD='26cc9abc68';
+const BUILD='90ad5f0244';
 const APK_INFO_URL='https://yapurnet.github.io/yapur-version.json';
 const UPD={web:'',apk:null,hide:{}};
 const verNum=s=>{const m=/^(\d+)\.(\d+)/.exec(String(s||'').trim());return m?Number(m[1])*100000+Number(m[2]):0;};

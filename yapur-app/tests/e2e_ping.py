@@ -114,6 +114,9 @@ async def main():
         check('al abrir la ficha de un cliente con IP el router pasa a consultar seguido', st == 200 and txt == '', (st, txt))
         await pl.wait_for_selector('#png-btn', timeout=5000)
         check('la ficha muestra «Probar conexión» y la IP que se va a probar', '10.10.0.5' in await pl.inner_text('#png-out'))
+        ips = await pl.eval_on_selector_all('[role=dialog] a.mono[href^="http://"]', "e=>e.map(x=>[x.getAttribute('href'),x.target,x.textContent])")
+        await pl.screenshot(path='/tmp/vis/ip_link.png')
+        check('en la ficha la IP es un enlace que abre la antena o el router (http://IP en otra pestaña)', ips == [['http://10.10.0.5', '_blank', '10.10.0.5']], ips)
         for rec, esperado, no_debe in [(4, 'Responde · 4 de 4', 'pérdidas'), (2, 'Responde con pérdidas · 2 de 4', None), (0, 'No responde · 0 de 4', None)]:
             tarea = asyncio.create_task(router_atiende(tk, rec))
             await pl.click('#png-btn')
@@ -149,6 +152,8 @@ async def main():
         await pl.evaluate("openClient('cDos')")
         await pl.wait_for_selector('#png-box', timeout=5000)
         check('un cliente con dos IP juntas tampoco se prueba', await pl.query_selector('#png-btn') is None and 'una sola IP' in await pl.inner_text('#png-box'))
+        ips2 = await pl.eval_on_selector_all('[role=dialog] a.mono[href^="http://"]', "e=>e.map(x=>x.getAttribute('href'))")
+        check('con dos IP cada una es su propio enlace', len(ips2) == 2 and all(x.startswith('http://') for x in ips2), ips2)
         await ctxL.close()
 
         # 6) quien tiene el permiso apagado no ve nada
