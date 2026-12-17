@@ -41,11 +41,11 @@ const EGRESO_CATS = ['retiro', 'proveedor', 'devolucion', 'saldo_favor', 'equipo
 const canSeeEgresos = (u, p) => u.role === 'admin' || p.caja || p.resumen;
 const ID_RE = /^[A-Za-z0-9_.:-]{1,80}$/;
 const USER_RE = /^[a-z0-9._-]{2,32}$/;
-const PERM_KEYS = ['clientesTodos', 'telefono', 'dni', 'editarClientes', 'altaCampo', 'ubicacion', 'ordenesTodas', 'crearOrdenes', 'operarOrdenes', 'precios', 'cobrar', 'caja', 'anular', 'promesas', 'resumen', 'red', 'redPlano', 'redPlanoCajas', 'redSplitters', 'cobrarCampo', 'verTecnicos', 'ping', 'verPlan', 'elegirPlan', 'comodato', 'contratosGestion', 'ventasOtra', 'soloVentas'];
+const PERM_KEYS = ['clientesTodos', 'telefono', 'dni', 'editarClientes', 'altaCampo', 'ubicacion', 'ordenesTodas', 'crearOrdenes', 'operarOrdenes', 'precios', 'cobrar', 'caja', 'anular', 'promesas', 'resumen', 'red', 'redPlano', 'redPlanoCajas', 'redSplitters', 'cobrarCampo', 'verTecnicos', 'ping', 'abrirRouter', 'verPlan', 'elegirPlan', 'comodato', 'contratosGestion', 'ventasOtra', 'soloVentas'];
 const MONEY = ['cobrar', 'caja', 'anular', 'promesas', 'resumen'];
 const PERM_DEF = {
-  tecnico: { clientesTodos: false, telefono: true, dni: false, editarClientes: false, altaCampo: true, ubicacion: true, ordenesTodas: false, crearOrdenes: true, operarOrdenes: true, precios: false, cobrar: false, caja: false, anular: false, promesas: false, resumen: false, red: true, redPlano: false, redPlanoCajas: false, redSplitters: false, cobrarCampo: false, verTecnicos: false, ping: true, verPlan: false, elegirPlan: true, comodato: true, contratosGestion: false },
-  oficina: { clientesTodos: true, telefono: true, dni: true, editarClientes: true, altaCampo: true, ubicacion: true, ordenesTodas: true, crearOrdenes: true, operarOrdenes: true, precios: true, cobrar: true, caja: true, anular: false, promesas: true, resumen: false, red: true, redPlano: true, redPlanoCajas: false, redSplitters: true, cobrarCampo: false, verTecnicos: false, ping: true, verPlan: true, elegirPlan: true, comodato: true, contratosGestion: true }
+  tecnico: { clientesTodos: false, telefono: true, dni: false, editarClientes: false, altaCampo: true, ubicacion: true, ordenesTodas: false, crearOrdenes: true, operarOrdenes: true, precios: false, cobrar: false, caja: false, anular: false, promesas: false, resumen: false, red: true, redPlano: false, redPlanoCajas: false, redSplitters: false, cobrarCampo: false, verTecnicos: false, ping: true, abrirRouter: false, verPlan: false, elegirPlan: true, comodato: true, contratosGestion: false },
+  oficina: { clientesTodos: true, telefono: true, dni: true, editarClientes: true, altaCampo: true, ubicacion: true, ordenesTodas: true, crearOrdenes: true, operarOrdenes: true, precios: true, cobrar: true, caja: true, anular: false, promesas: true, resumen: false, red: true, redPlano: true, redPlanoCajas: false, redSplitters: true, cobrarCampo: false, verTecnicos: false, ping: true, abrirRouter: true, verPlan: true, elegirPlan: true, comodato: true, contratosGestion: true }
 };
 const ROLES = ['admin', 'oficina', 'tecnico'];
 const isPlain = o => o && typeof o === 'object' && !Array.isArray(o);
@@ -242,6 +242,7 @@ function guard(u, p, coll, existing, patch, ctx) {
       const nw = items[id], prev = old[id];
       if (!isPlain(nw)) return 'Formato inválido.';
       if ('rtPuerto' in nw && nw.rtPuerto != null && !(Number.isInteger(nw.rtPuerto) && nw.rtPuerto >= 1 && nw.rtPuerto <= 65535)) return 'El puerto del router tiene que ser un número del 1 al 65535.';
+      if ('rtPuerto' in nw && (nw.rtPuerto ?? null) !== ((prev && prev.rtPuerto) ?? null) && !p.abrirRouter) return 'Tu usuario no puede cambiar el puerto del router.';
       const malComodato = guardComodato(p, nw, prev);
       if (malComodato) return malComodato;
       const malMig = guardMigraciones(u, nw, prev);

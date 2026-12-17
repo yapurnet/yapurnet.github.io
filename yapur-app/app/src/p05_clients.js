@@ -398,13 +398,13 @@ function ipUnica(t){
 /* la IP de la ficha es un enlace: al tocarla se abre la página de la antena o del router del cliente (http://IP, desde la red de la empresa). Si hay varias IP, cada una es su enlace. */
 function ipLinks(c){
   const ips=ipsDe(c);
-  if(!ips.length)return `<span class="mono">${esc(c.ip)}</span>`;
+  if(!ips.length||!can('abrirRouter'))return `<span class="mono">${esc(c.ip)}</span>`;
   return ips.map(ip=>`<a class="mono" href="http://${ip}" target="_blank" rel="noopener" title="Abrir la antena o el router">${ip}</a>`).join(' · ');
 }
 /* el router del cliente detrás de su antena: la IP es la de la antena y al router se entra por un puerto redirigido (http://IP:8080, :8888…).
    Con el puerto guardado en la ficha (Editar → «Puerto del router») sale un solo enlace; si no, en las antenas se ofrecen los dos que más se usan. En fibra la IP ya es la del router. */
 function ipRouter(c){
-  const ips=ipsDe(c);if(ips.length!==1||c.estado==='baja')return '';
+  const ips=ipsDe(c);if(!can('abrirRouter')||ips.length!==1||c.estado==='baja')return '';
   const ip=ips[0],p=Number(c.rtPuerto)||0,lk=n=>`<a class="mono" href="http://${ip}:${n}" target="_blank" rel="noopener" title="Abrir el panel del router">${ip}:${n}</a>`;
   if(p>=1&&p<=65535)return lk(p);
   return c.tec==='wireless'?lk(8080)+' · '+lk(8888)+'<div class="hint">Probá cuál abre el panel del router y guardalo en Editar → Puerto del router.</div>':'';
@@ -453,7 +453,7 @@ function pingBlock(c){
   if(!ip)return `<div class="hint" id="png-box">Para probar la conexión, el cliente tiene que tener <b>una sola IP</b> cargada en su ficha.</div>`;
   pingArmar();
   return `<div class="card flat" id="png-box"><div class="head-row"><h3>Conexión</h3><button class="btn small" type="button" data-act="ping" id="png-btn">Probar conexión</button></div>
-    <div id="png-out" class="hint" aria-live="polite">Un router de la empresa hace el ping a <span class="mono">${esc(ip)}</span> y te dice si responde. Tocá la IP de arriba para abrir su antena o router.</div></div>`;
+    <div id="png-out" class="hint" aria-live="polite">Un router de la empresa hace el ping a <span class="mono">${esc(ip)}</span> y te dice si responde. ${can('abrirRouter')?'Tocá la IP de arriba para abrir su antena o router.':''}</div></div>`;
 }
 /* tarjeta «Caídas» de la ficha: se pide al servidor al abrirla (son pocas filas) y solo se muestra si hay algo para mostrar (la ONU del cliente o su nodo medido) */
 function caidasBlock(c){
@@ -719,7 +719,7 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
       ${guia?'<details class="qsec" id="cf-tecnicos" style="margin-bottom:10px"><summary>Usuario, IP, nodo, equipo y caja (corregir a mano)</summary><div class="form" style="margin-top:10px">':''}
       <div class="grid2">${F('Tecnología','cf-tec',`<select id="cf-tec"><option value="">Sin definir</option>${Object.entries(TECNOS).map(([k,v])=>opt(k,v,k===c.tec)).join('')}</select>`)}${F('Usuario (PPPoE o similar)','cf-usuario',`<input id="cf-usuario" class="mono" autocomplete="off" value="${esc(c.usuario||'')}">`)}</div>
       <div class="grid2">${F('IP del cliente','cf-ip',`<input id="cf-ip" class="mono" inputmode="decimal" autocomplete="off" placeholder="192.168.100.4" value="${esc(c.ip||'')}">`,'Es el target de su cola en MikroTik. <span id="cf-ip-h"></span>')}${nodoFieldHTML(c,'cf')}</div>
-      ${F('Puerto del router (opcional)','cf-rtp',`<input id="cf-rtp" class="mono" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="8080" value="${esc(c.rtPuerto||'')}">`,'Si el router del cliente está detrás de la antena: el puerto con el que se entra a su panel (8080, 8888, 80…). Vacío: en la ficha se ofrecen el 8080 y el 8888.')}
+      ${can('abrirRouter')?F('Puerto del router (opcional)','cf-rtp',`<input id="cf-rtp" class="mono" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="8080" value="${esc(c.rtPuerto||'')}">`,'Si el router del cliente está detrás de la antena: el puerto con el que se entra a su panel (8080, 8888, 80…). Vacío: en la ficha se ofrecen el 8080 y el 8888.'):''}
       ${F('Equipo (serie de ONU o MAC)','cf-equipo',`<input id="cf-equipo" class="mono" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(c.equipo||'')}">`,'Es el código de la etiqueta del equipo: la serie (TPLG…) o la MAC. <b>No</b> el nombre ni el modelo. <div id="cf-equipo-st" aria-live="polite"></div>')}
       ${can('red')?`<div class="notice info" id="cf-nap-antena" hidden></div><div class="fgroup" id="cf-nap-box">${napFieldHTML(c)}</div>`:''}
       ${guia?'</div></details>':''}</fieldset>
@@ -856,8 +856,9 @@ function openClientForm(id,pre){   /* pre: datos de partida para un cliente nuev
     $('#cform',el).addEventListener('submit',async e=>{
       e.preventDefault();
       const g=read();if(g.invalid)return toast('Revisá las coordenadas','bad');
-      const rtp=v('cf-rtp').replace(/\s/g,'');if(rtp&&(!/^\d{1,5}$/.test(rtp)||Number(rtp)<1||Number(rtp)>65535)){const n=$('#cf-rtp',el);if(n)n.focus();return toast('Puerto del router: es un número del 1 al 65535 (por ejemplo 8080).','bad');}
-      const patch={ref:v('cf-ref'),lat:g.empty?null:g.lat,lng:g.empty?null:g.lng,tec:v('cf-tec')||null,usuario:v('cf-usuario'),ip:v('cf-ip'),nodo:v('cf-nodo'),equipo:v('cf-equipo'),rtPuerto:rtp?Number(rtp):null};
+      const rtpEl=$('#cf-rtp',el),rtp=rtpEl?rtpEl.value.replace(/\s/g,''):'';if(rtp&&(!/^\d{1,5}$/.test(rtp)||Number(rtp)<1||Number(rtp)>65535)){const n=$('#cf-rtp',el);if(n)n.focus();return toast('Puerto del router: es un número del 1 al 65535 (por ejemplo 8080).','bad');}
+      const patch={ref:v('cf-ref'),lat:g.empty?null:g.lat,lng:g.empty?null:g.lng,tec:v('cf-tec')||null,usuario:v('cf-usuario'),ip:v('cf-ip'),nodo:v('cf-nodo'),equipo:v('cf-equipo')};
+      if(rtpEl)patch.rtPuerto=rtp?Number(rtp):null;   /* el campo solo existe con el permiso «abrirRouter» */
       /* el equipo tiene que ser el código de la etiqueta (serie o MAC), no el nombre o el modelo; si no se tocó, queda como estaba */
       if(patch.equipo&&patch.equipo!==String(old&&old.equipo||'').trim()){const k=onuIdCheck(patch.equipo);if(!k.ok){const dt=$('#cf-tecnicos',el);if(dt)dt.open=true;const n=$('#cf-equipo',el);if(n)n.focus();return toast('Equipo: '+k.msg,'bad');}patch.equipo=k.val;}
       /* una IP no puede estar en dos clientes: se frena al cambiarla o cargarla (si ya venía repetida de antes se informa en Clientes → IP repetida, y no impide guardar otros datos) */

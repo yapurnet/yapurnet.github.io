@@ -27,6 +27,17 @@ async def main():
     for k, c in cl.items(): api('PATCH', '/api/doc/clientes/' + shard(k), {'data': {'items': {k: c}}}, TA)
     api('POST', '/api/users', {'usuario': 'laura', 'nombre': 'Laura Oficina', 'role': 'oficina', 'clave': 'laura1'}, TA)
     TL = api('POST', '/api/login', {'usuario': 'laura', 'clave': 'laura1'})[1]['token']
+    api('POST', '/api/users', {'usuario': 'pedro', 'nombre': 'Pedro Tecnico', 'role': 'tecnico', 'clave': 'pedro1'}, TA)
+    api('POST', '/api/users', {'usuario': 'sofia', 'nombre': 'Sofia Oficina', 'role': 'oficina', 'clave': 'sofia1'}, TA)
+    us = api('GET', '/api/users', None, TA)[1]['users']
+    pedro = next(u for u in us if u['usuario'] == 'pedro'); sofia = next(u for u in us if u['usuario'] == 'sofia')
+    TP = api('POST', '/api/login', {'usuario': 'pedro', 'clave': 'pedro1'})[1]['token']
+    hoy = time.strftime('%Y-%m-%d'); cur = time.strftime('%Y-%m')
+    api('PATCH', '/api/doc/ordenes/' + cur, {'data': {'items': {'o1': {'tipo': 'falla', 'clientId': 'ca', 'estado': 'pendiente', 'prioridad': 'normal', 'fecha': hoy, 'creado': hoy, 'tecnico': pedro['id']}}}}, TA)
+    st, j = api('PATCH', '/api/doc/clientes/' + shard('ca'), {'data': {'items': {'ca': {'rtPuerto': 8080}}}}, TP)
+    check('un técnico no puede guardar el puerto del router (el servidor lo rechaza)', st == 403 and 'puerto del router' in json.dumps(j), (st, j))
+    st, j = api('PATCH', '/api/doc/clientes/' + shard('ca'), {'data': {'items': {'ca': {'rtPuerto': None}}}}, TP)
+    check('si el campo viene sin cambios (vacío como estaba), no lo frena', 'puerto del router' not in json.dumps(j), (st, j))
     st, j = api('PATCH', '/api/doc/clientes/' + shard('ca'), {'data': {'items': {'ca': {'rtPuerto': 99999}}}}, TL)
     check('el servidor no acepta un puerto fuera de 1 a 65535 (usuario de oficina)', st == 403, (st, j))
     st, j = api('PATCH', '/api/doc/clientes/' + shard('ca'), {'data': {'items': {'ca': {'rtPuerto': 'abc'}}}}, TL)
@@ -77,6 +88,39 @@ async def main():
         await pg.wait_for_function("S.clientes.get('ca').rtPuerto==null", timeout=8000)
         await abrir('ca')
         check('vaciar el campo vuelve a ofrecer el 8080 y el 8888', await enlaces() == ['http://192.168.100.96', 'http://192.168.100.96:8080', 'http://192.168.100.96:8888'], await enlaces())
+
+        async def entrar(user, clave, n):
+            c2 = await br.new_context(bypass_csp=True, viewport={'width': 390, 'height': 844}); await c2.route('**/fonts.g*/**', lambda r: r.abort())
+            q = await c2.new_page(); q.on('pageerror', lambda e: ERR.append('PAGEERROR ' + str(e)))
+            await q.goto(BASE, wait_until='domcontentloaded'); await q.wait_for_selector('#lg-form', timeout=8000)
+            await q.fill('#lg-user', user); await q.fill('#lg-pass', clave); await q.click('#lg-form button[type=submit]')
+            await q.wait_for_selector('#tabs .tab', timeout=10000); await q.wait_for_function("S.clientes.size>=%d" % n, timeout=10000)
+            return q
+        async def ficha(q, cid):
+            await q.evaluate("closeModal()")   # el aviso de ubicación del técnico
+            await q.evaluate("openClient('%s')" % cid); await q.wait_for_selector('[role=dialog] .kv, [role=dialog] h2'); await q.wait_for_timeout(300)
+            return await q.eval_on_selector_all('[role=dialog] a.mono[href^="http://"]', "e=>e.map(x=>x.getAttribute('href'))"), await q.inner_text('[role=dialog]')
+
+        tq = await entrar('pedro', 'pedro1', 1)
+        check('el técnico no tiene el permiso', await tq.evaluate("can('abrirRouter')") is False)
+        hl, txt = await ficha(tq, 'ca')
+        check('el técnico ve la IP como texto: sin enlaces ni fila «Router»', hl == [] and '192.168.100.96' in txt and 'Router' not in txt.replace('Probar', '') and ':8080' not in txt, (hl, txt[:300]))
+        check('y no le dice «Tocá la IP de arriba»', 'Tocá la IP' not in txt)
+        await tq.evaluate("closeModal()")
+        await tq.evaluate("openClientForm('ca')"); await tq.wait_for_selector('#cform')
+        check('el técnico no ve el campo «Puerto del router» al editar', await tq.query_selector('#cf-rtp') is None)
+        await tq.close()
+
+        sq = await entrar('sofia', 'sofia1', 3)
+        check('la oficina sí tiene el permiso', await sq.evaluate("can('abrirRouter')") is True)
+        hl, txt = await ficha(sq, 'cp')
+        check('la oficina ve los enlaces', hl == ['http://192.168.100.50', 'http://192.168.100.50:8888'], hl)
+        await sq.close()
+        st, j = api('PATCH', '/api/users/' + sofia['id'], {'permisos': {'abrirRouter': False}}, TA)
+        sq = await entrar('sofia', 'sofia1', 3)
+        hl, txt = await ficha(sq, 'cp')
+        check('si se le apaga el permiso a una usuaria de oficina, también vuelve a texto', hl == [] and '192.168.100.50' in txt, (hl, txt[:200]))
+        await sq.close()
         await br.close()
     check('sin errores de la página', not ERR, ERR[:3])
     print('%d ok, %d con fallas' % (sum(res), len(res) - sum(res))); sys.exit(0 if all(res) else 1)
