@@ -85,6 +85,7 @@ const PERMS=[
   ['redSplitters','Ver los splitters y la OLT','Apagado: el servidor no le manda los splitters ni la OLT, y no los puede cargar, editar ni borrar. Ve las cajas NAP y las botellas de empalme como siempre; lo que cuelga de un splitter sigue conectado, nomás no ve de cuál sale. Si tiene el plano completo, ve el plano simplificado de cajas.','Red'],
   ['verTecnicos','Ver dónde están los técnicos','Pestaña «Técnicos»: la ubicación que comparten en horario laboral y su recorrido del día. Cada técnico acepta un aviso antes de empezar.','Equipo'],
   ['ping','Probar la conexión de un cliente (ping)','Un router de la empresa hace el ping a la IP del cliente y dice si responde. Solo prueba clientes con la IP cargada en su ficha.','Clientes'],
+  ['abrirRouter','Abrir la antena o el router de un cliente','La IP de la ficha se vuelve un enlace que abre la antena, y aparece la fila «Router» (puerto 8080 / 8888) con el campo «Puerto del router» en Editar cliente. Solo funciona desde la red de la empresa o la VPN. Apagado: la IP se ve como texto.','Clientes'],
   ['verPlan','Ver el plan contratado de cada cliente','Apagado: el servidor no le manda el plan de los clientes ni la lista de planes, y no puede copiar la cola de MikroTik.','Clientes'],
   ['elegirPlan','Elegir el plan de un abonado por instalar','Al instalar, indica qué plan quiere el cliente nuevo. Recibe la lista de planes (sin precios) y el plan solo de los abonados «por instalar»: el de los clientes ya instalados sigue oculto. La oficina lo revisa antes de activar el servicio.','Clientes'],
   ['comodato','Cargar los equipos en comodato y hacer firmar el contrato','Lista de equipos prestados a cada cliente y contrato firmado con el dedo en el celular. Ve el estado de los contratos de sus clientes, pero no el DNI del titular.','Clientes'],
@@ -94,8 +95,8 @@ const PERMS=[
 ];
 const MONEY_PERMS=['cobrar','caja','anular','promesas','resumen'];
 const PERM_DEF={
-  tecnico:{clientesTodos:false,telefono:true,dni:false,editarClientes:false,altaCampo:true,ubicacion:true,ordenesTodas:false,crearOrdenes:true,operarOrdenes:true,precios:false,cobrar:false,caja:false,anular:false,promesas:false,resumen:false,red:true,redPlano:false,redPlanoCajas:false,redSplitters:false,cobrarCampo:false,verTecnicos:false,ping:true,verPlan:false,elegirPlan:true,comodato:true,contratosGestion:false},
-  oficina:{clientesTodos:true,telefono:true,dni:true,editarClientes:true,altaCampo:true,ubicacion:true,ordenesTodas:true,crearOrdenes:true,operarOrdenes:true,precios:true,cobrar:true,caja:true,anular:false,promesas:true,resumen:false,red:true,redPlano:true,redPlanoCajas:false,redSplitters:true,cobrarCampo:false,verTecnicos:false,ping:true,verPlan:true,elegirPlan:true,comodato:true,contratosGestion:true}
+  tecnico:{clientesTodos:false,telefono:true,dni:false,editarClientes:false,altaCampo:true,ubicacion:true,ordenesTodas:false,crearOrdenes:true,operarOrdenes:true,precios:false,cobrar:false,caja:false,anular:false,promesas:false,resumen:false,red:true,redPlano:false,redPlanoCajas:false,redSplitters:false,cobrarCampo:false,verTecnicos:false,ping:true,abrirRouter:false,verPlan:false,elegirPlan:true,comodato:true,contratosGestion:false},
+  oficina:{clientesTodos:true,telefono:true,dni:true,editarClientes:true,altaCampo:true,ubicacion:true,ordenesTodas:true,crearOrdenes:true,operarOrdenes:true,precios:true,cobrar:true,caja:true,anular:false,promesas:true,resumen:false,red:true,redPlano:true,redPlanoCajas:false,redSplitters:true,cobrarCampo:false,verTecnicos:false,ping:true,abrirRouter:true,verPlan:true,elegirPlan:true,comodato:true,contratosGestion:true}
 };
 const can=k=>!!S.perms[k];
 /* cobra en la calle (instalaciones, reclamos…) pero no maneja la caja ni las mensualidades */
